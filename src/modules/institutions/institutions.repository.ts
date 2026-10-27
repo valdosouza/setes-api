@@ -231,6 +231,9 @@ export async function insertDefaultFlags(institutionId: number): Promise<void> {
     'order-returns', 'establishment', 'services', 'price-lists',
     'service-tax-rules', 'settlement-rules', 'bank-slips',
     'bank-charge-agreements', 'checks',
+    // 'terminals' desde a onda 0 da frente tb_terminal (D-TM14): tela ESTRUTURAL do admin —
+    // o registro do servidor local e dos PDVs (seed 69 cobre as institutions retroativas).
+    'terminals',
   ]
   const conn = await pool.getConnection()
   try {
@@ -270,7 +273,9 @@ export async function insertDefaultFlags(institutionId: number): Promise<void> {
  * Ids resolvidos por i18n_key, nunca literais (lição do seed 25).
  * Roda DEPOIS das migrations: a tabela vive no schema do cliente.
  */
-export const STRUCTURAL_INTERFACE_KEYS = ['users', 'modules', 'interface-configs', 'establishment']
+// 'terminals' (frente tb_terminal, onda 0 — D-TM14): todo estabelecimento tem ao menos o terminal web; registrar o servidor
+// local/PDVs é do admin — estrutural, não vendável (sem a chave do sincronizador, que só o Super emite, registrar não abre nada).
+export const STRUCTURAL_INTERFACE_KEYS = ['users', 'modules', 'interface-configs', 'establishment', 'terminals']
 
 export async function grantStructuralInterfaces(
   schemaName: string, institutionId: number

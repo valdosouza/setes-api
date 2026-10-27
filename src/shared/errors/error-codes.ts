@@ -198,6 +198,12 @@ export const ErrorCodes = {
   INVOICE_CANCEL_WAIVER_NOT_APPLICABLE: 'INVOICE_CANCEL_WAIVER_NOT_APPLICABLE',
   // F2a, Rodada 4 (D-F130): a voz do fisco (fiscal_api) ilegível em EXECUÇÃO — quem decide falha fechado com código próprio
   FISCAL_VOICE_UNAVAILABLE:          'FISCAL_VOICE_UNAVAILABLE',
+  // Registro de terminais (frente tb_terminal, onda 0 — prompt_frente_terminal.md §9; migration 074)
+  TERMINAL_WEB_RESERVED:             'TERMINAL_WEB_RESERVED',
+  TERMINAL_DESCRIPTION_TAKEN:        'TERMINAL_DESCRIPTION_TAKEN',
+  TERMINAL_KIND_NOT_ALLOWED:         'TERMINAL_KIND_NOT_ALLOWED',
+  TERMINAL_PAIRED:                   'TERMINAL_PAIRED',
+  TERMINAL_LOCAL_SERVER_ACT_REQUIRED: 'TERMINAL_LOCAL_SERVER_ACT_REQUIRED',
 } as const
 
 export type ErrorCode = typeof ErrorCodes[keyof typeof ErrorCodes]
@@ -366,4 +372,9 @@ export const ErrorCatalog: Record<ErrorCode, string> = {
   FISCAL_NFSE_SUBSTITUTED:           'NFS-e desta nota foi cancelada por SUBSTITUIÇÃO no fisco (e105102) — existe uma substituta; não se transmite de novo: cancele a nota ou mantenha-a',
   INVOICE_CANCEL_WAIVER_NOT_APPLICABLE: 'Manter a nota só vale para NFS-e cancelada por SUBSTITUIÇÃO no fisco (e105102), com a nota viva e sem efeito aplicado',
   FISCAL_VOICE_UNAVAILABLE:          'A voz do fisco (banco do serviço fiscal) está ilegível agora — a decisão fica bloqueada (falha fechada); o ref rastreia o alarme na tb_crashlytics (D-F130)',
+  TERMINAL_WEB_RESERVED:             'O terminal 0 é a web ("Internet") — constante do sistema, não é registro: nada a ler, editar ou excluir (D-TM16)',
+  TERMINAL_DESCRIPTION_TAKEN:        'Já existe um terminal vivo com esta descrição neste estabelecimento (A-TM2 — a lista do instalador não pode ter dois "Caixa 1")',
+  TERMINAL_KIND_NOT_ALLOWED:         'Tipo de terminal incompatível com a origem dos cadastros do estabelecimento (D-TM9/D-TM10): origem W não registra terminal; P só PDV; L admite UM servidor local ativo + PDVs',
+  TERMINAL_PAIRED:                   'Terminal já pareado com uma base — tipo e exclusão travados (A-TM3/D-TM11); base nova = terminal novo',
+  TERMINAL_LOCAL_SERVER_ACT_REQUIRED: 'Inativar o servidor local é o ato "encerrar a transição" do estabelecimento (D-PR48/D-TM10) — não se faz pelo cadastro de terminais',
 }

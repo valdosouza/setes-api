@@ -39,6 +39,7 @@ import orderReturnsRoutes from '@modules/order-returns/order-returns.routes'
 import banksRoutes from '@modules/banks/banks.routes'
 import modulesRoutes from '@modules/modules/modules.routes'
 import establishmentRoutes from '@modules/establishment/establishment.routes'
+import terminalsRoutes from '@modules/terminals/terminals.routes'
 import servicesRoutes from '@modules/services/services.routes'
 import priceListsRoutes from '@modules/price-lists/price-lists.routes'
 import serviceTaxRulesRoutes from '@modules/service-tax-rules/service-tax-rules.routes'
@@ -85,6 +86,11 @@ router.use('/modules',      adminGuard, modulesRoutes)
 // adminGuard, SEM :id de rota — institutionId vem sempre do token (IDOR
 // eliminado por construção). Telas estruturais: flag 'establishment'.
 router.use('/establishment', adminGuard, establishmentRoutes)
+// Terminais do estabelecimento (frente tb_terminal, onda 0 — prompt_frente_terminal.md §9, D-TM14): o ADMIN registra o
+// servidor local e os PDVs na tela ESTRUTURAL do grupo Sistema (vizinha de Meu Estabelecimento); o super passa. adminGuard
+// no molde das irmãs; vira `...gatedModule('terminals', terminalsRoutes)` quando a guarda por roteador (D-PV2, branch
+// `privilegios-crud`) chegar ao `main`. Flag 'terminals' (insertDefaultFlags + seed 69 retroativo).
+router.use('/terminals', adminGuard, terminalsRoutes)
 
 // Painel de campos configuráveis (Fase 2, decisões 6 e 9): módulo do CLIENTE
 // (sem superGuard — privilégio da tela no app) e isento do gate de flags

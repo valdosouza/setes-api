@@ -10,6 +10,7 @@ import { assertFiscalVoiceReadable } from '@shared/fiscal-voice'
 import pool from '@shared/db/connection'
 import { runMigrationsForAllInstitutions } from './migrations/runner'
 import { assertF2aFreezeTriggers } from './migrations/f2a-freeze-triggers'
+import { assertTerminalSchema } from '@shared/terminal'
 
 const PORT = process.env.PORT ?? 3000
 
@@ -31,6 +32,8 @@ async function bootstrap() {
     await runMigrationsForAllInstitutions()
     // D-F135 (F2a): os gatilhos de TRAVA da f2a_fiscal_passivo conferidos pelo NOME em cada schema — faltando, o setes-api NÃO sobe
     logger.info(`Gatilhos de TRAVA da F2a: ${await assertF2aFreezeTriggers()}`)
+    // Frente tb_terminal (migration 074 — D-TM9/D-TM10/D-TM16): CHECK binário e UNIQUE de cada schema conferidos pelo NOME + sonda
+    logger.info(`Registro de terminais (074): ${await assertTerminalSchema()}`)
     logger.info('Migrations concluidas. Subindo servidor...')
 
     app.listen(PORT, () => {

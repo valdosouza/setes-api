@@ -35,6 +35,7 @@ import {
 import {
   SETTLEMENT_RULE_SEARCH_CRITERIA, listSettlementRules,
 } from '../src/modules/settlement-rules/settlement-rules.repository'
+import { TERMINAL_SEARCH_CRITERIA, listTerminals } from '../src/modules/terminals/terminals.repository'
 import { PAYMENT_TYPE_SEARCH_CRITERIA, listLinked } from '../src/modules/payment-types/payment-types.repository'
 import { PRICE_LIST_SEARCH_CRITERIA, listPriceLists } from '../src/modules/price-lists/price-lists.repository'
 import { SERVICE_SEARCH_CRITERIA, listServices } from '../src/modules/services/services.repository'
@@ -95,6 +96,10 @@ const TARGETS: Target[] = [
     run: q => listChargeAgreements(q, SCHEMA, INST), base: [`${SCHEMA}.tb_bank_charge_agreement`] },
   { module: 'settlement-rules', defs: SETTLEMENT_RULE_SEARCH_CRITERIA,
     run: q => listSettlementRules(q, SCHEMA, INST), base: [`${SCHEMA}.tb_settlement_rule`] },
+  // frente tb_terminal (onda 0, migration 074): só roda depois de a 074 estar no schema — até lá a prova do EXPLAIN vive em
+  // scripts/prove-074-terminal.ts (schema descartável)
+  { module: 'terminals', defs: TERMINAL_SEARCH_CRITERIA,
+    run: q => listTerminals(q, SCHEMA, INST), base: [`${SCHEMA}.tb_terminal`] },
   { module: 'payment-types', defs: PAYMENT_TYPE_SEARCH_CRITERIA,
     run: q => listLinked(q, SCHEMA, INST), base: [`${SCHEMA}.tb_institution_has_payment_types`] },
   { module: 'price-lists', defs: PRICE_LIST_SEARCH_CRITERIA,

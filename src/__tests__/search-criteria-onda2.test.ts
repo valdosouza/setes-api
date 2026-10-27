@@ -25,6 +25,7 @@ import {
 import {
   SETTLEMENT_RULE_SEARCH_CRITERIA, listSettlementRules,
 } from '../modules/settlement-rules/settlement-rules.repository'
+import { TERMINAL_SEARCH_CRITERIA, listTerminals } from '../modules/terminals/terminals.repository'
 import { PAYMENT_TYPE_SEARCH_CRITERIA, listLinked } from '../modules/payment-types/payment-types.repository'
 import { PRICE_LIST_SEARCH_CRITERIA, listPriceLists } from '../modules/price-lists/price-lists.repository'
 import { SERVICE_SEARCH_CRITERIA, listServices } from '../modules/services/services.repository'
@@ -94,6 +95,8 @@ const TARGETS: Target[] = [
     run: q => listChargeAgreements(q, SCHEMA, INST) },
   { module: 'settlement-rules', defs: SETTLEMENT_RULE_SEARCH_CRITERIA, alias: 'c', name: 'paymentTypeName',
     run: q => listSettlementRules(q, SCHEMA, INST) },
+  { module: 'terminals', defs: TERMINAL_SEARCH_CRITERIA, alias: 't', name: 'description',
+    run: q => listTerminals(q, SCHEMA, INST) },
   { module: 'payment-types', defs: PAYMENT_TYPE_SEARCH_CRITERIA, alias: 'h', name: 'description',
     run: q => listLinked(q, SCHEMA, INST) },
   { module: 'price-lists', defs: PRICE_LIST_SEARCH_CRITERIA, alias: 'l', name: 'description',
