@@ -228,6 +228,22 @@ describe('cadastro — conferência da classificação (D-IB136: existência e v
       taxRuleBodyDto.parse({ selector, ipi: { cst: '50', aliq: 0 } }))
     expect(mockQuery.mock.calls.some(c => String(c[0]).includes('tb_tax_ibscbs_classification_validity'))).toBe(false)
   })
+
+  // GRUPO.E7.P2 (PM-30, migration 086): o cadastro com a chave (id, institution). Banco simulado: o caso afirma o SQL emitido.
+  it('GRUPO.E7.P2 — o id novo nasce por institution: o MAX(id) leva WHERE tb_institution_id = ? (cada uma tem o seu id)', async () => {
+    for (const inst of [1, 2]) {
+      const conn = connOk()
+      await repo.insertTaxRuleCascade('setes_setes', inst, taxRuleBodyDto.parse({ selector, ipi: { cst: '50', aliq: 0 } }))
+      const max = conn.query.mock.calls.find(c => /MAX\(id\)/.test(sqlOf(c)))!
+      expect(sqlOf(max)).toContain(
+        'SELECT COALESCE(MAX(id), 0) + 1 AS nextId FROM `setes_setes`.tb_tax_rule WHERE tb_institution_id = ? FOR UPDATE')
+      expect(max[1]).toEqual([inst])
+      const rule = conn.query.mock.calls.find(c => sqlOf(c).startsWith('INSERT INTO `setes_setes`.tb_tax_rule ('))!
+      expect(rule[1].slice(0, 2)).toEqual([12, inst])
+      const ipi = conn.query.mock.calls.find(c => sqlOf(c).startsWith('INSERT INTO `setes_setes`.tb_tax_rule_ipi ('))!
+      expect(ipi[1].slice(0, 2)).toEqual([12, inst])
+    }
+  })
 })
 
 describe('repositório — lista e exclusão', () => {
@@ -240,7 +256,12 @@ describe('repositório — lista e exclusão', () => {
       { filter: '', pageSize: 20, offset: 0, criteria: NO_CRITERIA } as any)
     expect(page.rows[0].hasIbscbs).toBe(true)
     const sql = sqlOf(mockQuery.mock.calls[0])
-    expect(sql).toContain("LEFT JOIN `setes_setes`.tb_tax_rule_ibscbs ibscbs ON ibscbs.id = r.id AND ibscbs.deleted = 'N'")
+    expect(sql).toContain('LEFT JOIN `setes_setes`.tb_tax_rule_ibscbs ibscbs '
+      + "ON ibscbs.id = r.id AND ibscbs.tb_institution_id = r.tb_institution_id AND ibscbs.deleted = 'N'")
+    // GRUPO.E7.P2: TODO filho da listagem junta pela chave inteira (id, institution)
+    for (const alias of ['icms', 'icmsst', 'ipi', 'ii', 'ibscbs', 'pc']) {
+      expect(sql).toContain(`ON ${alias}.id = r.id AND ${alias}.tb_institution_id = r.tb_institution_id`)
+    }
     expect(sql).toContain('(ibscbs.id IS NOT NULL) AS hasIbscbs')
   })
 
@@ -259,6 +280,11 @@ describe('repositório — lista e exclusão', () => {
     const tables = conn.query.mock.calls.map(c => /\.(tb_tax_rule\w*) SET deleted = 'S'/.exec(sqlOf(c))?.[1])
     expect(tables).toEqual(['tb_tax_rule', 'tb_tax_rule_icms', 'tb_tax_rule_icms_st', 'tb_tax_rule_ipi',
       'tb_tax_rule_pis_cofins', 'tb_tax_rule_ii', 'tb_tax_rule_ibscbs'])
+    // GRUPO.E7.P2: a regra E cada peça apagadas pelo par (id, institution) — a regra 12 da outra institution fica
+    for (const c of conn.query.mock.calls) {
+      expect(sqlOf(c)).toMatch(/WHERE id = \? AND tb_institution_id = \?/)
+      expect(c[1]).toEqual([12, 1])
+    }
     expect(conn.commit).toHaveBeenCalled()
   })
 })

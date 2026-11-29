@@ -373,7 +373,9 @@ describe('Bloco 2 — tax-rules: derivados por LEFT JOIN (D-BA22) e domínios do
     const criteria = compileCriteria(JSON.stringify({ hasIcms: true, hasIi: false }), TAX_RULE_SEARCH_CRITERIA)
     await listTaxRules(SCHEMA, INST, { filter: '', page: 1, pageSize: 25, offset: 0, criteria })
     const [sql] = mockQuery.mock.calls[0]
-    expect(sql).toMatch(/LEFT JOIN `setes_acme`\.tb_tax_rule_icms icms ON icms\.id = r\.id AND icms\.deleted = 'N'/)
+    // GRUPO.E7.P2 (migration 086): o filho junta pela chave inteira (id, institution)
+    expect(sql.replace(/\s+/g, ' ')).toMatch(
+      /LEFT JOIN `setes_acme`\.tb_tax_rule_icms icms ON icms\.id = r\.id AND icms\.tb_institution_id = r\.tb_institution_id AND icms\.deleted = 'N'/)
     expect(sql).toMatch(/\(icms\.id IS NOT NULL\)\s+AS hasIcms/)
     expect(sql).not.toMatch(/EXISTS \(SELECT 1 FROM `setes_acme`\.tb_tax_rule_icms/)
     expect(criteria.sql).toContain('icms.id IS NOT NULL')
@@ -386,7 +388,10 @@ describe('Bloco 2 — tax-rules: derivados por LEFT JOIN (D-BA22) e domínios do
       filter: '', page: 1, pageSize: 25, offset: 0, criteria: compileCriteria(undefined, TAX_RULE_SEARCH_CRITERIA),
     })
     const [countSql] = mockQuery.mock.calls[1]
-    expect(countSql).toMatch(/LEFT JOIN \(SELECT pc0\.id FROM `setes_acme`\.tb_tax_rule_pis_cofins pc0 WHERE pc0\.deleted = 'N' GROUP BY pc0\.id\) pc/)
+    expect(countSql.replace(/\s+/g, ' ')).toContain(
+      'LEFT JOIN (SELECT pc0.id, pc0.tb_institution_id FROM `setes_acme`.tb_tax_rule_pis_cofins pc0 '
+      + "WHERE pc0.deleted = 'N' GROUP BY pc0.id, pc0.tb_institution_id) pc "
+      + 'ON pc.id = r.id AND pc.tb_institution_id = r.tb_institution_id')
   })
 })
 
