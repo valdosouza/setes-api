@@ -219,7 +219,7 @@ router.use('/checks', ...gatedModule('checks', checksRoutes))
 // (D7); flag 'price-lists'.
 router.use('/services', ...gatedModule('services', servicesRoutes))
 router.use('/price-lists', ...gatedModule('price-lists', priceListsRoutes))
-// Produtos (MERCADORIA) — prompt_modulo_products.md §16, onda 1 (2026-10-18): tb_product kind P/M + tb_merchandise + unidades de
+// Produtos (MERCADORIA) — prompt_modulo_products.md §16, onda 1 (2026-10-18): tb_product kind P/M/C + tb_merchandise + unidades de
 // venda (071); tela irmã de Serviços (D6); nome = a tabela (D-PR3); liberação só sem legado (D-PR14). Módulo sob `gatedModule`, SEM
 // flag (D-PV36 — a licença é o vínculo de interfaces): V/I/A/E pela guarda do roteador e CATALOGAR por `privilegeAct` nas criações da
 // central (D-PR33). A guarda que saiu pela D-PR77 é a do DONO DO CATÁLOGO (D-PR32/D-PR47) — o app orienta o usuário.

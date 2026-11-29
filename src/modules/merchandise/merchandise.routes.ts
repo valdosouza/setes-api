@@ -5,7 +5,7 @@ import { PRIVILEGE_CATALOGAR } from '@shared/auth/privileges'
 
 /**
  * Rotas do módulo merchandise — /api/merchandise (espelha /home/merchandise no app; rótulo da tela "Produtos" — D-PR3). Cadastro de
- * MERCADORIA do cliente (tb_product kind P/M + tb_merchandise + unidades de venda tb_merchandise_trade_unit); SEM flag (D-PV36): a
+ * MERCADORIA do cliente (tb_product kind P/M/C + tb_merchandise + unidades de venda tb_merchandise_trade_unit); SEM flag (D-PV36): a
  * licença é o vínculo de interfaces e V/I/A/E são da guarda do roteador (`gatedModule('merchandise', …)` no gateway — D-PV2).
  * Liberação comercial só para cliente SEM legado (D3 do serviço / D-PR14 — item 7 do roteiro de implantação web).
  * Sub-rota B "Unidades e GTIN" em /:id/trade-units; painel de vínculos em /:id/links (D-PR25). Rotas fixas ANTES de /:id.
@@ -21,7 +21,7 @@ const catalogar = privilegeAct(PRIVILEGE_CATALOGAR)
  * @swagger
  * /api/merchandise:
  *   get:
- *     summary: Lista paginada de mercadorias (tb_product kind P/M) da institution
+ *     summary: Lista paginada de mercadorias (tb_product kind P/M/C) da institution
  *     tags: [merchandise]
  *     security: [{ BearerAuth: [] }]
  *     parameters:
@@ -58,7 +58,7 @@ const catalogar = privilegeAct(PRIVILEGE_CATALOGAR)
  *             properties:
  *               identifier: { type: string, description: "Código (≤ 50); em branco = o próprio id. Único entre os produtos vivos (D-PR7)" }
  *               description: { type: string }
- *               kind: { type: string, enum: [P, M], description: "P acabado · M matéria-prima (D-PR4)" }
+ *               kind: { type: string, enum: [P, M, C], description: "P acabado · M matéria-prima · C uso e consumo (D-PR4, D-PR79). Ausente: o POST grava P; o PUT mantém o tipo gravado (A-PR10)" }
  *               categoryId: { type: integer, description: "Categoria de PRODUTO (kind P)" }
  *               financialPlansId: { type: integer, nullable: true }
  *               brandId: { type: integer, description: "Marca vinculada à institution (D-PR5)" }
@@ -258,7 +258,7 @@ router.post('/packages', catalogar, controller.createPackage)
  *       200: { description: "{ ok, data } — st é DERIVADO do CEST; baseUnit null = produto sem nível base (veio do legado); scaleRelevance (S/N/null) e manufacturerCnpj (linha viva de tb_merchandise_factory, null = sem fabricante — D-PR65)" }
  *       404: { description: Não encontrado (ou é serviço) }
  *   put:
- *     summary: Atualiza a mercadoria (mesmo corpo do POST; publicado/promoção/destaque não são tocados — D-PR27; scaleRelevance + manufacturerCnpj ausentes = o fabricante gravado não muda — A-PR6)
+ *     summary: Atualiza a mercadoria (mesmo corpo do POST; publicado/promoção/destaque não são tocados — D-PR27; scaleRelevance + manufacturerCnpj ausentes = o fabricante gravado não muda — A-PR6; kind ausente = o tipo gravado não muda — A-PR10)
  *     tags: [merchandise]
  *     security: [{ BearerAuth: [] }]
  *     parameters:

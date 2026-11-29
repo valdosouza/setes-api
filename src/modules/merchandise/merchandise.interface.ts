@@ -6,7 +6,9 @@
  * Espelho no app: apps/web/lib/app/modules/merchandise/ (a onda 1 do app espera os branches `densidade`/`shell`).
  */
 
-export type MerchandiseKind = 'P' | 'M'
+/** P/M/C — o tipo vem da peça `@shared/product-kind` (ERP-DESKTOP-SINCRONIZADOR#8, D-PR79). */
+import type { MerchandiseKind } from '@shared/product-kind'
+export type { MerchandiseKind }
 
 export interface MerchandiseListRow {
   id:                  number
@@ -81,7 +83,7 @@ export interface MerchandiseInput {
   /** Em branco → a API preenche com o próprio id na criação (D1 do serviço). */
   identifier?:       string | null
   description:       string
-  kind:              MerchandiseKind
+  kind?:             MerchandiseKind   // ausente: o POST grava P; o PUT mantém o gravado (A-PR10)
   categoryId:        number
   financialPlansId?: number | null
   /** Marca obrigatória (D-PR5) — vinculada à institution (criar na hora pelo lookup). */

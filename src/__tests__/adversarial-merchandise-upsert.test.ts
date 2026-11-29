@@ -115,11 +115,11 @@ describe('guardas que SE SUSTENTARAM no ataque (fixam a semântica correta)', ()
     expect(calls.some(c => TU_INSERT.test(c[0]))).toBe(false)
   })
 
-  it('id de SERVIÇO na sub-rota e no painel: 404 (o existe-mercadoria filtra kind P/M)', async () => {
+  it('id de SERVIÇO na sub-rota e no painel: 404 (o existe-mercadoria filtra kind P/M/C)', async () => {
     mockQuery.mockResolvedValue([[]])
     expect(await repo.getTradeUnits(5000, 'setes_setes', 1)).toBeNull()
     expect(await repo.getLinks(5000, 'setes_setes', 1)).toBeNull()
-    expect(mockQuery.mock.calls[0][0]).toContain("p.kind IN ('P', 'M')")
+    expect(mockQuery.mock.calls[0][0]).toContain("p.kind IN ('P', 'M', 'C')")
     routedConn([])
     expect(await save({ levels: [{ level: 1, measureId: 1, factor: 1 }] })).toBe(false)
   })
