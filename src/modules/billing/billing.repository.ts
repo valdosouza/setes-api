@@ -160,17 +160,19 @@ export async function getItemRuleLinks(
 }
 
 /** Ids de regra que NÃO estão vivos (soft-deletados ou inexistentes) —
- *  gate do /invoice: link gravado com regra morta exige revalidação. */
+ *  gate do /invoice: link gravado com regra morta exige revalidação.
+ *  Pelo par (id, institution — GRUPO.E7.P2, migration 086): a regra viva de mesmo id da OUTRA institution do schema não salva
+ *  o link (a nota sairia sem imposto). */
 export async function findDeadRuleIds(
-  schemaName: string, ruleIds: number[]
+  schemaName: string, institutionId: number, ruleIds: number[]
 ): Promise<number[]> {
   if (ruleIds.length === 0) return []
   const s = assertSchema(schemaName)
   const unique = [...new Set(ruleIds)]
   const [rows] = await pool.query<any[]>(
     `SELECT id FROM \`${s}\`.tb_tax_rule
-      WHERE id IN (?) AND deleted = 'N'`,
-    [unique]
+      WHERE id IN (?) AND tb_institution_id = ? AND deleted = 'N'`,
+    [unique, institutionId]
   )
   const alive = new Set(rows.map(r => Number(r.id)))
   return unique.filter(id => !alive.has(id))
@@ -343,10 +345,11 @@ export async function getGeneralObservations(
 /**
  * Observação vinculada à regra (`tb_tax_rule.tb_observation_id`), por regra. A PK de `tb_observation` é
  * `(id, tb_institution_id)` e as duas tabelas são do ESTABELECIMENTO: junta pela PK inteira, com a institution
- * da REGRA — só por `o.id`, com matriz e filial no mesmo schema a nota sairia com o texto da outra (D-GE4).
+ * da REGRA — só por `o.id`, com matriz e filial no mesmo schema a nota sairia com o texto da outra (D-GE4). A REGRA também é
+ * lida pelo par (id, institution — GRUPO.E7.P2, migration 086): o mesmo id existe na matriz e na filial.
  */
 export async function getRuleObservationNotes(
-  schemaName: string, ruleIds: number[]
+  schemaName: string, institutionId: number, ruleIds: number[]
 ): Promise<Map<number, string | null>> {
   const map = new Map<number, string | null>()
   if (ruleIds.length === 0) return map
@@ -358,8 +361,8 @@ export async function getRuleObservationNotes(
        LEFT JOIN \`${s}\`.tb_observation o
          ON (o.id = r.tb_observation_id AND o.tb_institution_id = r.tb_institution_id
              AND o.deleted = 'N')
-      WHERE r.id IN (?)`,
-    [unique]
+      WHERE r.id IN (?) AND r.tb_institution_id = ?`,
+    [unique, institutionId]
   )
   for (const row of rows) map.set(Number(row.ruleId), row.note ? String(row.note) : null)
   return map

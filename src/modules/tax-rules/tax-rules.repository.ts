@@ -12,6 +12,8 @@ import { TaxRuleBodyDto } from './tax-rules.dto'
  * JWT + institution no seletor (estabelecimento). Escrita SEMPRE em cascata
  * transacional seletor+peças (presença = incidência — savePieces da peça
  * @shared/tax-rule; o match NUNCA é reimplementado aqui).
+ * Chave da regra e das peças = (id, institution) (GRUPO.E7.P2, migration 086): toda junção regra × peça e toda escrita de peça
+ * leva o par, e o id novo nasce por institution.
  */
 
 function toListRow(row: any): TaxRuleListRow {
@@ -68,13 +70,19 @@ export async function listTaxRules(
      LEFT JOIN \`${s}\`.tb_product p
        ON (p.id = r.tb_product_id AND p.tb_institution_id = r.tb_institution_id)
      LEFT JOIN setes_central.tb_state st ON (st.id = r.tb_state_id)
-     LEFT JOIN \`${s}\`.tb_tax_rule_icms icms ON icms.id = r.id AND icms.deleted = 'N'
-     LEFT JOIN \`${s}\`.tb_tax_rule_icms_st icmsst ON icmsst.id = r.id AND icmsst.deleted = 'N'
-     LEFT JOIN \`${s}\`.tb_tax_rule_ipi ipi ON ipi.id = r.id AND ipi.deleted = 'N'
-     LEFT JOIN (SELECT pc0.id FROM \`${s}\`.tb_tax_rule_pis_cofins pc0 WHERE pc0.deleted = 'N' GROUP BY pc0.id) pc
-       ON pc.id = r.id
-     LEFT JOIN \`${s}\`.tb_tax_rule_ii ii ON ii.id = r.id AND ii.deleted = 'N'
-     LEFT JOIN \`${s}\`.tb_tax_rule_ibscbs ibscbs ON ibscbs.id = r.id AND ibscbs.deleted = 'N'
+     LEFT JOIN \`${s}\`.tb_tax_rule_icms icms
+       ON icms.id = r.id AND icms.tb_institution_id = r.tb_institution_id AND icms.deleted = 'N'
+     LEFT JOIN \`${s}\`.tb_tax_rule_icms_st icmsst
+       ON icmsst.id = r.id AND icmsst.tb_institution_id = r.tb_institution_id AND icmsst.deleted = 'N'
+     LEFT JOIN \`${s}\`.tb_tax_rule_ipi ipi
+       ON ipi.id = r.id AND ipi.tb_institution_id = r.tb_institution_id AND ipi.deleted = 'N'
+     LEFT JOIN (SELECT pc0.id, pc0.tb_institution_id FROM \`${s}\`.tb_tax_rule_pis_cofins pc0
+                 WHERE pc0.deleted = 'N' GROUP BY pc0.id, pc0.tb_institution_id) pc
+       ON pc.id = r.id AND pc.tb_institution_id = r.tb_institution_id
+     LEFT JOIN \`${s}\`.tb_tax_rule_ii ii
+       ON ii.id = r.id AND ii.tb_institution_id = r.tb_institution_id AND ii.deleted = 'N'
+     LEFT JOIN \`${s}\`.tb_tax_rule_ibscbs ibscbs
+       ON ibscbs.id = r.id AND ibscbs.tb_institution_id = r.tb_institution_id AND ibscbs.deleted = 'N'
      WHERE r.deleted = 'N' AND r.tb_institution_id = ?
        AND (? IS NULL OR r.ncm LIKE ? OR p.description LIKE ?)${query.criteria.sql}`
   const params = [institutionId, like, like, like, ...query.criteria.params]
@@ -123,7 +131,7 @@ export async function getTaxRule(
     stateId: r.tb_state_id, observationId: r.tb_observation_id,
     taxesId: r.tb_taxes_id,
   }
-  return { selector, pieces: await loadPieces(s, id) }
+  return { selector, pieces: await loadPieces(s, institutionId, id) }
 }
 
 function toPieces(input: TaxRuleBodyDto): TaxRulePieces {
@@ -137,7 +145,7 @@ function toPieces(input: TaxRuleBodyDto): TaxRulePieces {
   } as TaxRulePieces
 }
 
-/** Cria seletor (id MAX+1 FOR UPDATE) + peças na MESMA transação. */
+/** Cria seletor (id MAX+1 da institution, FOR UPDATE — GRUPO.E7.P2) + peças na MESMA transação. */
 export async function insertTaxRuleCascade(
   schemaName: string, institutionId: number, input: TaxRuleBodyDto
 ): Promise<number> {
@@ -147,7 +155,8 @@ export async function insertTaxRuleCascade(
     await conn.beginTransaction()
     const [rows] = await conn.query(
       `SELECT COALESCE(MAX(id), 0) + 1 AS nextId
-         FROM \`${s}\`.tb_tax_rule FOR UPDATE`
+         FROM \`${s}\`.tb_tax_rule WHERE tb_institution_id = ? FOR UPDATE`,
+      [institutionId]
     ) as any[]
     const id: number = rows[0].nextId
     const sel = input.selector
@@ -163,7 +172,7 @@ export async function insertTaxRuleCascade(
        sel.purpose, sel.direction, sel.cfopId ?? null,
        sel.stateId ?? null, sel.observationId ?? null, sel.taxesId ?? null]
     )
-    await savePieces(conn, s, id, toPieces(input))
+    await savePieces(conn, s, institutionId, id, toPieces(input))
     await conn.commit()
     return id
   } catch (err) {
@@ -202,7 +211,7 @@ export async function updateTaxRuleCascade(
     if (Number(result?.affectedRows ?? 0) === 0) {
       throw new HttpError(404, `Regra de tributação ${id} não encontrada`)
     }
-    await savePieces(conn, s, id, toPieces(input))
+    await savePieces(conn, s, institutionId, id, toPieces(input))
     await conn.commit()
   } catch (err) {
     await conn.rollback()
@@ -233,7 +242,7 @@ export async function deleteTaxRuleCascade(
                      'tb_tax_rule_ii', 'tb_tax_rule_ibscbs']) {
       await conn.query(
         `UPDATE \`${s}\`.${t} SET deleted = 'S', updated_at = NOW()
-          WHERE id = ?`, [id])
+          WHERE id = ? AND tb_institution_id = ?`, [id, institutionId])
     }
     await conn.commit()
   } catch (err) {

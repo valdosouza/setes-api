@@ -504,6 +504,9 @@ describe('validateOrder', () => {
     expect(report.rulesResolved).toBe(0)
     expect(report.issues.some(i => i.field === 'taxRule' && i.itemId === 1
       && i.message.includes('sem CSOSN'))).toBe(true)
+    // GRUPO.E7.P2: o validate lê as peças pelo par (id, institution da sessão), nunca só pelo id
+    expect(mockLoadPieces.mock.calls.length).toBeGreaterThan(0)
+    expect(mockLoadPieces.mock.calls.every(c => c[0] === 'setes_setes' && c[1] === inst.institutionId && c[2] === 42)).toBe(true)
     // link automático limpo (sem link o /invoice devolve REQUIRES_VALIDATION)
     const clearCall = mockQuery.mock.calls.find(c =>
       (c[0] as string).includes("origin = 'A'") && (c[0] as string).includes("SET deleted = 'S'"))
@@ -731,6 +734,16 @@ describe('invoiceOrder', () => {
     expect(billCalls[0][1]).toContain('RA')
     expect(billCalls.map(c => (c[1] as unknown[])[3])).toEqual(billNumbers)
     void finCalls
+    // GRUPO.E7.P2 (migration 086): regra morta, peças e observação da regra lidas pelo par (id, institution da sessão)
+    const flat = (c: unknown[]) => String(c[0]).replace(/\s+/g, ' ')
+    const dead = mockQuery.mock.calls.find(c => /FROM `setes_setes`\.tb_tax_rule WHERE id IN/.test(flat(c)))!
+    expect(flat(dead)).toContain("WHERE id IN (?) AND tb_institution_id = ? AND deleted = 'N'")
+    expect(dead[1]).toEqual([[42], inst.institutionId])
+    const notes = mockQuery.mock.calls.find(c => /tb_tax_rule r LEFT JOIN/.test(flat(c)))!
+    expect(flat(notes)).toContain('WHERE r.id IN (?) AND r.tb_institution_id = ?')
+    expect(notes[1]).toEqual([[42], inst.institutionId])
+    expect(mockLoadPieces.mock.calls.length).toBeGreaterThan(0)
+    expect(mockLoadPieces.mock.calls.every(c => c[0] === 'setes_setes' && c[1] === inst.institutionId && c[2] === 42)).toBe(true)
   })
 
   it('gate A4: regra do link soft-deletada -> 422 REQUIRES_VALIDATION (nunca nota sem imposto)', async () => {
@@ -1172,6 +1185,8 @@ describe('invoiceOrder', () => {
     const ok = await invoiceOrder(inst as any, { orderId: 10, useMvaOriginal: false, authorizeNfe: true })
     expect(ok.totalValue).toBe(100)
     expect(mockLoadPieces).toHaveBeenCalledTimes(1)
+    // GRUPO.E7.P2: o caminho da NF-e (conferência do conteúdo) lê as peças pelo par, na ordem (institution, regra)
+    expect(mockLoadPieces.mock.calls[0]).toEqual(['setes_setes', inst.institutionId, 42])
     // e o CST do item foi registrado nas tabelas de PIS e de COFINS (D-NE248)
     const cst = (table: string) => (conn.query.mock.calls.find((c: any[]) => String(c[0]).includes(`.${table}`))![1] as unknown[])[3]
     expect([cst('tb_order_item_pis'), cst('tb_order_item_cofins')]).toEqual(['07', '07'])

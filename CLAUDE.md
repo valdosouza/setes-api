@@ -117,6 +117,10 @@ src/
 │   │                        # U/M/C em tb_order_item_ibscbs_tax, migration 085). Recusa (422) CST fora de 000/200, sem presença no
 │   │                        # modelo 55, redução desconhecida e sem alíquota vigente (a CBS de 2027 não tem linha); a redução vem do
 │   │                        # catálogo (pRedIBS/pRedCBS); a carga do catálogo passa a gerir o modelo 55
+│   ├── tax-rule/            # regra de tributação de mercadoria: seletor (tb_tax_rule) + 6 peças 1:1 (pieces.ts) e o match.
+│   │                        # GRUPO.E7.P2 (PM-30): chave (id, institution) na regra e nas peças, migration 086 — matriz e
+│   │                        # filial no mesmo schema com o mesmo id (TRB_CODIGO pelo setes-sync); toda leitura e escrita de
+│   │                        # peça leva o par, e o id novo do cadastro nasce por institution
 │   ├── errors/http-error.ts # Custom HTTP error class
 │   ├── http/controller-utils.ts # handleError + parseId (todo controller usa)
 │   ├── logger/logger.ts     # Simple console logger with timestamps
