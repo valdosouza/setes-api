@@ -1,6 +1,6 @@
 /**
  * Tipos do módulo merchandise — Cadastro de Produtos (MERCADORIA), onda 1 (Infra-IA/prompts/prompt_modulo_products.md §16;
- * D-PR1…D-PR31). Mercadoria = tb_product com kind ∈ {P, M} (D-PR4) + a especialização fiscal tb_merchandise + as UNIDADES DE VENDA
+ * D-PR1…D-PR31). Mercadoria = tb_product com kind ∈ {P, M, C} (D-PR4; o C pela #8/D-PR79 — peça `@shared/product-kind`) + a especialização fiscal tb_merchandise + as UNIDADES DE VENDA
  * tb_merchandise_trade_unit (D-PR15). Caminho INDIVIDUAL (D5 do serviço): este módulo nunca enxerga nem toca serviço (kind 'S').
  * Nome do módulo = nome da tabela no banco (D-PR3); rótulo da tela "Produtos". tb_stock (maquete do legado) NÃO é tocada.
  * Espelho no app: apps/web/lib/app/modules/merchandise/ (a onda 1 do app espera os branches `densidade`/`shell`).

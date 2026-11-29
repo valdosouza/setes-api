@@ -80,7 +80,7 @@ describe('createOrder (openOrder)', () => {
 })
 
 describe('createItem (addItem)', () => {
-  it('mercadoria (kind P/M) -> item kind Sale, NÃO cria ramo service', async () => {
+  it('mercadoria (kind P/M/C) -> item kind Sale, NÃO cria ramo service', async () => {
     const conn = fakeConn()
     ;((pool as any).getConnection as jest.Mock).mockResolvedValue(conn)
     conn.query

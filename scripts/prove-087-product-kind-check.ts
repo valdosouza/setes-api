@@ -8,8 +8,9 @@
  * Roda tudo DUAS vezes, uma por modo de sessão montado de forma explícita a partir do modo do servidor (impresso; é o que o boot do
  * setes-api usa — o executor não liga o modo estrito): SEM modo estrito (o dev, PADROES_BANCO linha 121) e COM `STRICT_ALL_TABLES`.
  * Em cada modo:
- *  1. dados já gravados (P, M e S, vivos e excluídos): a 087 aplica sem perder nem mudar linha, e o `ck_product_kind` existe com o
- *     domínio binário P/M/C/S;
+ *  1. dados já gravados (P, M e S, vivos e excluídos), com uma tabela FILHA com FK para o `tb_product` (no dev ele é pai de
+ *     ~10 FKs, e o ADD CHECK reconstrói a tabela): a 087 aplica sem perder nem mudar linha, a linha da filha fica, e o
+ *     `ck_product_kind` existe com o domínio binário P/M/C/S;
  *  2. aceita: INSERT de P, M, C e S, INSERT sem `kind` (nasce P pelo DEFAULT da 019) e UPDATE para C;
  *  3. recusa (4025, `ck_product_kind`): INSERT de 'X', de 'c' minúsculo e de '' e UPDATE para 'x';
  *  4. reexecução: nenhum erro, um CHECK só com o mesmo texto, dados iguais;
@@ -84,6 +85,10 @@ async function main() {
     await conn.query(`USE \`${schema}\``)
     await conn.query(createProduct)
     await conn.query(addKind)
+    // filha mínima com FK para o tb_product (o pai de verdade tem tb_merchandise, tb_price, tb_service…)
+    await conn.query(`CREATE TABLE zz_child (id INT NOT NULL, tb_institution_id INT NOT NULL, PRIMARY KEY (id, tb_institution_id),
+                        CONSTRAINT fk_zz_child_product FOREIGN KEY (id, tb_institution_id) REFERENCES tb_product (id, tb_institution_id))
+                      ENGINE=InnoDB`)
   }
 
   const product = (id: number, kind: string | null, deleted = 'N') => kind === null
@@ -129,8 +134,15 @@ async function main() {
       // 1. dados já gravados (P, M, S; vivos e excluídos)
       await build(S)
       await product(1, 'P'); await product(2, 'M'); await product(3, 'S'); await product(4, 'P', 'S'); await product(5, 'S', 'S')
+      await conn.query('SET SESSION foreign_key_checks = 1')
+      await conn.query(`INSERT INTO zz_child (id, tb_institution_id) VALUES (1, ?), (2, ?)`, [INST, INST])
       const before = await data(S)
       await apply(S)
+      const [[child]] = await conn.query<any[]>(`SELECT COUNT(*) n FROM zz_child`) as any
+      const [fk] = await conn.query<any[]>(
+        `SELECT CONSTRAINT_NAME k FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = ? AND REFERENCED_TABLE_NAME = 'tb_product'`, [S])
+      check(`[${mode}] 1. com a FK da filha ligada, a 087 aplica, as 2 linhas da filha ficam e a FK segue lá`,
+        Number(child.n) === 2 && (fk as any[]).length === 1, [child.n, fk])
       const ck1 = await checks(S)
       check(`[${mode}] 1. a 087 aplica sobre P/M/S gravados sem perder nem mudar linha`, (await data(S)) === before)
       check(`[${mode}] 1. o ${CK_PRODUCT_KIND} existe com o domínio binário P/M/C/S (e é o único CHECK do tb_product)`,

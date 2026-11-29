@@ -1,6 +1,6 @@
 /// <reference types="jest" />
 // Módulo merchandise — cadastro de PRODUTOS (mercadoria), onda 1 (Infra-IA/prompts/prompt_modulo_products.md §16; D-PR1…D-PR31).
-// Mercadoria = tb_product kind P/M (D-PR4) + tb_merchandise + unidades de venda (migration 071). Prova: o módulo nunca enxerga serviço;
+// Mercadoria = tb_product kind P/M/C (D-PR4, D-PR79) + tb_merchandise + unidades de venda (migration 071). Prova: o módulo nunca enxerga serviço;
 // o id sai da peça `@shared/product-id` com a trava da institution como 1º statement (D-PR2); código e GTIN únicos (D-PR7/D-PR19, só
 // quando nascem ou mudam — A-PR1); níveis: base obrigatória, (unidade, fator) único (D-PR31), nível designado não sai (D-PR30).
 import fs from 'fs'

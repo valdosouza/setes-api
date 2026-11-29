@@ -10,8 +10,11 @@ import { PRODUCT_KINDS, CK_PRODUCT_KIND } from '../shared/product-kind'
 const MIGRATION = path.join(__dirname, '..', 'migrations', 'sql', '087_product_kind_check.sql')
 const CANONICAL = path.resolve(process.env.SQL_DIR ?? path.join(__dirname, '../../../sql'), '03_schema_cliente_ddl.sql')
 
-/** O domínio como o CHECK o escreve, gerado da MESMA lista da peça. */
-const DOMAIN = `\`kind\` COLLATE utf8mb4_bin IN (${PRODUCT_KINDS.map(k => `'${k}'`).join(', ')})`
+/**
+ * O domínio como a 087 o escreve — LITERAL, não gerado da peça: a 087 já aplicada nunca reexecuta nos schemas que a têm. Uma letra
+ * nova no domínio pede migration NOVA (e esta cerca segue fixando o que a 087 gravou); nunca editar a 087.
+ */
+const DOMAIN = "`kind` COLLATE utf8mb4_bin IN ('P', 'M', 'C', 'S')"
 
 /** Os comandos como o executor os vê (sem comentário, um por `;` de fim de linha), com os espaços normalizados. */
 const statements = splitStatements(fs.readFileSync(MIGRATION, 'utf8').replace(/\r\n/g, '\n')).map(s => s.replace(/\s+/g, ' ').trim())
@@ -19,6 +22,10 @@ const statements = splitStatements(fs.readFileSync(MIGRATION, 'utf8').replace(/\
 describe('migration 087 — CHECK binário do tipo do produto', () => {
   it('o nome do CHECK é o da peça', () => {
     expect(CK_PRODUCT_KIND).toBe('ck_product_kind')
+  })
+
+  it('a lista da peça é o domínio que a 087 gravou no banco (mudar a lista = migration nova, não editar a 087)', () => {
+    expect(DOMAIN).toBe(`\`kind\` COLLATE utf8mb4_bin IN (${PRODUCT_KINDS.map(k => `'${k}'`).join(', ')})`)
   })
 
   it('passo 0, ANTES do DDL: a sonda para pelo NOME se houver linha fora do domínio, e nada muda', () => {

@@ -121,6 +121,10 @@ src/
 │   │                        # GRUPO.E7.P2 (PM-30): chave (id, institution) na regra e nas peças, migration 086 — matriz e
 │   │                        # filial no mesmo schema com o mesmo id (TRB_CODIGO pelo setes-sync); toda leitura e escrita de
 │   │                        # peça leva o par, e o id novo do cadastro nasce por institution
+│   ├── product-kind/        # tipo do produto (tb_product.kind): P, M, C (uso e consumo) e S; mercadoria = P/M/C
+│   │                        # (PROD.E11.P1 — ERP-DESKTOP-SINCRONIZADOR#8, D-PR79/D-PR80). Lista, guardas e o predicado
+│   │                        # SQL merchandiseKindSql() saem do MESMO array; CHECK binário ck_product_kind (migration 087)
+│   │                        # conferido no boot (assertProductKindChecks). Peça pura (não importa outra peça)
 │   ├── errors/http-error.ts # Custom HTTP error class
 │   ├── http/controller-utils.ts # handleError + parseId (todo controller usa)
 │   ├── logger/logger.ts     # Simple console logger with timestamps
