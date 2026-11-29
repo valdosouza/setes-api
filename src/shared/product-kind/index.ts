@@ -29,6 +29,30 @@ export const isMerchandiseKind = (value: unknown): value is MerchandiseKind =>
 /** Nome do CHECK que fecha o domínio em `tb_product` (migration 087 — D-PR80); o boot o confere pelo nome em cada schema. */
 export const CK_PRODUCT_KIND = 'ck_product_kind'
 
+/** O que a peça precisa do banco (cada peça declara o seu — sem importar o pool, a peça segue pura). */
+export type Queryable = { query: (sql: string, params?: unknown[]) => Promise<any> }
+
+/**
+ * Boot (PADROES §11 regras 11 e 16), depois das migrations: em cada schema de cliente vivo, o `ck_product_kind` da 087 existe em
+ * `tb_product`, pelo NOME. Faltando, o setes-api NÃO sobe: sem ele, o setes-sync ou um SQL direto gravaria uma letra que a lista de
+ * mercadoria e o `kind <> 'S'` leriam de jeitos diferentes.
+ */
+export async function assertProductKindChecks(q: Queryable): Promise<string> {
+  const [schemas] = await q.query(
+    "SELECT DISTINCT schema_name AS s FROM setes_central.tb_institution WHERE active = 'S' AND deleted = 'N' AND schema_name IS NOT NULL")
+  const bad: string[] = []
+  for (const { s } of schemas as any[]) {
+    const [rows] = await q.query(
+      `SELECT CONSTRAINT_NAME AS n FROM information_schema.CHECK_CONSTRAINTS
+        WHERE CONSTRAINT_SCHEMA = ? AND TABLE_NAME = 'tb_product' AND CONSTRAINT_NAME = ?`, [String(s), CK_PRODUCT_KIND])
+    if ((rows as any[]).length === 0) bad.push(`${s}: tb_product.${CK_PRODUCT_KIND} ausente`)
+  }
+  if (bad.length) {
+    throw new Error(`D-PR80: guarda do tipo do produto ausente — ${bad.join(' | ')} — confira a migration 087`)
+  }
+  return `${CK_PRODUCT_KIND} em ${(schemas as any[]).length} schema(s)`
+}
+
 const ALIAS = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 /**
