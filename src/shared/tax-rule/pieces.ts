@@ -1,4 +1,5 @@
 import pool from '@shared/db/connection'
+import { merchandiseKindSql } from '@shared/product-kind'
 import { assertSchema } from '@shared/db/schema'
 import { HttpError } from '@shared/errors/http-error'
 import {
@@ -191,10 +192,11 @@ export async function findInvalidSelectorRefs(
   const invalid: { field: string; message: string }[] = []
   if (selector.productId) {
     const [rows] = await pool.query<any[]>(
-      // kind P/M (onda 1 do cadastro de produtos, §4.6): a regra de mercadoria só especializa MERCADORIA — o serviço tem a regra de
+      // kind de mercadoria P/M/C (onda 1 do cadastro de produtos, §4.6; o C pela ERP-DESKTOP-SINCRONIZADOR#8 — peça
+      // `@shared/product-kind`): a regra de mercadoria só especializa MERCADORIA — o serviço tem a regra de
       // ISS dele (tb_service_tax_rule); um id de serviço aqui criaria regra morta.
       `SELECT id FROM \`${s}\`.tb_product
-        WHERE id = ? AND tb_institution_id = ? AND deleted = 'N' AND kind IN ('P', 'M')`,
+        WHERE id = ? AND tb_institution_id = ? AND deleted = 'N' AND ${merchandiseKindSql()}`,
       [selector.productId, institutionId])
     if (!rows[0]) {
       invalid.push({ field: 'selector.productId',

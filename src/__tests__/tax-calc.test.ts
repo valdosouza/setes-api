@@ -334,13 +334,13 @@ describe('calcIssqn (P6.1 — alíquota da CIDADE, nunca da regra)', () => {
 
 describe('calculateItemTaxes — orquestrador (T1, presença = incidência)', () => {
   it('peça ausente nunca é calculada', () => {
-    const r = calculateItemTaxes({ merchandiseValue: 1000, freight: 0, insurance: 0, other: 0, kind: 'M' })
+    const r = calculateItemTaxes({ merchandiseValue: 1000, freight: 0, insurance: 0, other: 0, productKind: 'M' })
     expect(r).toEqual({})
   })
 
   it('IPI entra na base do ICMS quando a exceção do art.155 não vale (ordem T1)', () => {
     const r = calculateItemTaxes({
-      merchandiseValue: 1000, freight: 0, insurance: 0, other: 0, kind: 'M',
+      merchandiseValue: 1000, freight: 0, insurance: 0, other: 0, productKind: 'M',
       ipi: { cst: '00', aliq: 10 },
       icms: {
         cst: '00', aliq: 18, aliqReduction: 0, baseReduction: 0, deferredAliqPct: 0,
@@ -354,7 +354,7 @@ describe('calculateItemTaxes — orquestrador (T1, presença = incidência)', ()
 
   it('item de serviço (kind S) calcula ISSQN e ignora ICMS/IPI/II ausentes', () => {
     const r = calculateItemTaxes({
-      merchandiseValue: 500, freight: 0, insurance: 0, other: 0, kind: 'S',
+      merchandiseValue: 500, freight: 0, insurance: 0, other: 0, productKind: 'S',
       issqn: { aliqPct: 3, deductionValue: 0, withheld: false },
     })
     expect(r.issqn!.value).toBe(15)
@@ -362,9 +362,21 @@ describe('calculateItemTaxes — orquestrador (T1, presença = incidência)', ()
     expect(r.ipi).toBeUndefined()
   })
 
+  it('PROD.E11.P1: item de uso e consumo (productKind C) é mercadoria — com a mesma entrada do serviço, NÃO calcula ISSQN', () => {
+    const r = calculateItemTaxes({
+      merchandiseValue: 500, freight: 0, insurance: 0, other: 0, productKind: 'C',
+      issqn: { aliqPct: 3, deductionValue: 0, withheld: false },
+    })
+    expect(r.issqn).toBeUndefined()
+    expect(r).toEqual(calculateItemTaxes({
+      merchandiseValue: 500, freight: 0, insurance: 0, other: 0, productKind: 'P',
+      issqn: { aliqPct: 3, deductionValue: 0, withheld: false },
+    }))
+  })
+
   it('FCP próprio e FCP-ST calculados a partir do resultado do ICMS', () => {
     const r = calculateItemTaxes({
-      merchandiseValue: 1000, freight: 0, insurance: 0, other: 0, kind: 'M',
+      merchandiseValue: 1000, freight: 0, insurance: 0, other: 0, productKind: 'M',
       icms: {
         cst: '70', aliq: 18, aliqReduction: 0, baseReduction: 0, deferredAliqPct: 0,
         destinationIsResale: true, destinationIsContributor: false, purpose: '1',

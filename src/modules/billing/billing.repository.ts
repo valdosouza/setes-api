@@ -2,6 +2,7 @@ import { PoolConnection } from 'mysql2/promise'
 import pool from '@shared/db/connection'
 import { HttpError } from '@shared/errors/http-error'
 import { assertSchema } from '@shared/db/schema'
+import type { ProductKind } from '@shared/product-kind'
 import {
   ItemTaxCalcResult, IcmsCalcResult, FcpCalcResult, IpiCalcResult, PisCofinsCalcResult, IssqnCalcResult,
 } from '@shared/tax-rule'
@@ -133,7 +134,7 @@ export async function listBillingItems(
     id: r.id, kind: r.kind, productId: r.productId,
     quantity: Number(r.quantity ?? 0), unitValue: Number(r.unitValue ?? 0),
     discountValue: Number(r.discountValue ?? 0),
-    productKind: (r.productKind ?? 'P') as 'P' | 'M' | 'S',
+    productKind: (r.productKind ?? 'P') as ProductKind,
     productDescription: r.productDescription ?? null,
     ncm: r.ncm || null, origin: r.origin || null, simplesActivity: r.simplesActivity || null,
     merchandiseSt: (r.cest ?? '').trim() !== '' ? 'S' : 'N',
@@ -549,8 +550,9 @@ async function persistInvoiceOnce(
     // de emissão (D-IB64). Obrigatória e incompleta = 422 e a transação inteira desfaz. Ramo montado ANTES (o 422 do
     // código nacional — D-N2 — continua vindo primeiro).
     // ⚠️ Conhecimento: as leituras do catálogo central aqui são NÃO travantes (D-IB70) — numa DEVOLUÇÃO elas viriam antes
-    // do recomputo do saldo devolvível (invariante do `assertReturnableInTx` abaixo); a devolução nasce só com itens P/M
-    // (`order-returns`: pré-carga `p.kind IN ('P','M')`), por isso ela não tem ramo de serviço nem passa por aqui.
+    // do recomputo do saldo devolvível (invariante do `assertReturnableInTx` abaixo); a devolução nasce só com itens de
+    // mercadoria P/M/C (`order-returns`: pré-carga pelo predicado da peça `@shared/product-kind`), por isso ela não tem
+    // ramo de serviço nem passa por aqui.
     if (serviceItems.length > 0) {
       // CINTO (gate socrático da IB-2): a devolução não tem ramo de serviço por construção de OUTRO módulo — se um dia
       // tiver, as leituras não travantes do catálogo abaixo viriam antes do recomputo do saldo devolvível. Erro de

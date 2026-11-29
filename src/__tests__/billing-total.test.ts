@@ -4,11 +4,12 @@
 import { merchandiseTotalsOf, merchandiseInvoiceTotalOf } from '../modules/billing/billing.total'
 import { calcMerchandiseValue } from '../shared/tax-rule'
 import type { ComputedItem } from '../modules/billing/billing.repository'
+import type { ProductKind } from '../shared/product-kind'
 
 const D = '2026-11-23'
 /** Um item calculado, só com o que a soma lê. */
 function ci(over: {
-  unit: number; qty: number; discount?: number; kind?: 'P' | 'M' | 'S'; freight?: number; expenses?: number
+  unit: number; qty: number; discount?: number; kind?: ProductKind; freight?: number; expenses?: number
   valueSt?: number; fcpSt?: number; ipi?: number
 }): ComputedItem {
   return {
@@ -69,6 +70,14 @@ describe('vNF do ramo de mercadoria pela fórmula oficial (RF-NFE-28, W16-10)', 
     const items = [ci({ unit: 100, qty: 1, freight: 6 }), ci({ unit: 500, qty: 1, kind: 'S', freight: 4 })]
     expect(merchandiseTotalsOf(items)).toMatchObject({ vProd: 10000, vFrete: 600, vServ: 0 })
     expect(merchandiseInvoiceTotalOf(items, D)).toBe(106)
+  })
+
+  it('PROD.E11.P1: o item de uso e consumo (C) soma como mercadoria, igual ao P', () => {
+    const asC = [ci({ unit: 100, qty: 2, kind: 'C', freight: 6 })]
+    const asP = [ci({ unit: 100, qty: 2, kind: 'P', freight: 6 })]
+    expect(merchandiseTotalsOf(asC)).toEqual(merchandiseTotalsOf(asP))
+    expect(merchandiseTotalsOf(asC)).toMatchObject({ vProd: 20000, vFrete: 600 })
+    expect(merchandiseInvoiceTotalOf(asC, D)).toBe(206)
   })
 
   it('nota só de serviço → null (não há ramo de mercadoria)', () => {

@@ -5,6 +5,7 @@ import pool from '../shared/db/connection'
 import { listProductsLookup as orderProductsLookup } from '../modules/orders/orders.repository'
 import { getReturnableProducts } from '../modules/order-returns/order-returns.repository'
 import { assertReturnableInTx } from '../shared/order-return/order-return'
+import { listProductsLookup as taxRuleProductsLookup } from '../modules/tax-rules/tax-rules.repository'
 
 jest.mock('../shared/db/connection', () => ({
   __esModule: true,
@@ -51,5 +52,12 @@ describe('devolução', () => {
     const live = (conn.query.mock.calls as any[][]).find(c => (c[0] as string).includes('SELECT i.id, i.kind, i.quantity'))!
     expect(live[0]).toContain(MERCH)
     expect(live[1]).toEqual([60, 1])
+  })
+})
+
+describe('regra de tributação — lookup do critério produto', () => {
+  it('o lookup de produto da regra de mercadoria usa o predicado da peça (o C pode ter regra — a 157 do produto 677)', async () => {
+    await taxRuleProductsLookup('', 'setes_setes', 1)
+    expect(mockQuery.mock.calls[0][0]).toContain("AND kind IN ('P', 'M', 'C')")
   })
 })

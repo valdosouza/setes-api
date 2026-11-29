@@ -417,7 +417,7 @@ export function calculateItemTaxes(input: ItemTaxCalcInput): ItemTaxCalcResult {
     result.pisCofins = input.pisCofins.map((piece) => calcPisCofins(piece, input.merchandiseValue))
   }
 
-  if (input.kind === 'S' && input.issqn) {
+  if (input.productKind === 'S' && input.issqn) {
     result.issqn = calcIssqn(input.issqn, input.merchandiseValue)
   }
 
