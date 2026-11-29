@@ -164,7 +164,7 @@ router.post('/', controller.create)
  * @swagger
  * /api/orders/merchandise-lookup:
  *   get:
- *     summary: Lookup de mercadorias ativas (tb_product.kind IN P,M) pro seletor de itens
+ *     summary: Lookup de mercadorias ativas (tb_product.kind IN P,M,C) pro seletor de itens
  *     tags: [Orders]
  *     security:
  *       - BearerAuth: []

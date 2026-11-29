@@ -1,5 +1,6 @@
 import { PoolConnection } from 'mysql2/promise'
 import pool from '@shared/db/connection'
+import { merchandiseKindSql } from '@shared/product-kind'
 import { assertSchema } from '@shared/db/schema'
 import { HttpError } from '@shared/errors/http-error'
 
@@ -368,7 +369,7 @@ export async function assertReturnableInTx(
        FROM \`${s}\`.tb_order_item i
        JOIN \`${s}\`.tb_product p
          ON (p.id = i.tb_product_id AND p.tb_institution_id = i.tb_institution_id
-             AND p.kind IN ('P', 'M'))
+             AND ${merchandiseKindSql('p')})
       WHERE i.tb_order_id = ? AND i.tb_institution_id = ? AND i.terminal = 0
         AND i.deleted = 'N'`,
     [adjustOrderId, institutionId]
