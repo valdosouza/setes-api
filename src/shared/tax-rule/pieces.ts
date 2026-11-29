@@ -10,10 +10,13 @@ import {
  * PRESENÇA = incidência: salvar sincroniza (soft-delete geral + upsert das
  * presentes — padrão syncInterfaces do módulo modules); a leitura só devolve
  * as vivas. Decisões 1/23 do prompt da fase.
+ *
+ * CHAVE = (id, institution) na regra e nas 6 peças (GRUPO.E7.P2, migration 086 — PM-30): com matriz e filial no mesmo schema o
+ * mesmo `id` (TRB_CODIGO de cada Firebird, pelo setes-sync) existe nas duas; toda leitura e escrita de peça leva o par.
  */
 
 export async function loadPieces(
-  schemaName: string, ruleId: number
+  schemaName: string, institutionId: number, ruleId: number
 ): Promise<TaxRulePieces> {
   const s = assertSchema(schemaName)
   const pieces: TaxRulePieces = {}
@@ -23,36 +26,36 @@ export async function loadPieces(
             tb_deter_base_tax_icms_id AS modBc, tb_discharge_icms_id AS dischargeId,
             aliq, aliq_reduction AS aliqReduction, base_reduction AS baseReduction,
             deferred, deferred_aliq AS deferredAliq, highlight
-       FROM \`${s}\`.tb_tax_rule_icms WHERE id = ? AND deleted = 'N'`, [ruleId])
+       FROM \`${s}\`.tb_tax_rule_icms WHERE id = ? AND tb_institution_id = ? AND deleted = 'N'`, [ruleId, institutionId])
   if (icms[0]) pieces.icms = icms[0] as IcmsPiece
 
   const [st] = await pool.query<any[]>(
     `SELECT tb_deter_base_tax_icms_st_id AS modBcSt,
             propagate_base_reduction AS propagateBaseReduction
-       FROM \`${s}\`.tb_tax_rule_icms_st WHERE id = ? AND deleted = 'N'`, [ruleId])
+       FROM \`${s}\`.tb_tax_rule_icms_st WHERE id = ? AND tb_institution_id = ? AND deleted = 'N'`, [ruleId, institutionId])
   if (st[0]) pieces.icmsSt = st[0] as IcmsStPiece
 
   const [ipi] = await pool.query<any[]>(
     `SELECT tb_tax_ipi_id AS cst, aliq
-       FROM \`${s}\`.tb_tax_rule_ipi WHERE id = ? AND deleted = 'N'`, [ruleId])
+       FROM \`${s}\`.tb_tax_rule_ipi WHERE id = ? AND tb_institution_id = ? AND deleted = 'N'`, [ruleId, institutionId])
   if (ipi[0]) pieces.ipi = ipi[0] as IpiPiece
 
   const [pc] = await pool.query<any[]>(
     `SELECT kind, cst, aliq
        FROM \`${s}\`.tb_tax_rule_pis_cofins
-      WHERE id = ? AND deleted = 'N' ORDER BY kind`, [ruleId])
+      WHERE id = ? AND tb_institution_id = ? AND deleted = 'N' ORDER BY kind`, [ruleId, institutionId])
   if (pc.length) pieces.pisCofins = pc as PisCofinsPiece[]
 
   const [ii] = await pool.query<any[]>(
     `SELECT ii_aliq AS iiAliq, irpj_aliq AS irpjAliq, csll_aliq AS csllAliq,
             afrmm_aliq AS afrmmAliq, siscomex_aliq AS siscomexAliq
-       FROM \`${s}\`.tb_tax_rule_ii WHERE id = ? AND deleted = 'N'`, [ruleId])
+       FROM \`${s}\`.tb_tax_rule_ii WHERE id = ? AND tb_institution_id = ? AND deleted = 'N'`, [ruleId, institutionId])
   if (ii[0]) pieces.ii = ii[0] as IiPiece
 
   // IBS.E9.P3: a classificação de IBS/CBS que a regra presume (só o cClassTrib — o CST é o prefixo)
   const [ibscbs] = await pool.query<any[]>(
     `SELECT classification_code AS classificationCode
-       FROM \`${s}\`.tb_tax_rule_ibscbs WHERE id = ? AND deleted = 'N'`, [ruleId])
+       FROM \`${s}\`.tb_tax_rule_ibscbs WHERE id = ? AND tb_institution_id = ? AND deleted = 'N'`, [ruleId, institutionId])
   if (ibscbs[0]) pieces.ibscbs = { classificationCode: String(ibscbs[0].classificationCode) } as IbscbsPiece
 
   return pieces
@@ -63,23 +66,23 @@ export async function loadPieces(
  * upsert das presentes (ON DUPLICATE ressuscita — presença = incidência).
  */
 export async function savePieces(
-  conn: any, schemaName: string, ruleId: number, p: TaxRulePieces
+  conn: any, schemaName: string, institutionId: number, ruleId: number, p: TaxRulePieces
 ): Promise<void> {
   const s = assertSchema(schemaName)
   for (const t of ['tb_tax_rule_icms', 'tb_tax_rule_icms_st', 'tb_tax_rule_ipi',
                    'tb_tax_rule_pis_cofins', 'tb_tax_rule_ii']) {
     await conn.query(
-      `UPDATE \`${s}\`.${t} SET deleted = 'S', updated_at = NOW() WHERE id = ?`,
-      [ruleId])
+      `UPDATE \`${s}\`.${t} SET deleted = 'S', updated_at = NOW() WHERE id = ? AND tb_institution_id = ?`,
+      [ruleId, institutionId])
   }
 
   if (p.icms) {
     await conn.query(
       `INSERT INTO \`${s}\`.tb_tax_rule_icms
-         (id, tb_tax_icms_nr_id, tb_tax_icms_sn_id, tb_deter_base_tax_icms_id,
+         (id, tb_institution_id, tb_tax_icms_nr_id, tb_tax_icms_sn_id, tb_deter_base_tax_icms_id,
           tb_discharge_icms_id, aliq, aliq_reduction, base_reduction,
           deferred, deferred_aliq, highlight, created_at, updated_at, deleted)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), 'N')
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), 'N')
        ON DUPLICATE KEY UPDATE
          tb_tax_icms_nr_id = VALUES(tb_tax_icms_nr_id),
          tb_tax_icms_sn_id = VALUES(tb_tax_icms_sn_id),
@@ -89,7 +92,7 @@ export async function savePieces(
          base_reduction = VALUES(base_reduction), deferred = VALUES(deferred),
          deferred_aliq = VALUES(deferred_aliq), highlight = VALUES(highlight),
          deleted = 'N', updated_at = NOW()`,
-      [ruleId, p.icms.cstNr ?? null, p.icms.csosn ?? null, p.icms.modBc ?? null,
+      [ruleId, institutionId, p.icms.cstNr ?? null, p.icms.csosn ?? null, p.icms.modBc ?? null,
        p.icms.dischargeId ?? null, p.icms.aliq ?? null,
        p.icms.aliqReduction ?? null, p.icms.baseReduction ?? null,
        p.icms.deferred ?? 'N', p.icms.deferredAliq ?? null,
@@ -105,51 +108,51 @@ export async function savePieces(
     }
     await conn.query(
       `INSERT INTO \`${s}\`.tb_tax_rule_icms_st
-         (id, tb_deter_base_tax_icms_st_id, propagate_base_reduction,
+         (id, tb_institution_id, tb_deter_base_tax_icms_st_id, propagate_base_reduction,
           created_at, updated_at, deleted)
-       VALUES (?, ?, ?, NOW(), NOW(), 'N')
+       VALUES (?, ?, ?, ?, NOW(), NOW(), 'N')
        ON DUPLICATE KEY UPDATE
          tb_deter_base_tax_icms_st_id = VALUES(tb_deter_base_tax_icms_st_id),
          propagate_base_reduction = VALUES(propagate_base_reduction),
          deleted = 'N', updated_at = NOW()`,
-      [ruleId, p.icmsSt.modBcSt ?? null,
+      [ruleId, institutionId, p.icmsSt.modBcSt ?? null,
        p.icmsSt.propagateBaseReduction ?? 'N'])
   }
 
   if (p.ipi) {
     await conn.query(
       `INSERT INTO \`${s}\`.tb_tax_rule_ipi
-         (id, tb_tax_ipi_id, aliq, created_at, updated_at, deleted)
-       VALUES (?, ?, ?, NOW(), NOW(), 'N')
+         (id, tb_institution_id, tb_tax_ipi_id, aliq, created_at, updated_at, deleted)
+       VALUES (?, ?, ?, ?, NOW(), NOW(), 'N')
        ON DUPLICATE KEY UPDATE
          tb_tax_ipi_id = VALUES(tb_tax_ipi_id), aliq = VALUES(aliq),
          deleted = 'N', updated_at = NOW()`,
-      [ruleId, p.ipi.cst, p.ipi.aliq ?? null])
+      [ruleId, institutionId, p.ipi.cst, p.ipi.aliq ?? null])
   }
 
   for (const pc of p.pisCofins ?? []) {
     await conn.query(
       `INSERT INTO \`${s}\`.tb_tax_rule_pis_cofins
-         (id, kind, cst, aliq, created_at, updated_at, deleted)
-       VALUES (?, ?, ?, ?, NOW(), NOW(), 'N')
+         (id, tb_institution_id, kind, cst, aliq, created_at, updated_at, deleted)
+       VALUES (?, ?, ?, ?, ?, NOW(), NOW(), 'N')
        ON DUPLICATE KEY UPDATE
          cst = VALUES(cst), aliq = VALUES(aliq),
          deleted = 'N', updated_at = NOW()`,
-      [ruleId, pc.kind, pc.cst, pc.aliq ?? null])
+      [ruleId, institutionId, pc.kind, pc.cst, pc.aliq ?? null])
   }
 
   if (p.ii) {
     await conn.query(
       `INSERT INTO \`${s}\`.tb_tax_rule_ii
-         (id, ii_aliq, irpj_aliq, csll_aliq, afrmm_aliq, siscomex_aliq,
+         (id, tb_institution_id, ii_aliq, irpj_aliq, csll_aliq, afrmm_aliq, siscomex_aliq,
           created_at, updated_at, deleted)
-       VALUES (?, ?, ?, ?, ?, ?, NOW(), NOW(), 'N')
+       VALUES (?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), 'N')
        ON DUPLICATE KEY UPDATE
          ii_aliq = VALUES(ii_aliq), irpj_aliq = VALUES(irpj_aliq),
          csll_aliq = VALUES(csll_aliq), afrmm_aliq = VALUES(afrmm_aliq),
          siscomex_aliq = VALUES(siscomex_aliq),
          deleted = 'N', updated_at = NOW()`,
-      [ruleId, p.ii.iiAliq ?? null, p.ii.irpjAliq ?? null,
+      [ruleId, institutionId, p.ii.iiAliq ?? null, p.ii.irpjAliq ?? null,
        p.ii.csllAliq ?? null, p.ii.afrmmAliq ?? null,
        p.ii.siscomexAliq ?? null])
   }
@@ -159,18 +162,18 @@ export async function savePieces(
   // daquela regra pararia de faturar, D-IB134); `null` explícito = remove; objeto = grava (o upsert ressuscita a linha).
   if (p.ibscbs === null) {
     await conn.query(
-      `UPDATE \`${s}\`.tb_tax_rule_ibscbs SET deleted = 'S', updated_at = NOW() WHERE id = ?`,
-      [ruleId])
+      `UPDATE \`${s}\`.tb_tax_rule_ibscbs SET deleted = 'S', updated_at = NOW() WHERE id = ? AND tb_institution_id = ?`,
+      [ruleId, institutionId])
   }
   if (p.ibscbs) {
     await conn.query(
       `INSERT INTO \`${s}\`.tb_tax_rule_ibscbs
-         (id, classification_code, created_at, updated_at, deleted)
-       VALUES (?, ?, NOW(), NOW(), 'N')
+         (id, tb_institution_id, classification_code, created_at, updated_at, deleted)
+       VALUES (?, ?, ?, NOW(), NOW(), 'N')
        ON DUPLICATE KEY UPDATE
          classification_code = VALUES(classification_code),
          deleted = 'N', updated_at = NOW()`,
-      [ruleId, p.ibscbs.classificationCode])
+      [ruleId, institutionId, p.ibscbs.classificationCode])
   }
 }
 
@@ -306,7 +309,7 @@ export async function clearIcmsCodesForRegime(
   const column = group === 'simples' ? 'tb_tax_icms_nr_id' : 'tb_tax_icms_sn_id'
   const [result] = await pool.query<any>(
     `UPDATE \`${s}\`.tb_tax_rule_icms i
-       JOIN \`${s}\`.tb_tax_rule r ON r.id = i.id
+       JOIN \`${s}\`.tb_tax_rule r ON r.id = i.id AND r.tb_institution_id = i.tb_institution_id
         SET i.${column} = NULL, i.updated_at = NOW()
       WHERE r.tb_institution_id = ? AND r.deleted = 'N'
         AND i.deleted = 'N' AND i.${column} IS NOT NULL`,

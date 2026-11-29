@@ -123,7 +123,7 @@ export async function getTaxRule(
     stateId: r.tb_state_id, observationId: r.tb_observation_id,
     taxesId: r.tb_taxes_id,
   }
-  return { selector, pieces: await loadPieces(s, id) }
+  return { selector, pieces: await loadPieces(s, institutionId, id) }
 }
 
 function toPieces(input: TaxRuleBodyDto): TaxRulePieces {
@@ -163,7 +163,7 @@ export async function insertTaxRuleCascade(
        sel.purpose, sel.direction, sel.cfopId ?? null,
        sel.stateId ?? null, sel.observationId ?? null, sel.taxesId ?? null]
     )
-    await savePieces(conn, s, id, toPieces(input))
+    await savePieces(conn, s, institutionId, id, toPieces(input))
     await conn.commit()
     return id
   } catch (err) {
@@ -202,7 +202,7 @@ export async function updateTaxRuleCascade(
     if (Number(result?.affectedRows ?? 0) === 0) {
       throw new HttpError(404, `Regra de tributação ${id} não encontrada`)
     }
-    await savePieces(conn, s, id, toPieces(input))
+    await savePieces(conn, s, institutionId, id, toPieces(input))
     await conn.commit()
   } catch (err) {
     await conn.rollback()

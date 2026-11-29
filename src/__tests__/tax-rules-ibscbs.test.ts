@@ -43,17 +43,17 @@ describe('loadPieces / savePieces — a peça ibscbs', () => {
       .mockResolvedValueOnce([[]]).mockResolvedValueOnce([[]]).mockResolvedValueOnce([[]])
       .mockResolvedValueOnce([[]]).mockResolvedValueOnce([[]])
       .mockResolvedValueOnce([[{ classificationCode: '000001' }]])
-    const pieces = await loadPieces('setes_setes', 7)
+    const pieces = await loadPieces('setes_setes', 1, 7)
     expect(pieces).toEqual({ ibscbs: { classificationCode: '000001' } })
     expect(mockQuery).toHaveBeenCalledTimes(6)
     const last = mockQuery.mock.calls[5]
-    expect(sqlOf(last)).toContain("FROM `setes_setes`.tb_tax_rule_ibscbs WHERE id = ? AND deleted = 'N'")
-    expect(last[1]).toEqual([7])
+    expect(sqlOf(last)).toContain("FROM `setes_setes`.tb_tax_rule_ibscbs WHERE id = ? AND tb_institution_id = ? AND deleted = 'N'")
+    expect(last[1]).toEqual([7, 1])
   })
 
   it('loadPieces sem linha viva não devolve a chave (ausência = a regra não define IBS/CBS)', async () => {
     mockQuery.mockResolvedValue([[]])
-    const pieces = await loadPieces('setes_setes', 7)
+    const pieces = await loadPieces('setes_setes', 1, 7)
     expect(pieces).toEqual({})
     expect('ibscbs' in pieces).toBe(false)
   })
@@ -64,27 +64,77 @@ describe('loadPieces / savePieces — a peça ibscbs', () => {
 
   it('savePieces com a peça: as irmãs são substituídas e a classificação é gravada por upsert (ressuscita a linha)', async () => {
     const conn = { query: jest.fn().mockResolvedValue([{}]) }
-    await savePieces(conn, 'setes_setes', 7, { ibscbs: { classificationCode: '000001' } })
+    await savePieces(conn, 'setes_setes', 1, 7, { ibscbs: { classificationCode: '000001' } })
     expect(conn.query).toHaveBeenCalledTimes(6)
     expect(softDeletedOf(conn)).toEqual(SIBLINGS)
     const upsert = conn.query.mock.calls[5]
-    expect(sqlOf(upsert)).toContain('INSERT INTO `setes_setes`.tb_tax_rule_ibscbs (id, classification_code, created_at, updated_at, deleted)')
+    expect(sqlOf(upsert)).toContain('INSERT INTO `setes_setes`.tb_tax_rule_ibscbs (id, tb_institution_id, classification_code, created_at, updated_at, deleted)')
     expect(sqlOf(upsert)).toContain("ON DUPLICATE KEY UPDATE classification_code = VALUES(classification_code), deleted = 'N'")
-    expect(upsert[1]).toEqual([7, '000001'])
+    expect(upsert[1]).toEqual([7, 1, '000001'])
   })
 
   it('D-IB137 — savePieces SEM a chave: a classificação gravada não é tocada (nem apagada, nem regravada)', async () => {
     const conn = { query: jest.fn().mockResolvedValue([{}]) }
-    await savePieces(conn, 'setes_setes', 7, { ipi: { cst: '50', aliq: 0 } })
+    await savePieces(conn, 'setes_setes', 1, 7, { ipi: { cst: '50', aliq: 0 } })
     expect(softDeletedOf(conn)).toEqual(SIBLINGS)
     expect(conn.query.mock.calls.some(c => sqlOf(c).includes('tb_tax_rule_ibscbs'))).toBe(false)
   })
 
   it('D-IB137 — savePieces com `ibscbs: null`: remove a classificação (soft-delete), sem gravar', async () => {
     const conn = { query: jest.fn().mockResolvedValue([{}]) }
-    await savePieces(conn, 'setes_setes', 7, { ipi: { cst: '50', aliq: 0 }, ibscbs: null })
+    await savePieces(conn, 'setes_setes', 1, 7, { ipi: { cst: '50', aliq: 0 }, ibscbs: null })
     expect(softDeletedOf(conn)).toEqual([...SIBLINGS, 'tb_tax_rule_ibscbs'])
     expect(conn.query.mock.calls.some(c => sqlOf(c).includes('INSERT INTO `setes_setes`.tb_tax_rule_ibscbs'))).toBe(false)
+  })
+})
+
+// GRUPO.E7.P2 (PM-30, migration 086): a regra e as peças têm a chave (id, institution). O banco é simulado: os casos afirmam o
+// SQL e os parâmetros EMITIDOS (o par em cada SELECT, UPDATE e INSERT das peças); o isolamento em banco é provado ao vivo por
+// scripts/prove-086-tax-rule-institution-key.ts.
+describe('GRUPO.E7.P2 — duas institutions, o mesmo id de regra: as peças vão sempre pelo par', () => {
+  const PIECE_TABLES = ['tb_tax_rule_icms', 'tb_tax_rule_icms_st', 'tb_tax_rule_ipi', 'tb_tax_rule_pis_cofins',
+                        'tb_tax_rule_ii', 'tb_tax_rule_ibscbs']
+
+  it.each([[1], [2]])('loadPieces da institution %p: as 6 leituras filtram id E institution, com o par nos parâmetros', async inst => {
+    mockQuery.mockResolvedValue([[]])
+    await loadPieces('setes_grupo', inst, 7)
+    expect(mockQuery).toHaveBeenCalledTimes(6)
+    mockQuery.mock.calls.forEach((call, i) => {
+      expect(sqlOf(call)).toContain(`FROM \`setes_grupo\`.${PIECE_TABLES[i]} WHERE id = ? AND tb_institution_id = ? AND deleted = 'N'`)
+      expect(call[1]).toEqual([7, inst])
+    })
+  })
+
+  it('savePieces da filial: apaga (soft) só as peças do par e grava cada peça com a institution na chave', async () => {
+    const conn = { query: jest.fn().mockResolvedValue([{}]) }
+    await savePieces(conn, 'setes_grupo', 2, 7, {
+      icms: { cstNr: '00', aliq: 18 } as any, icmsSt: { modBcSt: '4' } as any, ipi: { cst: '50', aliq: 5 },
+      pisCofins: [{ kind: 'P', cst: '01', aliq: 1.65 }, { kind: 'C', cst: '01', aliq: 7.6 }],
+      ii: { iiAliq: 10 } as any, ibscbs: { classificationCode: '000001' },
+    })
+    const calls = conn.query.mock.calls
+    const softDeletes = calls.filter(c => / SET deleted = 'S'/.test(sqlOf(c)))
+    expect(softDeletes).toHaveLength(5)
+    for (const c of softDeletes) {
+      expect(sqlOf(c)).toMatch(/WHERE id = \? AND tb_institution_id = \?$/)
+      expect(c[1]).toEqual([7, 2])
+    }
+    const inserts = calls.filter(c => /^INSERT INTO/.test(sqlOf(c)))
+    expect(inserts.map(c => /\.(tb_tax_rule_\w+) \(/.exec(sqlOf(c))?.[1]))
+      .toEqual(['tb_tax_rule_icms', 'tb_tax_rule_icms_st', 'tb_tax_rule_ipi', 'tb_tax_rule_pis_cofins',
+                'tb_tax_rule_pis_cofins', 'tb_tax_rule_ii', 'tb_tax_rule_ibscbs'])
+    for (const c of inserts) {
+      expect(sqlOf(c)).toMatch(/ \(id, tb_institution_id, /)
+      expect(c[1].slice(0, 2)).toEqual([7, 2])
+    }
+  })
+
+  it('savePieces com `ibscbs: null`: a remoção da classificação também vai pelo par', async () => {
+    const conn = { query: jest.fn().mockResolvedValue([{}]) }
+    await savePieces(conn, 'setes_grupo', 2, 7, { ipi: { cst: '50', aliq: 0 }, ibscbs: null })
+    const removal = conn.query.mock.calls.find(c => sqlOf(c).includes('tb_tax_rule_ibscbs SET deleted'))!
+    expect(sqlOf(removal)).toContain("tb_tax_rule_ibscbs SET deleted = 'S', updated_at = NOW() WHERE id = ? AND tb_institution_id = ?")
+    expect(removal[1]).toEqual([7, 2])
   })
 })
 
@@ -153,7 +203,8 @@ describe('cadastro — conferência da classificação (D-IB136: existência e v
     await service.createTaxRule('setes_setes', 1, body('000001'))
     const upsert = conn.query.mock.calls.find(c => sqlOf(c).includes('INSERT INTO `setes_setes`.tb_tax_rule_ibscbs'))
     expect(upsert).toBeDefined()
-    expect(upsert![1][1]).toBe('000001')
+    expect(upsert![1][1]).toBe(1)            // GRUPO.E7.P2: a institution da sessão na chave da peça
+    expect(upsert![1][2]).toBe('000001')
     expect(conn.commit).toHaveBeenCalled()
   })
 

@@ -725,7 +725,9 @@ async function reportImpact(conn: Conn, report: ApplyReport, lost: LostCodes): P
 }
 
 /** IBS.E9.P4: regras de tributação VIVAS de cada cliente cujo cClassTrib o faturamento do regular recusaria no modelo 55 depois
- *  da carga. Erro de leitura num schema vira problema listado — nunca derruba o ensaio. */
+ *  da carga. Erro de leitura num schema vira problema listado — nunca derruba o ensaio.
+ *  A peça junta com a regra pela chave inteira (id, institution — GRUPO.E7.P2, migration 086): só pelo id, o mesmo id na matriz
+ *  e na filial contaria a peça duas vezes. */
 async function reportRuleImpact(conn: Conn, report: ApplyReport, accepted: ReadonlySet<string>): Promise<void> {
   const [inst] = await conn.query<any[]>(
     `SELECT schema_name, active FROM ${C}.tb_institution WHERE deleted = 'N' ORDER BY schema_name`)
@@ -736,7 +738,8 @@ async function reportRuleImpact(conn: Conn, report: ApplyReport, accepted: Reado
       const [rows] = await conn.query<any[]>(
         `SELECT x.classification_code AS code, COUNT(*) AS n, GROUP_CONCAT(x.id ORDER BY x.id SEPARATOR ',') AS ids
            FROM \`${schema}\`.tb_tax_rule_ibscbs x
-           JOIN \`${schema}\`.tb_tax_rule r ON r.id = x.id AND r.deleted = 'N'
+           JOIN \`${schema}\`.tb_tax_rule r
+             ON r.id = x.id AND r.tb_institution_id = x.tb_institution_id AND r.deleted = 'N'
           WHERE x.deleted = 'N' AND x.classification_code NOT IN (?) GROUP BY x.classification_code`, [codes])
       for (const r of rows) {
         const ruleIds = String(r.ids ?? '').split(',').filter(Boolean).slice(0, IMPACT_IDS_MAX).map(Number)

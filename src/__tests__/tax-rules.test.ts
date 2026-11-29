@@ -301,7 +301,7 @@ describe('findInvalidCatalogCodes (decisão 33 — integridade na peça)', () =>
 describe('savePieces (invariantes do domínio)', () => {
   it('ICMS-ST sem ICMS próprio é 422 dentro da transação (P3.3)', async () => {
     const conn = { query: jest.fn().mockResolvedValue([{}]) }
-    await expect(savePieces(conn, 'setes_setes', 1,
+    await expect(savePieces(conn, 'setes_setes', 1, 1,
       { icmsSt: { modBcSt: '4' } as any }))
       .rejects.toMatchObject({ statusCode: 422 })
   })
@@ -445,6 +445,8 @@ describe('D42 — coerência do código ICMS com o regime do emitente', () => {
     const sqlSimples = mockQuery.mock.calls[0][0] as string
     expect(sqlSimples).toContain('SET i.tb_tax_icms_nr_id = NULL')
     expect(sqlSimples).toContain("r.tb_institution_id = ? AND r.deleted = 'N'")
+    // GRUPO.E7.P2 (migration 086): a peça junta com a regra pela chave inteira — só pelo id, o mesmo id da outra institution casaria
+    expect(sqlSimples).toContain('ON r.id = i.id AND r.tb_institution_id = i.tb_institution_id')
     expect(sqlSimples).toContain("i.deleted = 'N' AND i.tb_tax_icms_nr_id IS NOT NULL")
     expect(mockQuery.mock.calls[0][1]).toEqual([1])
 

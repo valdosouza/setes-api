@@ -1162,7 +1162,8 @@ describe('applyCatalog — redução, modelo 55 e impacto nas regras de tributa�
     const t: Record<string, Row[] | ((sql: string, params: unknown[]) => Row[])> = { ...baseTables() }
     t.tb_institution = [{ schema_name: 'setes_a', active: 'S' }, { schema_name: 'setes_b', active: 'N' }]
     let params: unknown[] = []
-    t['setes_a.tb_tax_rule_ibscbs'] = (_sql, p) => { params = p; return [{ code: '000006', n: 2, ids: '4,5' }] }
+    let ruleSql = ''
+    t['setes_a.tb_tax_rule_ibscbs'] = (sql, p) => { params = p; ruleSql = sql; return [{ code: '000006', n: 2, ids: '4,5' }] }
     t['setes_b.tb_tax_rule_ibscbs'] = () => { throw Object.assign(new Error('denied'), { code: 'ER_TABLEACCESS_DENIED_ERROR' }) }
     const { conn } = fakeConn(t)
     const r = await applyCatalog(conn, {
@@ -1171,6 +1172,8 @@ describe('applyCatalog — redução, modelo 55 e impacto nas regras de tributa�
     })
     // aceitos no regular no 55: só o 000001 (000006 não tem presença no 55)
     expect(params).toEqual([['000001']])
+    // GRUPO.E7.P2 (migration 086): a peça junta com a regra pela chave inteira — o mesmo id na matriz e na filial não conta dobrado
+    expect(ruleSql.replace(/\s+/g, ' ')).toContain('ON r.id = x.id AND r.tb_institution_id = x.tb_institution_id')
     expect(r.ruleImpact).toEqual([{ schema: 'setes_a', institutionActive: true, code: '000006', rules: 2, ruleIds: [4, 5] }])
     expect(r.impactProblems).toEqual(expect.arrayContaining([expect.stringMatching(/^setes_b \(regras\): ER_TABLEACCESS_DENIED_ERROR/)]))
 

@@ -313,7 +313,7 @@ export async function validateOrder(
   const validatePiecesOf = async (ruleId: number): Promise<TaxRulePieces> => {
     let pieces = validatePiecesCache.get(ruleId)
     if (!pieces) {
-      pieces = (await loadPieces(schemaName, ruleId)) ?? {}
+      pieces = (await loadPieces(schemaName, institutionId, ruleId)) ?? {}
       validatePiecesCache.set(ruleId, pieces)
     }
     return pieces
@@ -700,7 +700,7 @@ async function invoiceOrderOnce(
       if (!link) { withRule.push(i); continue }
       let pieces = piecesCache.get(link.taxRuleId)
       if (!pieces) {
-        pieces = await loadPieces(schemaName, link.taxRuleId)
+        pieces = await loadPieces(schemaName, institutionId, link.taxRuleId)
         piecesCache.set(link.taxRuleId, pieces)
       }
       withRule.push({ ...i, ...pisCofinsCstOf(pieces) })
@@ -753,7 +753,7 @@ async function invoiceOrderOnce(
       if (cached) {
         pieces = cached
       } else {
-        pieces = await loadPieces(schemaName, link.taxRuleId)
+        pieces = await loadPieces(schemaName, institutionId, link.taxRuleId)
         piecesCache.set(link.taxRuleId, pieces)
       }
     }
