@@ -1,7 +1,7 @@
 /// <reference types="jest" />
 // GRUPO.E7.P2 (PM-30) — migration 086: a regra de tributação e as 6 peças com a institution na CHAVE.
 // A migration não é aplicada aqui: o teste lê o arquivo e cerca a FORMA decidida (desenho §3; prova ao vivo em
-// scripts/prove-tax-rule-institution-key.ts).
+// scripts/prove-086-tax-rule-institution-key.ts).
 import fs from 'fs'
 import path from 'path'
 import { splitStatements } from '../migrations/runner'
@@ -29,11 +29,29 @@ const at = (pred: (s: string) => boolean) => statements.findIndex(pred)
 const alter = (t: string) => (s: string) => s.startsWith(`ALTER TABLE \`${t}\``)
 
 describe('migration 086 — chave composta (id, institution) da regra de tributação e das peças', () => {
-  it('só ALTER e UPDATE nas 7 tabelas da família: nenhum DELETE, DROP TABLE, INSERT IGNORE ou sql_mode', () => {
-    for (const s of statements) {
-      expect(s).toMatch(/^(ALTER TABLE|UPDATE) `tb_tax_rule(_icms|_icms_st|_ipi|_pis_cofins|_ii|_ibscbs)?`/)
-      expect(s).not.toMatch(/\bDELETE\b|DROP TABLE|INSERT IGNORE|sql_mode|foreign_key_checks/i)
+  /** O passo 0 (sondas na tabela temporária) e o resto. */
+  const PROBE = statements.slice(0, 4)
+  const DDL = statements.slice(4)
+
+  it('passo 0, ANTES de qualquer DDL: as sondas param pelo NOME da causa (órfã, regra sem institution, FK desconhecida)', () => {
+    expect(PROBE[0]).toBe('DROP TEMPORARY TABLE IF EXISTS `tmp_086_probe`')
+    expect(PROBE[1].startsWith('CREATE TEMPORARY TABLE `tmp_086_probe`')).toBe(true)
+    expect(PROBE[1]).toContain('CONSTRAINT `ck_086_no_orphan_piece` CHECK (`orphan_pieces` = 0)')
+    expect(PROBE[1]).toContain('CONSTRAINT `ck_086_rule_has_institution` CHECK (`rules_without_institution` = 0)')
+    expect(PROBE[1]).toContain('CONSTRAINT `ck_086_known_rule_fks` CHECK (`unknown_rule_fks` = 0)')
+    expect(PROBE[2].startsWith('INSERT INTO `tmp_086_probe`')).toBe(true)
+    for (const t of PIECES) {
+      expect(PROBE[2]).toContain(`FROM \`${t}\` x LEFT JOIN \`tb_tax_rule\` r ON r.\`id\` = x.\`id\` WHERE r.\`id\` IS NULL`)
+      expect(PROBE[2]).toContain(`'${FK[t]}'`)
     }
+    expect(PROBE[2]).toContain("FROM `tb_tax_rule` WHERE `tb_institution_id` IS NULL OR `tb_institution_id` = 0")
+    expect(PROBE[2]).toContain("`REFERENCED_TABLE_SCHEMA` = DATABASE() AND `REFERENCED_TABLE_NAME` = 'tb_tax_rule'")
+    expect(PROBE[3]).toBe('DROP TEMPORARY TABLE `tmp_086_probe`')
+  })
+
+  it('depois das sondas, só ALTER e UPDATE nas 7 tabelas da família; em nenhum comando DELETE, DROP TABLE, INSERT IGNORE ou sql_mode', () => {
+    for (const s of DDL) expect(s).toMatch(/^(ALTER TABLE|UPDATE) `tb_tax_rule(_icms|_icms_st|_ipi|_pis_cofins|_ii|_ibscbs)?`/)
+    for (const s of statements) expect(s).not.toMatch(/\bDELETE\b|DROP TABLE|INSERT IGNORE|sql_mode|foreign_key_checks/i)
   })
 
   it('re-executável: coluna por IF NOT EXISTS, travas e FK saem por IF EXISTS antes de entrar', () => {
@@ -60,13 +78,15 @@ describe('migration 086 — chave composta (id, institution) da regra de tributa
     for (const t of PIECES) {
       const add = at(s => s.startsWith(`ALTER TABLE \`${t}\` ADD COLUMN IF NOT EXISTS`))
       const fill = at(s => s.startsWith(`UPDATE \`${t}\` x JOIN`))
+      const lockOff = at(s => s === `ALTER TABLE \`${t}\` DROP CONSTRAINT IF EXISTS \`${CK[t]}\``)
       const lockOn = at(s => s === `ALTER TABLE \`${t}\` ADD CONSTRAINT \`${CK[t]}\` CHECK (\`tb_institution_id\` IS NOT NULL AND \`tb_institution_id\` <> 0)`)
       const fkOff = at(s => s === `ALTER TABLE \`${t}\` DROP FOREIGN KEY IF EXISTS \`${FK[t]}\``)
       const piecePk = at(s => s === `ALTER TABLE \`${t}\` DROP CONSTRAINT \`${CK[t]}\`, MODIFY COLUMN \`tb_institution_id\` INT(11) NOT NULL, `
         + `DROP PRIMARY KEY, ADD PRIMARY KEY ${pkOf(t)}`)
       const fkOn = at(s => s === `ALTER TABLE \`${t}\` ADD CONSTRAINT \`${FK[t]}\` FOREIGN KEY IF NOT EXISTS (\`id\`, \`tb_institution_id\`) `
         + 'REFERENCES `tb_tax_rule` (`id`, `tb_institution_id`)')
-      expect([add, fill, lockOn, fkOff, piecePk, fkOn].every(i => i > -1)).toBe(true)
+      expect([add, fill, lockOff, lockOn, fkOff, piecePk, fkOn].every(i => i > -1)).toBe(true)
+      expect(lockOff).toBeLessThan(lockOn)       // a trava de uma tentativa anterior sai antes (senão o ADD repetiria o nome)
       expect(add).toBeLessThan(fill)
       expect(fill).toBeLessThan(lockOn)          // a trava confere as linhas JÁ preenchidas (órfã = 4025, nunca 0 calado)
       expect(lockOn).toBeLessThan(piecePk)       // a trava entra antes do MODIFY e sai no MESMO ALTER dele

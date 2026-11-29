@@ -5,17 +5,20 @@
  * e classificação de IBS/CBS — não mudam na 086 e são omitidas, o que a saída registra). A 086 é lida do arquivo e aplicada pelo
  * MESMO quebrador de comandos do executor (`splitStatements`).
  *
- * Roda tudo DUAS vezes, uma por modo de sessão: o modo do SERVIDOR (o que o boot do setes-api usa — o executor não liga o modo
- * estrito, `src/migrations/runner.ts`) e uma sessão com `STRICT_ALL_TABLES` somado. Em cada modo:
+ * Roda tudo DUAS vezes, uma por modo de sessão montado de forma explícita a partir do modo do servidor (impresso; é o que o boot do
+ * setes-api usa — o executor não liga o modo estrito, `src/migrations/runner.ts`): SEM modo estrito (o dev, PADROES_BANCO linha 121)
+ * e COM `STRICT_ALL_TABLES`. Em cada modo:
  *  1. dados já gravados: regras e peças (todas as 6) em DUAS institutions, uma regra apagada (soft) com peças;
  *  2. aplica a 086: nenhuma linha perdida em nenhuma das 7 tabelas, e cada peça recebeu a institution da SUA regra;
  *  3. forma: PK (id, institution) na regra e nas peças (PIS/COFINS + kind), `tb_institution_id` NOT NULL nas 7, as 6 FK com o nome
  *     antigo e compostas para a regra, nenhuma trava `ck_txr_*_institution_filled` sobrando;
  *  4. reexecução: nenhum erro e nada muda (forma e dados);
  *  5. mesmo `id` de regra em duas institutions coexiste (regra e peças), e peça sem a regra do par é recusada pela FK (1452);
- *  6. estado parcial (processo morto no meio do passo 7 da 086, com parte das FK compostas já criadas): a 086 de novo completa;
- *  7. peça órfã (gravada com a checagem de FK desligada): a 086 PARA na trava (4025), a peça continua lá e a coluna segue NULL
- *     (nunca 0 calado), nada apagado.
+ *  6. estado parcial (processo morto depois de QUALQUER comando da 086 — DDL não é transacional): a 086 inteira de novo completa,
+ *     com a forma final e sem perder linha, a partir de cada corte;
+ *  7. o que já se sabe que pararia a 086 para no passo 0, ANTES de qualquer DDL, pelo nome da causa (4025), com nada mudado e nada
+ *     apagado: peça órfã (gravada com a checagem de FK desligada; corrigida a causa, a 086 completa), regra com institution 0 e FK
+ *     desconhecida apontando para a regra.
  * Apaga os schemas de prova no fim (inclusive em falha), e só os do prefixo `zz_tmp_e7_`. NUNCA escreve em `setes_central` nem em
  * schema de cliente.
  *
@@ -32,7 +35,7 @@ const M025 = SQL('025_tax_rule_family.sql')
 const M083 = SQL('083_ibscbs_merchandise_classification.sql')
 const M086 = SQL('086_tax_rule_institution_key.sql')
 const PREFIX = 'zz_tmp_e7_'
-const DAY = new Date().toISOString().slice(0, 10).replace(/-/g, '')
+const RUN = Date.now().toString(36)                    // marca da rodada no nome dos schemas (sem sentido de data)
 const A = 900701, B = 900702, GHOST = 900799          // institutions de prova (matriz, filial) e uma que não tem regra
 
 const PIECES = ['tb_tax_rule_icms', 'tb_tax_rule_icms_st', 'tb_tax_rule_ipi', 'tb_tax_rule_pis_cofins',
@@ -89,7 +92,7 @@ async function main() {
     if (!schema.startsWith(PREFIX)) throw new Error(`schema de prova fora do prefixo: ${schema}`)
     await conn.query(`DROP DATABASE IF EXISTS \`${schema}\``)
     await conn.query(`CREATE DATABASE \`${schema}\` DEFAULT CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci`)
-    created.push(schema)
+    if (!created.includes(schema)) created.push(schema)
     await conn.query(`USE \`${schema}\``)
     for (const t of FAMILY.slice(0, 6)) await conn.query(createWithoutCentral(M025, t))
     await conn.query(createWithoutCentral(M083, 'tb_tax_rule_ibscbs'))
@@ -166,14 +169,21 @@ async function main() {
 
   try {
     console.log('As FK para o setes_central (entidade, UF, desoneração, classificação IBS/CBS) foram OMITIDAS de propósito: a 086 não as toca.')
-    for (const mode of ['servidor', 'estrito'] as const) {
-      if (mode === 'estrito') {
-        await conn.query(`SET SESSION sql_mode = CONCAT_WS(',', @@SESSION.sql_mode, 'STRICT_ALL_TABLES')`)
-      }
+    const [[srv]] = await conn.query<any[]>('SELECT @@SESSION.sql_mode AS m') as any
+    const serverModes = String(srv.m ?? '').split(',').filter(Boolean)
+    console.log(`Modo do servidor (o que o boot do setes-api usa): '${serverModes.join(',')}'`)
+    const MODES = {
+      'sem estrito': serverModes.filter(x => x !== 'STRICT_TRANS_TABLES' && x !== 'STRICT_ALL_TABLES'),
+      estrito: [...serverModes.filter(x => x !== 'STRICT_ALL_TABLES'), 'STRICT_ALL_TABLES'],
+    }
+    for (const mode of ['sem estrito', 'estrito'] as const) {
+      await conn.query('SET SESSION sql_mode = ?', [MODES[mode].join(',')])
       const [[m]] = await conn.query<any[]>('SELECT @@SESSION.sql_mode AS m') as any
       console.log(`\n=== modo ${mode}: sql_mode = '${m.m}' ===`)
-      const tag = mode === 'servidor' ? 's' : 'x'
-      const S = `${PREFIX}${DAY}_${tag}_${process.pid}`
+      const strict = /STRICT_(TRANS|ALL)_TABLES/.test(String(m.m))
+      check(`[${mode}] 0. a sessão está ${mode === 'estrito' ? 'COM' : 'SEM'} modo estrito`, mode === 'estrito' ? strict : !strict, m.m)
+      const tag = mode === 'estrito' ? 'x' : 's'
+      const S = `${PREFIX}${RUN}_${tag}_${process.pid}`
 
       // 1. dados já gravados, em duas institutions
       await build(S)
@@ -230,24 +240,44 @@ async function main() {
       check(`[${mode}] 5. peça sem a regra do par (id 1 de uma institution sem regra) recusada pela FK composta`,
         ghost.startsWith('1452:'), ghost)
 
-      // 6. estado parcial: morto no meio do passo 7 (as 3 primeiras FK compostas criadas, as 3 últimas não)
-      const P = `${PREFIX}${DAY}_${tag}p_${process.pid}`
-      await build(P)
-      await rule(1, A); await pieces(1, null)
-      await rule(10, B); await pieces(10, null)
+      // 6. estado parcial: processo morto depois de QUALQUER comando da 086 (DDL não é transacional) → a 086 inteira de novo
+      //    completa, com a forma final e sem perder linha. Um schema por corte, refeito a cada volta.
+      const P = `${PREFIX}${RUN}_${tag}p_${process.pid}`
       const fkAdds = m086.filter(st => /ADD CONSTRAINT `fk_txr_\w+_rule` FOREIGN KEY IF NOT EXISTS/.test(st))
       check(`[${mode}] 6. pré: a 086 tem 6 comandos de FK composta`, fkAdds.length === 6, fkAdds.length)
-      const cut = m086.indexOf(fkAdds[3])
-      await apply(P, m086.slice(0, cut))
-      const partial = await shape(P)
-      check(`[${mode}] 6. pré: o estado parcial tem 3 FK compostas`, Object.keys(partial.fk).length === 3, partial.fk)
-      const resumed = await errOf(() => apply(P))
-      const s6 = await shape(P)
-      check(`[${mode}] 6. a 086 de novo completa a partir do estado parcial (a PK da regra só é trocada depois de tirar as FK)`,
-        resumed === 'ACEITOU' && JSON.stringify(s6) === JSON.stringify(s1), { resumed, s6 })
+      const midCut = m086.indexOf(fkAdds[3])
+      const failedCuts: Array<{ k: number; why: string }> = []
+      let midFk = -1
+      for (let k = 1; k < m086.length; k++) {
+        await build(P)
+        await rule(1, A); await pieces(1, null)
+        await rule(10, B); await pieces(10, null)
+        const seeded = await counts(P)
+        const partialRun = await errOf(() => apply(P, m086.slice(0, k)))
+        if (partialRun !== 'ACEITOU') { failedCuts.push({ k, why: `parte da 086: ${partialRun}` }); continue }
+        if (k === midCut) midFk = Object.keys((await shape(P)).fk).length
+        const resumed = await errOf(() => apply(P))
+        if (resumed !== 'ACEITOU') { failedCuts.push({ k, why: `086 inteira: ${resumed}` }); continue }
+        if (JSON.stringify(await shape(P)) !== JSON.stringify(s1)) { failedCuts.push({ k, why: 'forma diferente da final' }); continue }
+        if (JSON.stringify(await counts(P)) !== JSON.stringify(seeded)) failedCuts.push({ k, why: 'contagem de linhas mudou' })
+      }
+      await conn.query(`DROP DATABASE IF EXISTS \`${P}\``)
+      check(`[${mode}] 6. pré: no corte do meio das FK compostas, o estado parcial tinha 3 delas`, midFk === 3, midFk)
+      check(`[${mode}] 6. a 086 completa a partir de cada um dos ${m086.length - 1} estados parciais (forma final, nenhuma linha perdida)`,
+        failedCuts.length === 0, failedCuts)
 
-      // 7. peça órfã
-      const O = `${PREFIX}${DAY}_${tag}o_${process.pid}`
+      // 7. o que já se sabe que pararia a 086 para no passo 0, ANTES de qualquer DDL, pelo nome da causa; nada muda, nada é apagado
+      /** Nenhum DDL da 086 aconteceu: nenhuma coluna nova nas peças, nenhuma trava, a PK só `id` e as 6 FK antigas no lugar. */
+      const untouched = async (schema: string) => {
+        const [[c]] = await conn.query<any[]>(
+          `SELECT COUNT(*) n FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = ? AND COLUMN_NAME = 'tb_institution_id' AND TABLE_NAME <> 'tb_tax_rule'`, [schema]) as any
+        const sh = await shape(schema)
+        return Number(c.n) === 0 && sh.ck.length === 0 && sh.pk.tb_tax_rule === 'id'
+          && PIECES.every(t => sh.fk[t] === `${FK_NAME[t]}(id)->(id)`)
+      }
+      const O = `${PREFIX}${RUN}_${tag}o_${process.pid}`
+      // 7a. peça órfã (gravada com a checagem de FK desligada)
       await build(O)
       await rule(1, A); await pieces(1, null)
       await conn.query('SET SESSION foreign_key_checks = 0')
@@ -255,24 +285,56 @@ async function main() {
                         VALUES (77, '50', NOW(), NOW(), 'N')`)
       await conn.query('SET SESSION foreign_key_checks = 1')
       const orphanRun = await errOf(() => apply(O))
-      check(`[${mode}] 7. peça órfã: a 086 PARA na trava (4025, ck_txr_ipi_institution_filled)`,
-        orphanRun === '4025:ck_txr_ipi_institution_filled', orphanRun)
-      const [[orphan]] = await conn.query<any[]>(
-        `SELECT COUNT(*) n, SUM(tb_institution_id IS NULL) z FROM \`${O}\`.tb_tax_rule_ipi WHERE id = 77`) as any
-      check(`[${mode}] 7. … a peça órfã continua lá, com a coluna NULL (nunca 0), nada apagado`,
-        Number(orphan.n) === 1 && Number(orphan.z) === 1, orphan)
+      check(`[${mode}] 7a. peça órfã: a 086 PARA no passo 0 (4025, ck_086_no_orphan_piece)`,
+        orphanRun === '4025:ck_086_no_orphan_piece', orphanRun)
+      check(`[${mode}] 7a. … antes de qualquer DDL: nenhuma coluna nova, nenhuma trava, a PK e as 6 FK antigas no lugar`,
+        await untouched(O))
+      const [[orphan]] = await conn.query<any[]>(`SELECT COUNT(*) n FROM \`${O}\`.tb_tax_rule_ipi WHERE id = 77`) as any
+      check(`[${mode}] 7a. … e a peça órfã continua lá (nada apagado)`, Number(orphan.n) === 1, orphan)
+      await conn.query(`USE \`${O}\``)
+      await rule(77, A)                                   // corrigida a causa (a regra que faltava), a 086 de novo completa
+      const fixedRun = await errOf(() => apply(O))
+      check(`[${mode}] 7a. … corrigida a causa, a 086 completa com a forma final`,
+        fixedRun === 'ACEITOU' && JSON.stringify(await shape(O)) === JSON.stringify(s1), fixedRun)
+      // 7b. regra com institution 0 (o que um servidor sem modo estrito grava calado)
+      await build(O)
+      await rule(1, A); await pieces(1, null)
+      await rule(2, 0)
+      const zeroRun = await errOf(() => apply(O))
+      check(`[${mode}] 7b. regra com institution 0: a 086 PARA no passo 0 (4025, ck_086_rule_has_institution), antes de qualquer DDL`,
+        zeroRun === '4025:ck_086_rule_has_institution' && await untouched(O), zeroRun)
+      // 7c. FK desconhecida apontando para a regra (o passo 5 não trocaria a PK)
+      await build(O)
+      await rule(1, A); await pieces(1, null)
+      await conn.query(`CREATE TABLE zz_alheia (id INT NOT NULL, PRIMARY KEY (id),
+                          CONSTRAINT fk_alheia_rule FOREIGN KEY (id) REFERENCES tb_tax_rule (id))`)
+      const fkRun = await errOf(() => apply(O))
+      check(`[${mode}] 7c. FK desconhecida para a regra: a 086 PARA no passo 0 (4025, ck_086_known_rule_fks), antes de qualquer DDL`,
+        fkRun === '4025:ck_086_known_rule_fks' && await untouched(O), fkRun)
+      await conn.query(`DROP DATABASE IF EXISTS \`${O}\``)
     }
   } finally {
     await conn.query(`SET SESSION foreign_key_checks = 1`).catch(() => undefined)
-    for (const s of created) {
-      if (s.startsWith(PREFIX)) await conn.query(`DROP DATABASE IF EXISTS \`${s}\``).catch(() => undefined)
-    }
-    const [left] = await conn.query<any[]>(
-      `SELECT SCHEMA_NAME s FROM information_schema.SCHEMATA WHERE SCHEMA_NAME LIKE 'zz\\_tmp\\_e7\\_%'`).catch(() => [[]] as any)
-    console.log(`\nSchemas zz_tmp_e7_* sobrando: ${(left as any[]).length}${(left as any[]).length ? ` (${(left as any[]).map(r => r.s).join(', ')})` : ''}`)
-    if ((left as any[]).length) ok = false
     conn.release()
-    await pool.end()
+    // limpeza e contagem por uma conexão NOVA (a da prova pode ter caído): contagem que falha = "NÃO CONFERIDO", nunca "0"
+    let clean: any = null
+    try {
+      clean = await pool.getConnection()
+      for (const s of created) {
+        if (s.startsWith(PREFIX)) await clean.query(`DROP DATABASE IF EXISTS \`${s}\``)
+      }
+      const [left] = await clean.query(
+        `SELECT SCHEMA_NAME s FROM information_schema.SCHEMATA WHERE SCHEMA_NAME LIKE 'zz\\_tmp\\_e7\\_%'`)
+      const rows = left as any[]
+      console.log(`\nSchemas zz_tmp_e7_* sobrando: ${rows.length}${rows.length ? ` (${rows.map(r => r.s).join(', ')})` : ''}`)
+      if (rows.length) ok = false
+    } catch (e: any) {
+      console.log(`\nSchemas zz_tmp_e7_* sobrando: NÃO CONFERIDO (${e?.message ?? e}) — conferir à mão`)
+      ok = false
+    } finally {
+      clean?.release()
+      await pool.end()
+    }
   }
   console.log(ok ? '\nPROVA 086: TUDO OK' : '\nPROVA 086: FALHOU')
   process.exit(ok ? 0 : 1)

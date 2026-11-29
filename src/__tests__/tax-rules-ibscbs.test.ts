@@ -244,6 +244,27 @@ describe('cadastro — conferência da classificação (D-IB136: existência e v
       expect(ipi[1].slice(0, 2)).toEqual([12, inst])
     }
   })
+
+  it('GRUPO.E7.P2 — detalhe e edição passam (regra, institution) na ordem certa a cada peça (institution 7, regra 42)', async () => {
+    mockQuery
+      .mockResolvedValueOnce([[{ id: 42, tb_institution_id: 7, origin: '0', direction: 'S', final_consumer: 'N', simples: 'N',
+        st: 'N', purpose: '0' }]])                                  // a regra
+      .mockResolvedValue([[]])                                      // as 6 peças
+    await repo.getTaxRule('setes_setes', 7, 42)
+    const pieceReads = mockQuery.mock.calls.slice(1)
+    expect(pieceReads).toHaveLength(6)
+    for (const c of pieceReads) {
+      expect(sqlOf(c)).toContain('WHERE id = ? AND tb_institution_id = ?')
+      expect(c[1]).toEqual([42, 7])
+    }
+
+    const conn = connOk()
+    await repo.updateTaxRuleCascade('setes_setes', 7, 42,
+      taxRuleBodyDto.parse({ selector, ipi: { cst: '50', aliq: 0 }, ibscbs: { classificationCode: '000001' } }))
+    const pieceWrites = conn.query.mock.calls.filter(c => /\.tb_tax_rule_\w+/.test(sqlOf(c)))
+    expect(pieceWrites.length).toBe(7)                              // 5 apagamentos lógicos + IPI + IBS/CBS
+    for (const c of pieceWrites) expect(c[1].slice(0, 2)).toEqual([42, 7])
+  })
 })
 
 describe('repositório — lista e exclusão', () => {
