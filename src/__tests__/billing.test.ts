@@ -731,6 +731,15 @@ describe('invoiceOrder', () => {
     expect(billCalls[0][1]).toContain('RA')
     expect(billCalls.map(c => (c[1] as unknown[])[3])).toEqual(billNumbers)
     void finCalls
+    // GRUPO.E7.P2 (migration 086): regra morta, peças e observação da regra lidas pelo par (id, institution da sessão)
+    const flat = (c: unknown[]) => String(c[0]).replace(/\s+/g, ' ')
+    const dead = mockQuery.mock.calls.find(c => /FROM `setes_setes`\.tb_tax_rule WHERE id IN/.test(flat(c)))!
+    expect(flat(dead)).toContain("WHERE id IN (?) AND tb_institution_id = ? AND deleted = 'N'")
+    expect(dead[1]).toEqual([[42], inst.institutionId])
+    const notes = mockQuery.mock.calls.find(c => /tb_tax_rule r LEFT JOIN/.test(flat(c)))!
+    expect(flat(notes)).toContain('WHERE r.id IN (?) AND r.tb_institution_id = ?')
+    expect(notes[1]).toEqual([[42], inst.institutionId])
+    expect(mockLoadPieces).toHaveBeenCalledWith('setes_setes', inst.institutionId, 42)
   })
 
   it('gate A4: regra do link soft-deletada -> 422 REQUIRES_VALIDATION (nunca nota sem imposto)', async () => {

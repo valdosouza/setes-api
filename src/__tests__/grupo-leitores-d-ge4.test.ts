@@ -47,9 +47,11 @@ const CONTRACT = [
 ]
 /** tb_module + tb_module_has_interface — do GRUPO (D-GE5): um módulo "Vendas" com as telas 10 e 30. */
 const MENU = { id: 1, description: 'Vendas', icon: 'store', interfaceIds: [10, 30] }
-/** tb_tax_rule (PK = id do schema) e tb_observation (PK = id + institution). */
+/** tb_tax_rule e tb_observation: as duas com PK = id + institution (a regra desde a migration 086, GRUPO.E7.P2) — a regra 5
+ *  existe na matriz E na filial, cada uma com a sua observação 1. */
 const RULES = [
   { id: 5, tb_institution_id: MATRIZ, tb_observation_id: 1 },
+  { id: 5, tb_institution_id: FILIAL, tb_observation_id: 1 },
   { id: 6, tb_institution_id: FILIAL, tb_observation_id: 1 },
   { id: 9, tb_institution_id: FILIAL, tb_observation_id: 3 },
 ]
@@ -153,9 +155,9 @@ async function fakeQuery(sql: string, params: any[] = []): Promise<[any, unknown
 
   // A4 — observação fiscal da regra
   if (/FROM \w+\.tb_tax_rule r LEFT JOIN \w+\.tb_observation o/.test(t)) {
-    const ids = params[params.length - 1] as number[]
+    const ids = params.find(p => Array.isArray(p)) as number[]
     const sameInstitution = joinsByInstitution(t, 'o', 'r')
-    return [RULES.filter(r => ids.includes(r.id)).flatMap((r): Array<{ ruleId: number; note: string | null }> => {
+    return [scopedByInstitution(t, params, 'r', RULES).filter(r => ids.includes(r.id)).flatMap((r): Array<{ ruleId: number; note: string | null }> => {
       const hits = OBSERVATIONS.filter(o => o.id === r.tb_observation_id
         && (!sameInstitution || o.tb_institution_id === r.tb_institution_id))
       return hits.length > 0
@@ -266,10 +268,14 @@ describe('A3 — contrato de interfaces lido pela institution do escopo', () => 
 // ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
 describe('A4 — observação fiscal da regra juntada pela PK inteira (id + institution da REGRA)', () => {
   it('cada regra leva o texto da PRÓPRIA institution; id que só existe na outra = sem observação', async () => {
-    const notes = await getRuleObservationNotes(GROUP_SCHEMA, [5, 6, 9])
-    expect(notes.get(5)).toBe('Texto da matriz')
-    expect(notes.get(6)).toBe('Texto da filial')
-    expect(notes.get(9)).toBeNull()
+    const filial = await getRuleObservationNotes(GROUP_SCHEMA, FILIAL, [5, 6, 9])
+    expect(filial.get(5)).toBe('Texto da filial')
+    expect(filial.get(6)).toBe('Texto da filial')
+    expect(filial.get(9)).toBeNull()
+    // GRUPO.E7.P2: a regra 5 da matriz leva o texto da matriz (a regra 5 da filial não entra), e as regras 6 e 9 são só da filial
+    const matriz = await getRuleObservationNotes(GROUP_SCHEMA, MATRIZ, [5, 6, 9])
+    expect(matriz.get(5)).toBe('Texto da matriz')
+    expect(matriz.size).toBe(1)
   })
 })
 

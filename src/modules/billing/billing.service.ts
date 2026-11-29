@@ -630,7 +630,7 @@ async function invoiceOrderOnce(
   // precisa estar VIVA (soft-delete em cascata zeraria as peças e a nota
   // sairia SEM imposto, silenciosamente — achado HIGH dos gates)
   const deadRules = await findDeadRuleIds(
-    schemaName, links.map(l => l.taxRuleId).filter(id => id > 0))
+    schemaName, institutionId, links.map(l => l.taxRuleId).filter(id => id > 0))
   if (deadRules.length > 0) {
     throw new HttpError(422,
       'Regra de tributação vinculada foi excluída — execute a validação novamente',
@@ -984,7 +984,7 @@ async function invoiceOrderOnce(
   // Motor de observações fiscais (T6/P11) — construído com os itens JÁ
   // calculados; persistido na MESMA transação (padrão do financeiro).
   const ruleIds = [...new Set(computed.map(ci => ci.link.taxRuleId).filter(id => id > 0))]
-  const ruleNotes = await getRuleObservationNotes(schemaName, ruleIds)
+  const ruleNotes = await getRuleObservationNotes(schemaName, institutionId, ruleIds)
   const generalNotes = await getGeneralObservations(schemaName, institutionId)
 
   const regimeItems: ObsRegimeItem[] = computed

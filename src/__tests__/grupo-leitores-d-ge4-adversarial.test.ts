@@ -46,8 +46,10 @@ const USER_PRIV = [{ userId: 9, interfaceId: 20 }, { userId: 9, interfaceId: 30 
 /** Módulos do GRUPO: 1 = "Vendas" [10, 30, 20] (a 20 foi vinculada pela FILIAL), 2 = "Vazio" []. */
 let MODULES: Array<{ id: number; description: string; interfaceIds: number[] }> = []
 
+// GRUPO.E7.P2 (migration 086): a regra 5 existe na matriz E na filial (PK = id + institution); a observação 4 é só da filial
 const RULES = [
   { id: 5, tb_institution_id: MATRIZ, tb_observation_id: 4 },
+  { id: 5, tb_institution_id: FILIAL, tb_observation_id: 4 },
 ]
 const OBSERVATIONS = [
   { id: 4, tb_institution_id: FILIAL, note: 'Só a filial tem a observação 4' },
@@ -167,9 +169,9 @@ async function fakeQuery(sql: string, params: any[] = []): Promise<[any, unknown
   if (/AS nextPos/.test(t)) return [[{ nextPos: 3 }], null]
 
   if (/FROM \w+\.tb_tax_rule r LEFT JOIN \w+\.tb_observation o/.test(t)) {
-    const ids = params[params.length - 1] as number[]
+    const ids = params.find(p => Array.isArray(p)) as number[]
     const same = joinsByInstitution(t, 'o', 'r')
-    return [RULES.filter(r => ids.includes(r.id)).flatMap((r): Array<{ ruleId: number; note: string | null }> => {
+    return [scopedByInstitution(t, params, 'r', RULES).filter(r => ids.includes(r.id)).flatMap((r): Array<{ ruleId: number; note: string | null }> => {
       const hits = OBSERVATIONS.filter(o => o.id === r.tb_observation_id && (!same || o.tb_institution_id === r.tb_institution_id))
       return hits.length > 0 ? hits.map(o => ({ ruleId: r.id, note: o.note })) : [{ ruleId: r.id, note: null }]
     }), null]
@@ -421,8 +423,11 @@ describe('C — /api/core/info e /me com JWT incoerente (institution × schema)'
 // ── O — observação fiscal da regra ──────────────────────────────────────────────────────────────────────────────────
 describe('O — observação da regra pela PK inteira', () => {
   it('regra da matriz apontando uma observação que só existe na filial → sem observação (nunca o texto da filial)', async () => {
-    const notes = await getRuleObservationNotes(GROUP_SCHEMA, [5, 5, 5])
+    const notes = await getRuleObservationNotes(GROUP_SCHEMA, MATRIZ, [5, 5, 5])
     expect(notes.get(5)).toBeNull()
     expect(notes.size).toBe(1)
+    // GRUPO.E7.P2: a regra 5 da FILIAL (mesmo id) tem a observação 4 — ela não vaza para a regra 5 da matriz, e a filial a lê
+    const filial = await getRuleObservationNotes(GROUP_SCHEMA, FILIAL, [5])
+    expect(filial.get(5)).toBe('Só a filial tem a observação 4')
   })
 })
