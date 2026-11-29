@@ -67,8 +67,14 @@ describe('migration 083 — classificação de IBS/CBS da mercadoria', () => {
   const withCanonical = process.env.SQL_DIR || fs.existsSync(CANONICAL) ? it : it.skip
   withCanonical('o canônico (sql/03) espelha as duas tabelas, com as mesmas colunas e chaves', () => {
     const canonical = sqlOf(CANONICAL)
-    for (const table of ['tb_tax_rule_ibscbs', 'tb_order_item_ibscbs']) {
-      expect(createOf(canonical, table)).toBe(createOf(sql, table))
-    }
+    expect(createOf(canonical, 'tb_order_item_ibscbs')).toBe(createOf(sql, 'tb_order_item_ibscbs'))
+    // GRUPO.E7.P2 (migration 086): a peça da regra ganhou a institution na CHAVE — o canônico traz a forma FINAL (083 + 086);
+    // o resto do corpo segue idêntico ao da 083 (a cerca da forma da 086 é tax-rule-institution-key-migration.test.ts).
+    const after086 = (create: string) => create
+      .replace("COMMENT 'tb_tax_rule.id',\n", "COMMENT 'tb_tax_rule.id',\n  `tb_institution_id`    INT(11) NOT NULL,\n")
+      .replace('PRIMARY KEY (`id`)', 'PRIMARY KEY (`id`,`tb_institution_id`)')
+      .replace('FOREIGN KEY (`id`) REFERENCES `tb_tax_rule` (`id`)',
+               'FOREIGN KEY (`id`,`tb_institution_id`) REFERENCES `tb_tax_rule` (`id`,`tb_institution_id`)')
+    expect(createOf(canonical, 'tb_tax_rule_ibscbs')).toBe(after086(createOf(sql, 'tb_tax_rule_ibscbs')))
   })
 })

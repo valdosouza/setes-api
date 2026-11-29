@@ -82,4 +82,25 @@ describe('migration 086 — chave composta (id, institution) da regra de tributa
       expect(statements.filter(s => s.includes(`DROP CONSTRAINT \`${CK[t]}\`, MODIFY COLUMN`))).toHaveLength(1)
     }
   })
+
+  // Com SQL_DIR informado o espelho é OBRIGATÓRIO; sem ele, vale o caminho padrão do repositório irmão e o teste só é pulado
+  // quando esse repositório não está na máquina (mesma regra da cerca da 083).
+  const withCanonical = process.env.SQL_DIR || fs.existsSync(CANONICAL) ? it : it.skip
+  withCanonical('o canônico (sql/03) traz a forma final da 086 nas 7 tabelas', () => {
+    const canonical = fs.readFileSync(CANONICAL, 'utf8').replace(/\r\n/g, '\n')
+    const createOf = (table: string) => {
+      const start = canonical.indexOf(`CREATE TABLE IF NOT EXISTS \`${table}\``)
+      if (start < 0) throw new Error(`CREATE TABLE de ${table} não achado no canônico`)
+      return canonical.slice(start, canonical.indexOf(';', start) + 1).replace(/\s+/g, ' ')
+    }
+    const rule = createOf('tb_tax_rule')
+    expect(rule).toContain('PRIMARY KEY (`id`,`tb_institution_id`)')
+    for (const t of PIECES) {
+      const c = createOf(t)
+      expect(c).toMatch(/^CREATE TABLE IF NOT EXISTS `\w+` \( `id` INT\(11\) NOT NULL[^,]*, `tb_institution_id` INT\(11\) NOT NULL,/)
+      expect(c).toContain(`PRIMARY KEY ${pkOf(t).replace(/, /g, ',')}`)
+      expect(c).toContain(`CONSTRAINT \`${FK[t]}\` FOREIGN KEY (\`id\`,\`tb_institution_id\`) REFERENCES \`tb_tax_rule\` (\`id\`,\`tb_institution_id\`)`)
+      expect(c).not.toContain('REFERENCES `tb_tax_rule` (`id`)')
+    }
+  })
 })
