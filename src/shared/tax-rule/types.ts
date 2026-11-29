@@ -6,6 +6,8 @@
  * nula — o XML exige o grupo com CST).
  */
 
+import type { ProductKind } from '@shared/product-kind'
+
 export interface TaxRuleSelector {
   id: number
   institutionId: number
@@ -198,7 +200,9 @@ export interface ItemTaxCalcInput {
   freight: number           // já rateado no item (T2)
   insurance: number
   other: number
-  kind: 'P' | 'M' | 'S'
+  /** Tipo do PRODUTO (P/M/C/S — peça `@shared/product-kind`); só o S muda o cálculo (ISSQN). Nome próprio para não se
+   *  confundir com o `kind` P/C de PIS/COFINS deste arquivo (A-PR11). */
+  productKind: ProductKind
   icms?: IcmsCalcContext
   fcp?: { aliqFcp: number | null; aliqFcpSt: number | null }
   ipi?: IpiCalcContext

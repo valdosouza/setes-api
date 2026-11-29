@@ -1,12 +1,14 @@
 /**
  * Tipos do módulo merchandise — Cadastro de Produtos (MERCADORIA), onda 1 (Infra-IA/prompts/prompt_modulo_products.md §16;
- * D-PR1…D-PR31). Mercadoria = tb_product com kind ∈ {P, M} (D-PR4) + a especialização fiscal tb_merchandise + as UNIDADES DE VENDA
+ * D-PR1…D-PR31). Mercadoria = tb_product com kind ∈ {P, M, C} (D-PR4; o C pela #8/D-PR79 — peça `@shared/product-kind`) + a especialização fiscal tb_merchandise + as UNIDADES DE VENDA
  * tb_merchandise_trade_unit (D-PR15). Caminho INDIVIDUAL (D5 do serviço): este módulo nunca enxerga nem toca serviço (kind 'S').
  * Nome do módulo = nome da tabela no banco (D-PR3); rótulo da tela "Produtos". tb_stock (maquete do legado) NÃO é tocada.
  * Espelho no app: apps/web/lib/app/modules/merchandise/ (a onda 1 do app espera os branches `densidade`/`shell`).
  */
 
-export type MerchandiseKind = 'P' | 'M'
+/** P/M/C — o tipo vem da peça `@shared/product-kind` (ERP-DESKTOP-SINCRONIZADOR#8, D-PR79). */
+import type { MerchandiseKind } from '@shared/product-kind'
+export type { MerchandiseKind }
 
 export interface MerchandiseListRow {
   id:                  number
@@ -81,7 +83,7 @@ export interface MerchandiseInput {
   /** Em branco → a API preenche com o próprio id na criação (D1 do serviço). */
   identifier?:       string | null
   description:       string
-  kind:              MerchandiseKind
+  kind?:             MerchandiseKind   // ausente: o POST grava P; o PUT mantém o gravado (A-PR10)
   categoryId:        number
   financialPlansId?: number | null
   /** Marca obrigatória (D-PR5) — vinculada à institution (criar na hora pelo lookup). */

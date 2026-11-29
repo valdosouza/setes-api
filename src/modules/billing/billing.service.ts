@@ -810,7 +810,7 @@ async function invoiceOrderOnce(
       freight: freightShares[idx],
       insurance: 0,
       other: expensesShares[idx],
-      kind: item.productKind,
+      productKind: item.productKind,
       icms: pieces.icms ? {
         cst: pieces.icms.cstNr ?? '',
         csosn: pieces.icms.csosn ?? null,

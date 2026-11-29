@@ -7,6 +7,7 @@ import { ListQuery, PagedRows, SearchCriterion, escapeLike } from '@shared/list'
 import { TAX_RULE_ORIGINS, TAX_RULE_PURPOSES, countTaxRulesForProduct } from '@shared/tax-rule'
 import { allocateProductId, assertIdentifierFree, identifierOrId, lockForIdentifierChange } from '@shared/product-id'
 import { gtinIdentity } from '@shared/validation'
+import { MERCHANDISE_PRODUCT_KINDS, merchandiseKindSql } from '@shared/product-kind'
 import { assertPriceListsAlive, listProductPrices, syncProductPrices } from '@shared/price'
 import {
   BRAND_CATALOG, MEASURE_CATALOG, PACKAGE_CATALOG, CatalogItemRow, assertCatalogItemLinked, listLinkedCatalog,
@@ -17,7 +18,8 @@ import {
 } from './merchandise.interface'
 
 /**
- * Repositório do cadastro de MERCADORIAS — tb_product com kind ∈ {P, M} (D-PR4) em TODO WHERE de leitura/escrita (este módulo nunca
+ * Repositório do cadastro de MERCADORIAS — tb_product com kind ∈ {P, M, C} (D-PR4; o C pela ERP-DESKTOP-SINCRONIZADOR#8 e D-PR79 — a
+ * lista é a da peça `@shared/product-kind`) em TODO WHERE de leitura/escrita (este módulo nunca
  * enxerga nem toca serviço — espelho do "mercadoria invisível via /services"), especialização fiscal tb_merchandise e unidades de venda
  * tb_merchandise_trade_unit (migration 071 — D-PR15/D-PR16). Escopo (PADROES_BANCO §12): tudo aqui é tabela do GRUPO; hoje a chave do
  * grupo = a institution da sessão (D-PR24 regra 3: o escopo resolve num ponto só — `scope.institutionId` vindo do serviço).
@@ -30,7 +32,7 @@ import {
 export const MERCHANDISE_SEARCH_CRITERIA: readonly SearchCriterion[] = [
   { key: 'description', kind: 'text', labelKey: 'search.merchandise.description', expr: 'p.description' },
   { key: 'identifier', kind: 'text', labelKey: 'search.merchandise.identifier', expr: 'p.identifier' },
-  { key: 'kind', kind: 'options', labelKey: 'search.merchandise.kind', expr: 'p.kind', options: ['P', 'M'] },
+  { key: 'kind', kind: 'options', labelKey: 'search.merchandise.kind', expr: 'p.kind', options: MERCHANDISE_PRODUCT_KINDS },
   { key: 'category', kind: 'lookup', labelKey: 'search.merchandise.category',
     expr: 'p.tb_category_id', lookup: '/api/merchandise/categories' },
   { key: 'brand', kind: 'lookup', labelKey: 'search.merchandise.brand', expr: 'm.tb_brand_id', lookup: '/api/merchandise/brands' },
@@ -41,7 +43,7 @@ export const MERCHANDISE_SEARCH_CRITERIA: readonly SearchCriterion[] = [
   { key: 'active', kind: 'bool', labelKey: 'search.merchandise.active', expr: "COALESCE(p.active, 'S')", boolValues: ['S', 'N'] },
 ]
 
-const KIND_WHERE = "p.kind IN ('P', 'M')"
+const KIND_WHERE = merchandiseKindSql('p')
 
 /** Lista PAGINADA (shared/list): página + COUNT com a MESMA where. Filtro rápido: descrição/código (contém) OU GTIN (exato). */
 export async function listMerchandise(
@@ -394,7 +396,7 @@ export async function insertMerchandise(
          (id, identifier, tb_institution_id, description, kind, tb_category_id, tb_financial_plans_id,
           promotion, highlights, published, active, note, created_at, updated_at, deleted)
        VALUES (?, ?, ?, ?, ?, ?, ?, 'N', 'N', 'N', ?, ?, NOW(), NOW(), 'N')`,
-      [id, identifier, institutionId, input.description, input.kind, input.categoryId, input.financialPlansId ?? null,
+      [id, identifier, institutionId, input.description, input.kind ?? 'P', input.categoryId, input.financialPlansId ?? null,
        input.active ?? 'S', input.note ?? null])
     await upsertMerchandiseFacts(conn, schemaName, institutionId, id, input)
     await writeManufacturer(conn, schemaName, institutionId, id, input, true)
@@ -418,13 +420,13 @@ export async function updateMerchandise(
   const conn = await pool.getConnection()
   try {
     await conn.beginTransaction()
-    // Trava da PRÓPRIA linha — leitura travante, não abre o snapshot; kind P/M: nunca edita serviço. Depois a ficha fiscal, NUMA
+    // Trava da PRÓPRIA linha — leitura travante, não abre o snapshot; kind de mercadoria (P/M/C): nunca edita serviço. Depois a ficha fiscal, NUMA
     // leitura PRÓPRIA (PADROES §9 regra 9: nunca LEFT JOIN travante — a 1:1 ausente deixaria trava de intervalo), na ordem do escritor
     // (produto → tb_merchandise → níveis).
     const [rows] = await conn.query<any[]>(
       `SELECT p.identifier, p.tb_category_id AS categoryId, p.tb_financial_plans_id AS financialPlansId
          FROM \`${schemaName}\`.tb_product p
-        WHERE p.id = ? AND p.tb_institution_id = ? AND p.deleted = 'N' AND p.kind IN ('P', 'M') FOR UPDATE`,
+        WHERE p.id = ? AND p.tb_institution_id = ? AND p.deleted = 'N' AND ${merchandiseKindSql('p')} FOR UPDATE`,
       [id, institutionId])
     if (rows.length === 0) {
       await conn.rollback()
@@ -470,13 +472,14 @@ export async function updateMerchandise(
       measureId: current?.live ? current.measureId : null, packageId: current?.live ? current.packageId : null,
     })
 
-    // publicado/promoção/destaque NÃO são tocados (D-PR27 — nascem com o consumidor).
+    // publicado/promoção/destaque NÃO são tocados (D-PR27 — nascem com o consumidor). `kind` ausente = o tipo gravado fica (A-PR10:
+    // o default 'P' é só do POST — no PUT ele transformaria C, ou M, em P sem aviso).
     await conn.query(
       `UPDATE \`${schemaName}\`.tb_product
-          SET identifier = ?, description = ?, kind = ?, tb_category_id = ?, tb_financial_plans_id = ?,
+          SET identifier = ?, description = ?, kind = COALESCE(?, kind), tb_category_id = ?, tb_financial_plans_id = ?,
               active = ?, note = ?, updated_at = NOW()
-        WHERE id = ? AND tb_institution_id = ? AND kind IN ('P', 'M')`,
-      [identifier, input.description, input.kind, input.categoryId, input.financialPlansId ?? null,
+        WHERE id = ? AND tb_institution_id = ? AND ${merchandiseKindSql()}`,
+      [identifier, input.description, input.kind ?? null, input.categoryId, input.financialPlansId ?? null,
        input.active ?? 'S', input.note ?? null, id, institutionId])
     await upsertMerchandiseFacts(conn, schemaName, institutionId, id, input)
     await writeManufacturer(conn, schemaName, institutionId, id, input, false)
@@ -506,7 +509,7 @@ export async function softDeleteMerchandise(
     await conn.beginTransaction()
     const [result] = await conn.query<any>(
       `UPDATE \`${schemaName}\`.tb_product SET deleted = 'S', updated_at = NOW()
-        WHERE id = ? AND tb_institution_id = ? AND deleted = 'N' AND kind IN ('P', 'M')`,
+        WHERE id = ? AND tb_institution_id = ? AND deleted = 'N' AND ${merchandiseKindSql()}`,
       [id, institutionId])
     if (result.affectedRows === 0) {
       await conn.rollback()

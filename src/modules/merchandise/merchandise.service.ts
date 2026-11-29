@@ -19,7 +19,7 @@ import {
 
 /**
  * Regras do módulo merchandise: escopo SEMPRE da institution do JWT (hoje = a chave do grupo — D-PR24 regra 3, resolvida AQUI num
- * ponto só); kind ∈ {P, M} é invariante do repositório; FKs validadas na transação; 404 sem vazar; soft delete livre (D-PR11).
+ * ponto só); kind ∈ {P, M, C} (peça `@shared/product-kind`) é invariante do repositório; FKs validadas na transação; 404 sem vazar; soft delete livre (D-PR11).
  * As transações que cunham id / trocam código / reescrevem os níveis reexecutam em deadlock (D-PR2 — `withDeadlockRetry`, 3×).
  */
 

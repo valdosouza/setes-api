@@ -1,6 +1,7 @@
 import { todayFor } from '@shared/time-zone'
 import { PoolConnection } from 'mysql2/promise'
 import pool from '@shared/db/connection'
+import { merchandiseKindSql } from '@shared/product-kind'
 import { assertOrderOpen } from '@shared/order'
 import { HttpError } from '@shared/errors/http-error'
 import { assertSchemaName } from '@shared/field-config'
@@ -184,7 +185,7 @@ export async function getReturnableProducts(
      FROM \`${schemaName}\`.tb_order_item i
      INNER JOIN \`${schemaName}\`.tb_product p
         ON p.id = i.tb_product_id AND p.tb_institution_id = i.tb_institution_id
-       AND p.kind IN ('P', 'M')
+       AND ${merchandiseKindSql('p')}
      WHERE i.tb_order_id = ? AND i.tb_institution_id = ? AND i.terminal = 0
        AND i.deleted = 'N'
      ORDER BY i.id`,

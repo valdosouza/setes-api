@@ -43,7 +43,7 @@ export async function lockForIdentifierChange(conn: PoolConnection, groupInstitu
 }
 
 /**
- * D-PR7: código ÚNICO por institution entre P/M/S vivos. 409 `PRODUCT_IDENTIFIER_TAKEN` com o campo `identifier` e o id do produto
+ * D-PR7: código ÚNICO por institution entre todos os produtos vivos (P/M/C/S). 409 `PRODUCT_IDENTIFIER_TAKEN` com o campo `identifier` e o id do produto
  * que já o tem (`fields[1] = { field: 'id', message: <id> }` — molde do DUP_ROLE dos papéis). Exige o lock da institution já tomado.
  */
 export async function assertIdentifierFree(

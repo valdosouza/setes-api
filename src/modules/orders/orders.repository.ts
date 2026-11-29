@@ -2,6 +2,7 @@ import { todayFor } from '@shared/time-zone'
 import { invoiceEmissionDateFor } from '@shared/invoice/emission-date'
 import { PoolConnection } from 'mysql2/promise'
 import pool from '@shared/db/connection'
+import { merchandiseKindSql } from '@shared/product-kind'
 import { HttpError } from '@shared/errors/http-error'
 import { assertSchemaName } from '@shared/field-config'
 import { withDeadlockRetry } from '@shared/db/deadlock-retry'
@@ -170,14 +171,14 @@ export async function getOrder(
   return { ...rows[0], items }
 }
 
-/** Lookup de itens ATIVOS — mercadoria (P/M) ou serviço (S). `published` é a flag de e-commerce (publicar na internet — D-PR29 do cadastro de produtos) e NUNCA filtra aqui. */
+/** Lookup de itens ATIVOS — mercadoria (P/M/C, peça `@shared/product-kind`) ou serviço (S). `published` é a flag de e-commerce (publicar na internet — D-PR29 do cadastro de produtos) e NUNCA filtra aqui. */
 export async function listProductsLookup(
   branch: 'merchandise' | 'service', filter: string,
   schemaName: string, institutionId: number
 ): Promise<OrderProductLookupRow[]> {
   assertSchemaName(schemaName)
   const like = filter ? `%${escapeLike(filter)}%` : null
-  const kindFilter = branch === 'service' ? `p.kind = 'S'` : `p.kind IN ('P', 'M')`
+  const kindFilter = branch === 'service' ? `p.kind = 'S'` : merchandiseKindSql('p')
   const [rows] = await pool.query<any[]>(
     `SELECT p.id, p.description, p.kind
      FROM \`${schemaName}\`.tb_product p

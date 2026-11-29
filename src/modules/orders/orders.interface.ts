@@ -12,6 +12,8 @@
  * Espelho no app: apps/web/lib/app/modules/orders/.
  */
 
+import type { ProductKind } from '@shared/product-kind'
+
 export interface OrderListRow {
   id:           number
   number:       number | null
@@ -35,7 +37,7 @@ export interface OrderItemRow {
   kind:               'Sale' | 'Service'
   productId:          number
   productDescription: string | null
-  productKind:        'P' | 'M' | 'S'
+  productKind:        ProductKind
   quantity:           number
   unitValue:          number
   discountValue:      number
@@ -67,11 +69,11 @@ export interface OrderItemInput {
   discountValue?: number | null
 }
 
-/** Lookup de itens ativos (mercadoria: kind P/M; serviço: kind S). */
+/** Lookup de itens ativos (mercadoria: kind P/M/C; serviço: kind S). */
 export interface OrderProductLookupRow {
   id:          number
   description: string
-  kind:        'P' | 'M' | 'S'
+  kind:        ProductKind
 }
 
 // ---------------------------------------------------------------------

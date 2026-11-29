@@ -381,7 +381,7 @@ export function calcIssqn(ctx: IssqnCalcContext, merchandiseValue: number): Issq
 /**
  * Aplica a ordem T1 (não estética — cada posição depende da anterior):
  * IPI → ICMS (com FCP calculado antes do regime, entrando na base do ST) →
- * II → PIS/COFINS → ISSQN (se `kind === 'S'`). IBS/CBS fica fora desta onda
+ * II → PIS/COFINS → ISSQN (se `productKind === 'S'`). IBS/CBS fica fora desta onda
  * (P10 — stub aguardando regulamento).
  *
  * Peça AUSENTE em `input` = tributo não incide (presença = incidência,
@@ -417,7 +417,7 @@ export function calculateItemTaxes(input: ItemTaxCalcInput): ItemTaxCalcResult {
     result.pisCofins = input.pisCofins.map((piece) => calcPisCofins(piece, input.merchandiseValue))
   }
 
-  if (input.kind === 'S' && input.issqn) {
+  if (input.productKind === 'S' && input.issqn) {
     result.issqn = calcIssqn(input.issqn, input.merchandiseValue)
   }
 

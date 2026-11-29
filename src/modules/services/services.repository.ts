@@ -348,7 +348,7 @@ export async function insertService(
     // do PADROES §9 e MAX sem next-key lock nas linhas de produto: sem ciclo com o faturamento).
     const id = await allocateProductId(conn, schemaName, institutionId)
     await assertRefs(conn, input, schemaName, institutionId)
-    // D1: identifier em branco recebe o próprio id; D-PR7: único entre P/M/S vivos.
+    // D1: identifier em branco recebe o próprio id; D-PR7: único entre todos os produtos vivos (P/M/C/S).
     const identifier = identifierOrId(input.identifier, id)
     await assertIdentifierFree(conn, schemaName, institutionId, identifier, null,
       { automatic: identifier !== (input.identifier ?? '').trim() })

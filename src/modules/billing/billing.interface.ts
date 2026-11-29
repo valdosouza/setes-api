@@ -1,5 +1,6 @@
 import { IbscbsOutcome } from '@shared/ibscbs-classification'
 import type { IbscbsPreview } from '@shared/service-ibscbs-declaration'
+import type { ProductKind } from '@shared/product-kind'
 
 /**
  * Tipos do módulo billing — validação + faturamento de ordens (W2 Onda 3,
@@ -59,7 +60,7 @@ export interface BillingOrderItem {
   quantity: number
   unitValue: number
   discountValue: number
-  productKind: 'P' | 'M' | 'S'
+  productKind: ProductKind
   productDescription: string | null
   ncm: string | null
   origin: string | null       // tb_merchandise.source (origem da mercadoria)

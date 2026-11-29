@@ -3,6 +3,7 @@ import { HttpError } from '@shared/errors/http-error'
 import { ListQuery, PagedRows, SearchCriterion, escapeLike } from '@shared/list'
 import { TAX_RULE_ORIGINS, TAX_RULE_PURPOSES } from './tax-rules.dto'
 import { assertSchema } from '@shared/db/schema'
+import { merchandiseKindSql } from '@shared/product-kind'
 import { savePieces, loadPieces, TaxRulePieces, TaxRuleSelector } from '@shared/tax-rule'
 import { TaxRuleListRow, TaxRuleDetail, TaxRuleCatalogs, LookupRow } from './tax-rules.interface'
 import { TaxRuleBodyDto } from './tax-rules.dto'
@@ -320,7 +321,8 @@ export async function listCfopOptions(
   return rows as Array<{ id: string; description: string | null }>
 }
 
-/** Mercadorias (kind P/M — onda 1 do cadastro de produtos, §4.6: serviço não tem regra de mercadoria) da institution para o critério
+/** Mercadorias (kind P/M/C, peça `@shared/product-kind` — onda 1 do cadastro de produtos, §4.6: serviço não tem regra de
+ *  mercadoria) da institution para o critério
  *  "produto" (lookup do PRÓPRIO módulo, { id, name }). */
 export async function listProductsLookup(
   filter: string, schemaName: string, institutionId: number
@@ -330,7 +332,7 @@ export async function listProductsLookup(
   const [rows] = await pool.query<any[]>(
     `SELECT id, description AS name
        FROM \`${s}\`.tb_product
-      WHERE tb_institution_id = ? AND deleted = 'N' AND kind IN ('P', 'M')
+      WHERE tb_institution_id = ? AND deleted = 'N' AND ${merchandiseKindSql()}
         AND (? IS NULL OR description LIKE ? OR identifier LIKE ?)
       ORDER BY description, id
       LIMIT 50`,

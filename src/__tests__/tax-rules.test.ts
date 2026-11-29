@@ -277,6 +277,8 @@ describe('findInvalidCatalogCodes (decisão 33 — integridade na peça)', () =>
       call => (call[0] as string).includes('tb_product'))
     expect(productCall![0]).toContain('tb_institution_id = ?')
     expect(productCall![1]).toEqual([999, 1])
+    // PROD.E11.P1: o produto da regra de mercadoria é P, M ou C (predicado da peça @shared/product-kind)
+    expect(productCall![0]).toContain("AND kind IN ('P', 'M', 'C')")
 
     jest.clearAllMocks()
     mockQuery.mockResolvedValue([[{ id: 10 }]])

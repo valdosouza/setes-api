@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { TAX_RULE_ORIGINS, TAX_RULE_PURPOSES } from '@shared/tax-rule'
 import { decimalField, isCest, isGtin, isNcm, isValidCnpj } from '@shared/validation'
 import { productPriceInputDto } from '@shared/price'
+import { MERCHANDISE_PRODUCT_KINDS } from '@shared/product-kind'
 
 /**
  * DTO (Zod) do módulo merchandise. Tamanhos espelham o DDL (tb_product identifier 50 / description 100; tb_merchandise ncm 8 / cest 7;
@@ -33,7 +34,8 @@ const manufacturerCnpjField = z.string().refine(v => isValidCnpj(v), {
 const merchandiseShape = z.object({
   identifier:       z.string().max(50).nullable().optional(),
   description:      z.string().min(1).max(100),
-  kind:             z.enum(['P', 'M']).optional().default('P'),
+  // P/M/C (D-PR79; lista da peça). SEM default (A-PR10): ausente no PUT = o tipo gravado fica; no POST nasce P (repositório).
+  kind:             z.enum(MERCHANDISE_PRODUCT_KINDS).optional(),
   categoryId:       z.number().int().positive(),
   financialPlansId: z.number().int().positive().nullable().optional(),
   brandId:          z.number().int().positive(),

@@ -1,6 +1,6 @@
 /// <reference types="jest" />
 // Módulo merchandise — cadastro de PRODUTOS (mercadoria), onda 1 (Infra-IA/prompts/prompt_modulo_products.md §16; D-PR1…D-PR31).
-// Mercadoria = tb_product kind P/M (D-PR4) + tb_merchandise + unidades de venda (migration 071). Prova: o módulo nunca enxerga serviço;
+// Mercadoria = tb_product kind P/M/C (D-PR4, D-PR79) + tb_merchandise + unidades de venda (migration 071). Prova: o módulo nunca enxerga serviço;
 // o id sai da peça `@shared/product-id` com a trava da institution como 1º statement (D-PR2); código e GTIN únicos (D-PR7/D-PR19, só
 // quando nascem ou mudam — A-PR1); níveis: base obrigatória, (unidade, fator) único (D-PR31), nível designado não sai (D-PR30).
 import fs from 'fs'
@@ -55,9 +55,9 @@ beforeEach(() => jest.clearAllMocks())
 // ---------------------------------------------------------------------
 
 describe('merchandise dto', () => {
-  it('mínimo válido; defaults P / origem 0 / finalidade 1 / ativo / grade vazia', () => {
+  it('mínimo válido; kind sem default na DTO (A-PR10) / origem 0 / finalidade 1 / ativo / grade vazia', () => {
     const d = input()
-    expect(d.kind).toBe('P')
+    expect(d.kind).toBeUndefined()
     expect(d.origin).toBe('0')
     expect(d.purpose).toBe('1')
     expect(d.active).toBe('S')
@@ -66,6 +66,11 @@ describe('merchandise dto', () => {
 
   it('serviço nunca entra por aqui (kind S recusado — D5/D-PR4)', () => {
     expect(merchandiseDto.safeParse({ ...input(), kind: 'S' }).success).toBe(false)
+  })
+
+  it('PROD.E11.P1 (D-PR79): a DTO aceita P, M e C e recusa letra fora do domínio e minúscula', () => {
+    for (const kind of ['P', 'M', 'C']) expect(merchandiseDto.parse({ ...input(), kind }).kind).toBe(kind)
+    for (const kind of ['X', 'c', 'A', '']) expect(merchandiseDto.safeParse({ ...input(), kind }).success).toBe(false)
   })
 
   it('NCM só pleno (8), CEST só 7; GTIN com DV GS1 na unidade-base', () => {
@@ -103,15 +108,15 @@ describe('merchandise dto', () => {
 // ---------------------------------------------------------------------
 
 describe('merchandise repository', () => {
-  it("lista: kind IN ('P','M'), página e COUNT com a MESMA where, GTIN exato no filtro rápido", async () => {
+  it("lista: kind IN ('P','M','C'), página e COUNT com a MESMA where, GTIN exato no filtro rápido", async () => {
     mockQuery.mockResolvedValueOnce([[]]).mockResolvedValueOnce([[{ total: 0 }]])
     await repo.listMerchandise({ filter: '7891234567895', page: 1, pageSize: 25, offset: 0, criteria: NO_CRITERIA } as any, 'setes_setes', 1)
     const [page, count] = mockQuery.mock.calls
-    expect(page[0]).toContain("p.kind IN ('P', 'M')")
+    expect(page[0]).toContain("p.kind IN ('P', 'M', 'C')")
     // pela identidade GS1 (A-PR3): o GTIN-13 digitado procura a forma de 14 dígitos no `live_gtin`
     expect(page[0]).toContain('tu.live_gtin = ?')
     expect(page[1]).toContain('07891234567895')
-    expect(count[0]).toContain("p.kind IN ('P', 'M')")
+    expect(count[0]).toContain("p.kind IN ('P', 'M', 'C')")
     expect(count[1]).toEqual(page[1].slice(0, count[1].length))
   })
 
@@ -123,7 +128,7 @@ describe('merchandise repository', () => {
     const full = await repo.getMerchandise(9, 'setes_setes', 1)
     expect(full!.st).toBe(true)
     expect(full!.baseUnit).toMatchObject({ measureId: 1, measureAbbreviation: 'UN', gtin: null })
-    expect(mockQuery.mock.calls[0][0]).toContain("p.kind IN ('P', 'M')")
+    expect(mockQuery.mock.calls[0][0]).toContain("p.kind IN ('P', 'M', 'C')")
   })
 
   it('criar: trava da institution é o 1º statement; MAX sem FOR UPDATE; nível base (1, fator 1); publicado nasce N', async () => {
@@ -144,6 +149,24 @@ describe('merchandise repository', () => {
     const base = conn.query.mock.calls.find((c: any[]) => (c[0] as string).includes('INSERT INTO `setes_setes`.tb_merchandise_trade_unit'))
     expect(base[0]).toContain('VALUES (?, ?, 1, ?, ?, 1, ?')
     expect(conn.commit).toHaveBeenCalled()
+  })
+
+  it('PROD.E11.P1: criar sem kind grava P (A-PR10: o default é do POST, no repositório); criar com C grava C (D-PR79)', async () => {
+    const routes: Route[] = [
+      [/setes_central\.tb_institution WHERE id = \? FOR UPDATE/, () => [[{ id: 1 }]]],
+      [/MAX\(id\), 0\) \+ 1 AS nextId FROM `setes_setes`\.tb_product/, () => [[{ nextId: 43 }]]],
+      ...refsOk,
+    ]
+    const kindOf = (conn: any) => {
+      const ins = conn.query.mock.calls.find((c: any[]) => (c[0] as string).includes('INSERT INTO `setes_setes`.tb_product'))
+      return ins[1][4]                                                 // (id, identifier, institution, description, KIND, …)
+    }
+    let conn = routedConn(routes)
+    await repo.insertMerchandise(input(), 'setes_setes', 1)
+    expect(kindOf(conn)).toBe('P')
+    conn = routedConn(routes)
+    await repo.insertMerchandise(input({ kind: 'C' }), 'setes_setes', 1)
+    expect(kindOf(conn)).toBe('C')
   })
 
   it('criar com código já usado: 409 PRODUCT_IDENTIFIER_TAKEN com o id do outro (D-PR7) e rollback', async () => {
@@ -188,10 +211,36 @@ describe('merchandise repository', () => {
     expect(sqlsOf(conn).find(s => s.includes('tb_category'))).toContain("kind = 'P'")
   })
 
-  it("editar id de SERVIÇO devolve false (kind P/M no WHERE — nunca toca serviço)", async () => {
+  it("editar id de SERVIÇO devolve false (kind P/M/C no WHERE — nunca toca serviço)", async () => {
     const conn = routedConn([])
     expect(await repo.updateMerchandise(5, input(), 'setes_setes', 1)).toBe(false)
-    expect(sqlsOf(conn)[0]).toContain("kind IN ('P', 'M') FOR UPDATE")
+    expect(sqlsOf(conn)[0]).toContain("kind IN ('P', 'M', 'C') FOR UPDATE")
+  })
+
+  it('PROD.E11.P1: editar um C — a trava E o UPDATE levam o C no WHERE (sem ele o UPDATE mudaria 0 linhas, calado)', async () => {
+    const conn = routedConn([
+      [/SELECT p\.identifier, p\.tb_category_id/, () => [[{ identifier: 'CONS-1', categoryId: 3, financialPlansId: null }]]],
+      [/SELECT tb_brand_id AS brandId FROM `setes_setes`\.tb_merchandise WHERE/, () => [[{ brandId: 1 }]]],
+      ...refsOk,
+    ])
+    expect(await repo.updateMerchandise(677, input({ identifier: 'CONS-1', kind: 'C' }), 'setes_setes', 1)).toBe(true)
+    const calls = conn.query.mock.calls as any[][]
+    expect(calls[0][0]).toContain("p.kind IN ('P', 'M', 'C') FOR UPDATE")
+    const upd = calls.find(c => /UPDATE `setes_setes`\.tb_product\s+SET identifier/.test(c[0]))!
+    expect(upd[0]).toContain("kind = COALESCE(?, kind)")
+    expect(upd[0]).toContain("AND kind IN ('P', 'M', 'C')")
+    expect(upd[1][2]).toBe('C')
+  })
+
+  it('PROD.E11.P1 (A-PR10): editar sem kind manda null ao COALESCE — o tipo gravado (C, M ou P) fica como está', async () => {
+    const conn = routedConn([
+      [/SELECT p\.identifier, p\.tb_category_id/, () => [[{ identifier: 'CONS-1', categoryId: 3, financialPlansId: null }]]],
+      [/SELECT tb_brand_id AS brandId FROM `setes_setes`\.tb_merchandise WHERE/, () => [[{ brandId: 1 }]]],
+      ...refsOk,
+    ])
+    expect(await repo.updateMerchandise(677, input({ identifier: 'CONS-1' }), 'setes_setes', 1)).toBe(true)
+    const upd = (conn.query.mock.calls as any[][]).find(c => /UPDATE `setes_setes`\.tb_product\s+SET identifier/.test(c[0]))!
+    expect(upd[1][2]).toBeNull()
   })
 
   it('editar sem mudar o código: nenhuma trava da institution nem conferência (A-PR1)', async () => {
@@ -244,7 +293,7 @@ describe('merchandise repository', () => {
     const conn = routedConn([[/UPDATE `setes_setes`\.tb_product SET deleted = 'S'/, () => [{ affectedRows: 1 }]]])
     expect(await repo.softDeleteMerchandise(5, 'setes_setes', 1)).toBe(true)
     const sqls = sqlsOf(conn)
-    expect(sqls[0]).toContain("kind IN ('P', 'M')")
+    expect(sqls[0]).toContain("AND kind IN ('P', 'M', 'C')")
     expect(sqls.some(s => s.includes("tb_merchandise_trade_unit SET deleted = 'S'"))).toBe(true)
   })
 
@@ -401,5 +450,13 @@ describe('central catalog (marca, unidade, embalagem)', () => {
     const conn = routedConn([])
     await linkCatalogItem(conn, BRAND_CATALOG, 'setes_setes', 1, 12)
     expect(sqlsOf(conn)[0]).toContain("ON DUPLICATE KEY UPDATE active = 'S', deleted = 'N'")
+  })
+})
+
+describe('PROD.E11.P1 — pesquisa avançada da mercadoria', () => {
+  it('o critério "tipo" oferece P, M e C (a lista da peça @shared/product-kind — D-PR79)', () => {
+    const kind = repo.MERCHANDISE_SEARCH_CRITERIA.find(c => c.key === 'kind')!
+    expect(kind.expr).toBe('p.kind')
+    expect([...(kind.options ?? [])]).toEqual(['P', 'M', 'C'])
   })
 })
