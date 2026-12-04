@@ -9,6 +9,7 @@ import { assertIbscbsAssessmentChecks } from '@shared/ibscbs-assessment'
 import { assertIbscbsSimplesChecks } from '@shared/ibscbs-simples-rate'
 import { assertIbscbsRegularChecks } from '@shared/ibscbs-regular'
 import { assertProductKindChecks } from '@shared/product-kind'
+import { assertInvoiceSequenceControlChecks } from '@shared/invoice-sequence-control'
 import { ibscbsRateAlerts, loadIbscbsAliqTable } from '@shared/ibscbs-rate'
 import { todayIn, DEFAULT_TIME_ZONE } from '@shared/time-zone'
 import { assertJwtKeys } from '@shared/auth/product-token'
@@ -75,6 +76,8 @@ async function bootstrap() {
     logger.info(`IBS/CBS do regime regular (migration 085): ${await assertIbscbsRegularChecks(pool)}`)
     // D-PR80 (PROD.E11.P1): o domínio do tipo do produto (P, M, C, S — migration 087) tem a guarda BINÁRIA do banco em cada schema
     logger.info(`Tipo do produto (migration 087): ${await assertProductKindChecks(pool)}`)
+    // NFE.E1.P6 (D-NE300/D-NE301): os domínios da tabela de controle de sequência de notas (migration 088) têm as guardas do banco em cada schema
+    logger.info(`Controle de sequência de notas (migration 088): ${await assertInvoiceSequenceControlChecks(pool)}`)
     // IBS.E9.P4 (A-IB143f): AVISA — sem derrubar, o dado é do Valdo — quando falta alíquota vigente hoje ou a CBS some nos próximos 45 dias
     for (const alert of ibscbsRateAlerts(await loadIbscbsAliqTable(), todayIn(DEFAULT_TIME_ZONE))) {
       logger.warn(`[IBS.E9.P4] alíquotas do IBS/CBS (tabela central de alíquotas): ${alert}`)

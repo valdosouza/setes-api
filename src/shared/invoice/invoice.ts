@@ -225,6 +225,40 @@ export function isNumberedAtTransmission(model: string): boolean {
   return MODELS_NUMBERED_AT_TRANSMISSION.includes(model)
 }
 
+/**
+ * O NÚMERO que o fisco registrou chega à nota (NFE.E1.P6 — D-NE259, D-NE301): a nota de modelo numerado na transmissão nasce sem
+ * número (D-NE257) e o recebe aqui, pela cópia da sequência de notas (`@shared/invoice-sequence-control`), que já travou a nota. Só
+ * grava sobre número VAZIO; o mesmo número de novo é nada a fazer; número DIFERENTE já gravado na mesma vida é incoerência e falha
+ * com 409 `INVOICE_NUMBER_CONFLICT` (o refaturamento zera o número, então número presente é sempre da vida vigente). Vai sem zeros à
+ * esquerda, como os outros modelos da web. Devolve `true` quando gravou.
+ */
+export async function setInvoiceNumberFromFisco(
+  conn: PoolConnection, s: string, institutionId: number, invoiceId: number, number: string
+): Promise<boolean> {
+  if (!/^[1-9]\d{0,8}$/.test(number)) throw new Error(`número de nota fora do domínio: "${number}"`)
+  const [updated] = await conn.query<any>(
+    `UPDATE \`${s}\`.tb_invoice SET number = ?, updated_at = NOW()
+      WHERE id = ? AND tb_institution_id = ? AND terminal = 0 AND deleted = 'N' AND number IS NULL`,
+    [number, invoiceId, institutionId]
+  )
+  const [rows] = await conn.query<any[]>(
+    `SELECT number FROM \`${s}\`.tb_invoice
+      WHERE id = ? AND tb_institution_id = ? AND terminal = 0 AND deleted = 'N'`,
+    [invoiceId, institutionId]
+  )
+  if (!rows[0]) {
+    throw new HttpError(404, `Nota do pedido ${invoiceId} não encontrada`, undefined, 'INVOICE_NOT_FOUND')
+  }
+  const stored = rows[0].number == null ? null : String(rows[0].number)
+  if (stored !== number) {
+    throw new HttpError(409,
+      `A nota do pedido ${invoiceId} já tem o número ${stored} e o fisco registrou o número ${number} — nada foi alterado`,
+      undefined, ErrorCodes.INVOICE_NUMBER_CONFLICT)
+  }
+  // gravou = o UPDATE pegou a linha (só pega número VAZIO); o mesmo número já gravado é nada a fazer (prova da 088, bloco 8)
+  return Number(updated?.affectedRows ?? 0) === 1
+}
+
 export interface InvoiceMerchandiseInput {
   baseIcms: number
   icms: number

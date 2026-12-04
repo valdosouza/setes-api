@@ -25,6 +25,7 @@ import {
   readInvoiceLives, readInvoiceFiscal, fiscalEffectOf, FiscalEffect, findCurrentCancelWaiver, fiscalRecordKey,
 } from '@shared/invoice'
 import { assertSchema } from '@shared/db/schema'
+import { syncInvoiceSequence, situationNameOf, SequenceSituationName } from '@shared/invoice-sequence-control'
 import { previewServiceIbscbs } from '@shared/service-ibscbs-declaration'
 import { previewIbscbsAssessmentRefusal } from '@shared/ibscbs-assessment'
 import { findClassificationAt, ClassificationAt } from '@shared/ibscbs-classification'
@@ -1310,6 +1311,47 @@ export async function getOrderFiscalEffect(institution: InstitutionPayload, orde
     effect: fiscalEffectOf(current, life.lastKind, !!waiver),
     cancelWaiver: waiver ? withZoneWall(waiver, ['createdAt'] as const, zone) : null,   // Q-TZ1: hora do ESTABELECIMENTO
   }
+}
+
+/** A resposta da cópia por nota (NFE.E1.P6): o número que o fisco registrou, já na nota e nos títulos. */
+export interface FiscalNumberView {
+  orderId:         number
+  /** Nulo enquanto o fisco não registrou a nota (rejeitada, em voo, sem resposta, nunca transmitida). */
+  invoiceNumber:   string | null
+  /** O que o fisco registrou — nulo = nada a copiar ainda (nenhuma linha é gravada — D-NE301). */
+  situation:       SequenceSituationName | null
+  /** Quantos títulos passaram de `pedido/pedido-parcela` a `pedido/nota-parcela` nesta chamada (D-NE303). */
+  billsRenumbered: number
+}
+
+/**
+ * POST /api/billing/:orderId/fiscal-number (NFE.E1.P6 — D-NE259, D-NE302, D-NE303): a CÓPIA POR NOTA. O app avisa depois de cada
+ * ação no fisco; o ERP lê a voz publicada (nunca chama a API fiscal nem o fisco — D-F4) e, se o fisco registrou a nota, grava a
+ * linha da sequência, leva o número à nota e troca o número dos títulos. Tudo em UMA transação, pela peça
+ * `@shared/invoice-sequence-control` (a nota travada é o 1º comando); deadlock reexecuta do zero. Repetir não muda nada.
+ */
+export async function copyOrderFiscalNumber(institution: InstitutionPayload, orderId: number): Promise<FiscalNumberView> {
+  const { schemaName, institutionId } = institution
+  const s = assertSchema(schemaName)
+  return withDeadlockRetry('cópia do número fiscal', { institutionId, orderId }, 3, async () => {
+    const conn = await pool.getConnection()
+    let broken = false
+    try {
+      await conn.beginTransaction()
+      const out = await syncInvoiceSequence(conn, s, institutionId, orderId)
+      await conn.commit()
+      return {
+        orderId: out.orderId, invoiceNumber: out.invoiceNumber,
+        situation: out.situation ? situationNameOf(out.situation) : null, billsRenumbered: out.billsRenumbered,
+      }
+    } catch (err: any) {
+      try { await conn.rollback() } catch { broken = true }     // F2AR4-ADV-04 (ver cancelOrderInvoice)
+      throw err
+    } finally {
+      if (broken) conn.destroy()
+      else conn.release()
+    }
+  })
 }
 
 function round2(v: number): number {

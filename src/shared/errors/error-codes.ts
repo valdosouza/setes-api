@@ -273,6 +273,8 @@ export const ErrorCodes = {
   INVOICE_CANCEL_WAIVER_NOT_APPLICABLE: 'INVOICE_CANCEL_WAIVER_NOT_APPLICABLE',
   // F2a, Rodada 4 (D-F130): a voz do fisco (fiscal_api) ilegível em EXECUÇÃO — quem decide falha fechado com código próprio
   FISCAL_VOICE_UNAVAILABLE:          'FISCAL_VOICE_UNAVAILABLE',
+  // NFE.E1.P6: o número que o fisco registrou não bate com o que a nota (ou a sequência) já guarda
+  INVOICE_NUMBER_CONFLICT:           'INVOICE_NUMBER_CONFLICT',
 } as const
 
 export type ErrorCode = typeof ErrorCodes[keyof typeof ErrorCodes]
@@ -505,4 +507,5 @@ export const ErrorCatalog: Record<ErrorCode, string> = {
   FISCAL_NFSE_SUBSTITUTED:           'NFS-e desta nota foi cancelada por SUBSTITUIÇÃO no fisco (e105102) — existe uma substituta; não se transmite de novo: cancele a nota ou mantenha-a',
   INVOICE_CANCEL_WAIVER_NOT_APPLICABLE: 'Manter a nota só vale para NFS-e cancelada por SUBSTITUIÇÃO no fisco (e105102), com a nota viva e sem efeito aplicado',
   FISCAL_VOICE_UNAVAILABLE:          'A voz do fisco (banco do serviço fiscal) está ilegível agora — a decisão fica bloqueada (falha fechada); o ref rastreia o alarme na tb_crashlytics (D-F130)',
+  INVOICE_NUMBER_CONFLICT:           'O número que o fisco registrou para a nota não confere com o número já gravado — nada foi alterado; acione o suporte',
 }

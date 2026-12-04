@@ -4,6 +4,7 @@ import { handleError, parseBody } from '@shared/http/controller-utils'
 import { validateBodyDto, invoiceBodyDto, cancelBodyDto, cancelWaiverBodyDto } from './billing.dto'
 import {
   validateOrder, invoiceOrder, cancelOrderInvoice, waiveOrderInvoiceCancel, getOrderCancelPlan, getOrderFiscalEffect,
+  copyOrderFiscalNumber,
 } from './billing.service'
 import { ErrorCodes } from '@shared/errors/error-codes'
 
@@ -76,6 +77,22 @@ export async function fiscalEffect(req: Request, res: Response): Promise<void> {
     res.json({ ok: true, data: await getOrderFiscalEffect(req.institution!, orderId) })
   } catch (err) {
     handleError(res, err, 'billing/:orderId/fiscal-effect GET')
+  }
+}
+
+export async function fiscalNumber(req: Request, res: Response): Promise<void> {
+  const orderId = orderIdParam(req, res)
+  if (orderId === null) return
+  try {
+    const result = await copyOrderFiscalNumber(req.institution!, orderId)
+    if (result.situation) {
+      logger.info('Número fiscal copiado para a nota', {
+        ...result, schema: req.institution!.schemaName, userId: req.institution!.userId,
+      })
+    }
+    res.json({ ok: true, data: result })
+  } catch (err) {
+    handleError(res, err, 'billing/:orderId/fiscal-number POST')
   }
 }
 

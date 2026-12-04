@@ -2,6 +2,7 @@ import { PoolConnection } from 'mysql2/promise'
 import pool from '@shared/db/connection'
 import { HttpError } from '@shared/errors/http-error'
 import { assertSchema } from '@shared/db/schema'
+import { billNumberOf } from '@shared/bill-number'
 import type { ProductKind } from '@shared/product-kind'
 import {
   ItemTaxCalcResult, IcmsCalcResult, FcpCalcResult, IpiCalcResult, PisCofinsCalcResult, IssqnCalcResult,
@@ -476,14 +477,9 @@ export interface PersistInvoiceParams {
 /** Tentativas da transação do faturamento em deadlock (D-G4 — Rodada 4 do contrato). */
 const INVOICE_DEADLOCK_ATTEMPTS = 3
 
-/**
- * Texto do número do título (`tb_financial_bills.number`): `pedido/nota-parcela`. D-NE266 (Valdo, 2026-11-23, "Como no Desktop" —
- * FIN-07 do ERP Desktop): nota faturada SEM número fiscal (D-NE257) leva o pedido no lugar da nota — `pedido/pedido-parcela`.
- * Se o título é regravado quando o número chega é do NFE.E1.P6 (sem decisão aqui).
- */
-export function billNumberOf(orderId: number, invoiceNumber: string | null, parcel: number): string {
-  return `${orderId}/${invoiceNumber ?? orderId}-${parcel}`
-}
+// O texto do número do título mora na peça `@shared/bill-number` (NFE.E1.P6: o mesmo texto é trocado quando o número da nota
+// chega — D-NE303); reexportado aqui para quem já o importava do repositório do faturamento.
+export { billNumberOf }
 
 /** D-G4 (2026-09-04): ver `@shared/db/deadlock-retry` — reexecuta a transação inteira. */
 export async function persistInvoice(

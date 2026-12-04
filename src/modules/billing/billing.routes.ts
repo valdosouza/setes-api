@@ -259,5 +259,32 @@ router.get('/:orderId/cancel-plan', requirePrivilegeFor(PRIVILEGE_CANCELAR, reso
  */
 router.get('/:orderId/fiscal-effect', requireInterfaceFor(resolveFromParam), controller.fiscalEffect)
 
+/**
+ * @swagger
+ * /api/billing/{orderId}/fiscal-number:
+ *   post:
+ *     summary: Copia para a nota o número que o fisco registrou (controle de sequência de notas)
+ *     description: >-
+ *       NFE.E1.P6 (D-NE259/D-NE301/D-NE302/D-NE303). O app chama depois de cada ação no fisco (transmitir, consultar, cancelar).
+ *       O ERP lê a voz publicada do banco fiscal (nunca chama a API fiscal nem o fisco) e, quando o fisco REGISTROU a nota
+ *       (autorizada, cancelada ou denegada), grava a linha do controle de sequência, leva o número à nota e troca o número
+ *       dos títulos de `pedido/pedido-parcela` para `pedido/nota-parcela`. Enquanto o fisco não registrou (rejeitada, em
+ *       processamento, sem resposta, nunca transmitida) nada é gravado e `situation` vem null. Repetir não muda nada.
+ *       Sem corpo. Interface do ramo contratada (a guarda do fiscal-effect — D-F37).
+ *     tags: [billing]
+ *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - { in: path, name: orderId, required: true, schema: { type: integer, minimum: 1 } }
+ *     responses:
+ *       200: { description: "{ ok, data: { orderId, invoiceNumber (null enquanto o fisco não registrou), situation: authorized|cancelled|denied|null, billsRenumbered } }" }
+ *       400: { description: orderId inválido (INVALID_ID) }
+ *       401: { description: Sem JWT }
+ *       403: { description: Interface do ramo não contratada (INTERFACE_NOT_ALLOWED) }
+ *       404: { description: Nota não encontrada (INVOICE_NOT_FOUND) }
+ *       409: { description: "INVOICE_NUMBER_CONFLICT (o número já está na sequência para outro documento, ou a nota já tem outro número na mesma vida) · RESOURCE_BUSY (a nota está travada)" }
+ *       503: { description: "A voz do fisco (banco do serviço fiscal) ilegível agora — FISCAL_VOICE_UNAVAILABLE com ref do alarme (D-F130); nada é gravado" }
+ */
+router.post('/:orderId/fiscal-number', requireInterfaceFor(resolveFromParam), controller.fiscalNumber)
+
 
 export default router

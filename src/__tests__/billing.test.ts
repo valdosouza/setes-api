@@ -51,6 +51,12 @@ jest.mock('../modules/billing/billing.content', () => ({
   ...jest.requireActual('../modules/billing/billing.content'),
   loadInvoiceContent: jest.fn(),
 }))
+// NFE.E1.P6: a cópia por nota é da peça `@shared/invoice-sequence-control` (teste próprio: invoice-sequence-control.test.ts; a rota
+// com a peça real: nfe-e1-p6-rota-fiscal-number.test.ts) — aqui a fronteira é mockada: só a transação e o contrato do serviço
+jest.mock('../shared/invoice-sequence-control', () => ({
+  ...jest.requireActual('../shared/invoice-sequence-control'),
+  syncInvoiceSequence: jest.fn(),
+}))
 jest.mock('../shared/db/connection', () => ({
   __esModule: true,
   default: { query: jest.fn(), getConnection: jest.fn() },
@@ -2413,5 +2419,70 @@ describe('IBS.E9.P4 — IBS/CBS do regime regular', () => {
     mockLoadPieces.mockResolvedValueOnce(rule(icms0, '999999'))
     const report2 = await validateOrder(inst as any, { orderId: 10 })
     expect(report2.issues.map(i => i.field).filter(f => (f ?? '').startsWith('ibscbs'))).toEqual(['ibscbsClassification'])
+  })
+})
+
+describe('NFE.E1.P6 — copyOrderFiscalNumber (POST /api/billing/:orderId/fiscal-number)', () => {
+  const { copyOrderFiscalNumber } = require('../modules/billing/billing.service')
+  const sync = require('../shared/invoice-sequence-control').syncInvoiceSequence as jest.Mock
+  const { HttpError } = require('../shared/errors/http-error')
+  let conn: any
+  let steps: string[]
+  beforeEach(() => {
+    steps = []
+    conn = {
+      beginTransaction: jest.fn(async () => { steps.push('BEGIN') }), commit: jest.fn(async () => { steps.push('COMMIT') }),
+      rollback: jest.fn(async () => { steps.push('ROLLBACK') }), release: jest.fn(() => { steps.push('release') }),
+      destroy: jest.fn(() => { steps.push('destroy') }), query: jest.fn(),
+    }
+    ;((pool as any).getConnection as jest.Mock).mockResolvedValue(conn)
+    sync.mockReset()
+    sync.mockImplementation(async () => { steps.push('sync'); return { orderId: 10, invoiceNumber: '3138', situation: 'A', billsRenumbered: 2, pending: null } })
+  })
+
+  it('200 com situação: UMA transação — abre, chama a peça com a conexão, o schema, o estabelecimento e o pedido, confirma e devolve a conexão', async () => {
+    expect(await copyOrderFiscalNumber(inst as any, 10)).toEqual({ orderId: 10, invoiceNumber: '3138', situation: 'authorized', billsRenumbered: 2 })
+    expect(steps).toEqual(['BEGIN', 'sync', 'COMMIT', 'release'])
+    expect(sync).toHaveBeenCalledWith(conn, 'setes_setes', 1, 10)
+    expect(conn.query).not.toHaveBeenCalled()                  // o serviço não escreve nada por conta própria
+  })
+
+  it('a situação sai pelo NOME (a letra é do banco): cancelada e denegada', async () => {
+    sync.mockResolvedValueOnce({ orderId: 10, invoiceNumber: '3138', situation: 'C', billsRenumbered: 0, pending: null })
+    expect((await copyOrderFiscalNumber(inst as any, 10)).situation).toBe('cancelled')
+    sync.mockResolvedValueOnce({ orderId: 10, invoiceNumber: '3138', situation: 'D', billsRenumbered: 0, pending: null })
+    expect((await copyOrderFiscalNumber(inst as any, 10)).situation).toBe('denied')
+  })
+
+  it('200 sem situação: o fisco ainda não registrou — `situation` nula, confirma mesmo assim, e o número pendente NÃO sai na resposta', async () => {
+    sync.mockResolvedValueOnce({
+      orderId: 10, invoiceNumber: null, situation: null, billsRenumbered: 0, pending: { model: '55', serie: 1, environment: 'P', number: 15 },
+    })
+    expect(await copyOrderFiscalNumber(inst as any, 10)).toEqual({ orderId: 10, invoiceNumber: null, situation: null, billsRenumbered: 0 })
+    expect(conn.commit).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    [404, 'INVOICE_NOT_FOUND'], [409, 'INVOICE_NUMBER_CONFLICT'], [503, 'FISCAL_VOICE_UNAVAILABLE'],
+  ])('%i %s: o erro da peça sobe como veio — transação desfeita, conexão devolvida, nunca confirmada', async (status, code) => {
+    const err = new HttpError(status, 'recusado', undefined, code)
+    sync.mockRejectedValueOnce(err)
+    await expect(copyOrderFiscalNumber(inst as any, 10)).rejects.toBe(err)
+    expect(steps).toEqual(['BEGIN', 'ROLLBACK', 'release'])
+    expect(conn.commit).not.toHaveBeenCalled()
+  })
+
+  it('rollback que falha: a conexão é DESCARTADA, nunca devolvida ao pool no meio da transação', async () => {
+    sync.mockRejectedValueOnce(new HttpError(409, 'recusado', undefined, 'INVOICE_NUMBER_CONFLICT'))
+    conn.rollback.mockRejectedValueOnce(new Error('Connection lost'))
+    await expect(copyOrderFiscalNumber(inst as any, 10)).rejects.toMatchObject({ code: 'INVOICE_NUMBER_CONFLICT' })
+    expect(conn.destroy).toHaveBeenCalledTimes(1)
+    expect(conn.release).not.toHaveBeenCalled()
+  })
+
+  it('deadlock na cópia reexecuta do zero, em transação nova', async () => {
+    sync.mockRejectedValueOnce(Object.assign(new Error('Deadlock found'), { code: 'ER_LOCK_DEADLOCK', errno: 1213 }))
+    expect(await copyOrderFiscalNumber(inst as any, 10)).toMatchObject({ situation: 'authorized' })
+    expect(steps).toEqual(['BEGIN', 'ROLLBACK', 'release', 'BEGIN', 'sync', 'COMMIT', 'release'])
   })
 })
