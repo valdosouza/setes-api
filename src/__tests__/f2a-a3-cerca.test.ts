@@ -119,7 +119,9 @@ describe('cerca F2a A3 — o setes-api é PASSIVO', () => {
     expect(bad).toEqual([])
   })
   it('(d) nenhuma decisão por coluna crua da voz nas composições do ERP (nota (8), §22.5 item 8)', () => {
-    const SCOPE = ['src/shared/invoice/', 'src/modules/billing/', 'src/modules/service-orders/', 'src/shared/fiscal-voice/']
+    const SCOPE = ['src/shared/invoice/', 'src/modules/billing/', 'src/modules/service-orders/', 'src/shared/fiscal-voice/',
+      // NFE.E1.P6: a cópia da sequência de notas lê a voz da NF-e — vale a mesma regra (estado pelo núcleo; a chave é identidade)
+      'src/shared/invoice-sequence-control/', 'src/modules/invoice-sequence-control/']
     const bad: string[] = []
     for (const f of FILES.filter(x => SCOPE.some(sc => rel(x).startsWith(sc)))) {
       const visit = (n: ts.Node): void => {
