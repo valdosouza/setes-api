@@ -44,6 +44,7 @@ import priceListsRoutes from '@modules/price-lists/price-lists.routes'
 import merchandiseRoutes from '@modules/merchandise/merchandise.routes'
 import serviceTaxRulesRoutes from '@modules/service-tax-rules/service-tax-rules.routes'
 import institutionInterfacesRoutes from '@modules/institution-interfaces/institution-interfaces.routes'
+import invoiceSequenceControlRoutes from '@modules/invoice-sequence-control/invoice-sequence-control.routes'
 import { superGuard, superWriteGuard } from './super.guard'
 import { adminGuard } from './admin.guard'
 import { gatedModule } from '@shared/auth/module-privilege-gate'
@@ -246,5 +247,9 @@ router.use('/cashier', ...gatedModule('cashier', cashierRoutes))
 // flag 'orders'. Faturamento é do módulo billing (/validate + /invoice).
 router.use('/orders', ...gatedModule('orders', ordersRoutes))
 router.use('/order-returns', ...gatedModule('order-returns', orderReturnsRoutes))
+
+// Controle de sequência de notas (NFE.E1.P6 — D-NE250/D-NE258): consulta do que o fisco registrou para cada número — grupo
+// Vendas; só GET (VISUALIZAR). A cópia por nota entra pelo billing (`POST /api/billing/:orderId/fiscal-number`).
+router.use('/invoice-sequence-control', ...gatedModule('invoice-sequence-control', invoiceSequenceControlRoutes))
 
 export default router
