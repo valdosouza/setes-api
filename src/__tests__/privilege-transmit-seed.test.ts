@@ -12,12 +12,13 @@ const seed = fs.readFileSync(path.join(SQL_DIR, '79_privilege_transmit_order_ret
 const sqlOnly = seed.split('\n').filter(l => !l.trimStart().startsWith('--')).join('\n')
 
 describe('seed 79 — TRANSMITIR em order-returns', () => {
-  it('o catálogo: o par order-returns × TRANSMITIR existe SEM a marca de ausente; CANCELAR e CONSULTAR seguem ausentes por decisão', () => {
+  it('o catálogo: o par order-returns × TRANSMITIR existe SEM a marca de ausente; o CANCELAR segue ausente por decisão', () => {
     const of = (privilege: string) => CONSUMED_PRIVILEGES.find(c => c.interface === 'order-returns' && c.privilege === privilege)
     expect(of('TRANSMITIR')).toBeDefined()
     expect(of('TRANSMITIR')!.absentBy).toBeUndefined()
     expect(of('CANCELAR')!.absentBy).toEqual(expect.any(String))
-    expect(of('CONSULTAR')!.absentBy).toEqual(expect.any(String))
+    // NFE.E1.P10.T1: o CONSULTAR passou a existir (seed 83 — privilege-consult-seed.test.ts)
+    expect(of('CONSULTAR')!.absentBy).toBeUndefined()
     // os outros ramos do pedido já tinham o par (seed 59)
     for (const key of ['orders', 'service-orders']) {
       expect(CONSUMED_PRIVILEGES.find(c => c.interface === key && c.privilege === 'TRANSMITIR')!.absentBy).toBeUndefined()

@@ -148,10 +148,12 @@ export const CONSUMED_PRIVILEGES: readonly ConsumedPrivilege[] = Object.freeze([
   { interface: 'orders', privilege: 'CANCELAR', consumers: ['api', 'nfse', 'app'],
     where: `POST /api/billing/cancel, /cancel-waiver, GET /:orderId/cancel-plan · API da NFS-e: reconferir/cancelar (${BRANCH_WHERE}) · ` +
       'botão "Cancelar nota" (order_page)' },
-  { interface: 'orders', privilege: 'TRANSMITIR', consumers: ['nfse'],
-    where: `API da NFS-e: transmitir a nota (${BRANCH_WHERE})` },
-  { interface: 'orders', privilege: 'CONSULTAR', consumers: ['nfse'],
-    where: `API da NFS-e: atualizar a nota no fisco e a passada do rodízio (${BRANCH_WHERE} — D-PV40)` },
+  // NFE.E1.P10.T1 (PM-38; Q-NFE-P1-4 do setes-app, D-PV51): o app consome TRANSMITIR e CONSULTAR da NF-e no pedido faturado.
+  { interface: 'orders', privilege: 'TRANSMITIR', consumers: ['nfse', 'app'],
+    where: `API da NFS-e: transmitir a nota (${BRANCH_WHERE}) · "Transmitir" no fisco (order_page)` },
+  { interface: 'orders', privilege: 'CONSULTAR', consumers: ['nfse', 'app'],
+    where: `API da NFS-e: atualizar a nota no fisco e a passada do rodízio (${BRANCH_WHERE} — D-PV40) · "Consultar" no fisco ` +
+      '(order_page)' },
   app('orders', 'INSERIR', 'app: "Novo pedido" (order_page)'),
   app('orders', 'ALTERAR', 'app: itens, edição e negociação do pedido (order_page, order_negotiation_section — D-PV21)'),
   app('orders', 'EXCLUIR', 'app: excluir o pedido aberto (order_page)'),
@@ -183,12 +185,13 @@ export const CONSUMED_PRIVILEGES: readonly ConsumedPrivilege[] = Object.freeze([
   // NFE.E1.P4.T2 (D-E14, D-NE25 — troca a A-PV12 só neste par): a devolução é NF-e de mercadoria e o 1º release a transmite — o par
   // passa a EXISTIR no catálogo (seed 79, aplicado ANTES do app — D-PV9). Quem confere é a API fiscal do ramo, pela `vw_user_access`
   // (D-F13); a cerca enxerga hoje a guarda por ramo da API da NFS-e (a API da NF-e ainda não é varrida por ela).
-  { interface: 'order-returns', privilege: 'TRANSMITIR', consumers: ['nfse'],
-    where: `API fiscal do ramo: transmitir a NF-e de devolução (${BRANCH_WHERE} — D-NE25)` },
-  { interface: 'order-returns', privilege: 'CONSULTAR', consumers: ['nfse'],
-    where: `API da NFS-e: atualizar a nota e a passada do rodízio (${BRANCH_WHERE})`,
-    absentBy: 'pelo mesmo motivo do TRANSMITIR: a devolução é NF-e e a API da NFS-e não emite por ela — A-PV12 ratificada com o ' +
-      'CONSULTAR (Valdo 2026-10-20, D-PV40)' },
+  // NFE.E1.P10.T1 (PM-38; Q-NFE-P1-3 do setes-app — troca a A-PV12 também no CONSULTAR): a devolução consulta a NF-e no fisco — o par
+  // passa a EXISTIR no catálogo (seed 83, aplicado ANTES do app — D-PV9), como o TRANSMITIR; e o app consome os dois (Q-NFE-P1-4, D-PV51).
+  { interface: 'order-returns', privilege: 'TRANSMITIR', consumers: ['nfse', 'app'],
+    where: `API fiscal do ramo: transmitir a NF-e de devolução (${BRANCH_WHERE} — D-NE25) · "Transmitir" no fisco (order_return_page)` },
+  { interface: 'order-returns', privilege: 'CONSULTAR', consumers: ['nfse', 'app'],
+    where: `API fiscal do ramo: consultar a NF-e de devolução (${BRANCH_WHERE} — D-PV40) · "Consultar" no fisco ` +
+      '(order_return_page)' },
   app('order-returns', 'ALTERAR', 'app: itens e edição da devolução (order_return_page — D-PV21)'),
   app('order-returns', 'EXCLUIR', 'app: excluir a devolução aberta (order_return_page)'),
   app('order-returns', 'CONFIGURAR', GEAR),
