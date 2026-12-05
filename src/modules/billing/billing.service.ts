@@ -1161,7 +1161,8 @@ export async function cancelOrderInvoice(
       let broken = false
       try {
         await conn.beginTransaction()
-        const result = await cancelInvoice(conn, schemaName, institutionId, userId, input)
+        // NFE.E1.P9 (D-NE307): a porta da vida que acaba — a cópia do número para a tabela de controle antes da exclusão
+        const result = await cancelInvoice(conn, schemaName, institutionId, userId, input, syncInvoiceSequence)
         await conn.commit()
         return result
       } catch (err: any) {

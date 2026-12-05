@@ -5,6 +5,7 @@
 // (Q-A3, transversal) e aqui só propaga.
 import pool from '../shared/db/connection'
 import { cancelOrderInvoice } from '../modules/billing/billing.service'
+import { syncInvoiceSequence } from '../shared/invoice-sequence-control'
 
 jest.mock('../shared/db/connection', () => ({
   __esModule: true,
@@ -76,5 +77,24 @@ describe('cancelOrderInvoice × contenção', () => {
     await expect(cancelOrderInvoice(institution, { orderId: 100, reason: 'x' })).rejects.toMatchObject({ code: 'ER_LOCK_WAIT_TIMEOUT' })
     expect(inv.cancelInvoice).toHaveBeenCalledTimes(1)
     expect(conn.rollback).toHaveBeenCalledTimes(1)
+  })
+})
+
+// NFE.E1.P9 (gate socrático B5): a porta da vida que acaba é a `syncInvoiceSequence` e, se ela falhar dentro do `cancelInvoice`
+// (409 INVOICE_NUMBER_CONFLICT, 503 FISCAL_VOICE_UNAVAILABLE), a transação inteira desfaz e o erro chega como veio à borda HTTP.
+describe('cancelOrderInvoice × a porta da vida que acaba (NFE.E1.P9)', () => {
+  it.each([
+    ['409 INVOICE_NUMBER_CONFLICT', { statusCode: 409, code: 'INVOICE_NUMBER_CONFLICT' }],
+    ['503 FISCAL_VOICE_UNAVAILABLE', { statusCode: 503, code: 'FISCAL_VOICE_UNAVAILABLE' }],
+  ])('%s da porta: nada confirmado, sem reexecutar, o erro sobe como veio', async (_label, shape) => {
+    const conn = mockConn()
+    const err = Object.assign(new Error('a cópia falhou'), shape)
+    inv.cancelInvoice.mockRejectedValueOnce(err)
+    await expect(cancelOrderInvoice(institution, { orderId: 100, reason: 'x' })).rejects.toBe(err)
+    expect(inv.cancelInvoice).toHaveBeenCalledTimes(1)
+    expect(inv.cancelInvoice.mock.calls[0][5]).toBe(syncInvoiceSequence)
+    expect(conn.commit).not.toHaveBeenCalled()
+    expect(conn.rollback).toHaveBeenCalledTimes(1)
+    expect(conn.release).toHaveBeenCalledTimes(1)
   })
 })

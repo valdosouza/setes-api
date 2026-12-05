@@ -163,6 +163,17 @@ async function lockedLifeOf(
   }
 }
 
+/**
+ * PORTA da vida que acaba (NFE.E1.P9 — D-NE307): o número que o fisco registrou na vida da nota vai para a tabela de controle de
+ * sequência ANTES de a vida acabar — no cancelamento local (`cancelInvoice`, `beforeLifeEnds`) e no refaturamento
+ * (`issueInvoice`, `beforeNewLife`). A peça da nota DECLARA a porta, obrigatória, e quem chama a preenche: chamar a cópia daqui
+ * criaria o ciclo `@shared/invoice` ↔ `@shared/invoice-sequence-control` (parecer do setes-conceito). Roda na transação de quem
+ * chama; falhar desfaz tudo (falha fechada).
+ */
+export type InvoiceLifeSequencePort = (
+  conn: PoolConnection, s: string, institutionId: number, invoiceId: number,
+) => Promise<unknown>
+
 export interface LockedInvoiceAnyState {
   id: number
   /** `deleted = 'N'`. A nota excluída pelo cancelamento local continua com a vida que acabou (a view a inclui — D3). */
