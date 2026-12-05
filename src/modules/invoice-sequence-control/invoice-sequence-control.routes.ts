@@ -18,7 +18,9 @@ const router = Router()
  *       há registro do fisco guardado para o número — nada é gravado para ele). Antes de responder o ERP CONFERE com o banco
  *       fiscal, só pelas leituras publicadas: relê as autorizadas do intervalo (podem ter sido canceladas) e copia as notas
  *       ainda sem número (até 200, das mais novas para as mais velhas) — por isso este GET pode gravar. O número que falta e
- *       tem nota usando (rejeitada, sem resposta do fisco) traz o pedido em `pendingOrderId`. `dtRecord` na hora do estabelecimento.
+ *       tem nota usando (rejeitada, sem resposta do fisco) traz o pedido em `pendingOrderId`. NFE.E1.P9 (D-NE308): confere também
+ *       as notas canceladas só no ERP cujo pedido está aberto (até 200) — o fato registrado ganha a linha e o número recusado ou
+ *       sem resposta delas sai com o pedido ao lado. `dtRecord` na hora do estabelecimento.
  *     tags: [InvoiceSequenceControl]
  *     security: [{ BearerAuth: [] }]
  *     parameters:

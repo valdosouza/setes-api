@@ -28,6 +28,8 @@ export class SequenceFakeDb {
   log: string[] = []
   /** Ids que a lista de notas sem número devolve a mais (a nota que some entre a lista e a trava). */
   ghostIds: number[] = []
+  /** NFE.E1.P9.T3: os pedidos (`tb_order`) — vazia por padrão: nenhuma nota cancelada entra na lista da consulta sem pedido aberto. */
+  orders = new Map<number, { status: string; deleted?: boolean }>()
   /** Quantas conexões o pool entregou e quantas foram devolvidas. */
   opened = 0
   released = 0
@@ -75,6 +77,13 @@ export class SequenceFakeDb {
       const models = params.slice(1, -1).map(String)
       const ids = [...this.invoices.values()].filter(i => !i.deleted && i.number == null && models.includes(i.model)).map(i => i.id)
       return [[...ids, ...this.ghostIds].sort((a, b) => b - a).slice(0, Number(params[params.length - 1])).map(id => ({ id }))]
+    }
+    // NFE.E1.P9.T3: as notas canceladas só no ERP, sem número, com o pedido vivo e aberto (`listCancelledUnnumberedInvoiceIds`)
+    if (/^SELECT i\.id FROM `\w+`\.tb_invoice i WHERE i\.tb_institution_id = \? AND i\.terminal = 0 AND i\.deleted = 'S' AND i\.number IS NULL AND i\.model IN \([?, ]+\) AND EXISTS \(SELECT 1 FROM `\w+`\.tb_order o WHERE o\.id = i\.id AND o\.tb_institution_id = i\.tb_institution_id AND o\.terminal = i\.terminal AND o\.status = 'A' AND o\.deleted = 'N'\) ORDER BY i\.id DESC LIMIT \?$/.test(text)) {
+      const models = params.slice(1, -1).map(String)
+      const open = (id: number) => { const o = this.orders.get(id); return !!o && o.status === 'A' && !o.deleted }
+      const ids = [...this.invoices.values()].filter(i => i.deleted && i.number == null && models.includes(i.model) && open(i.id)).map(i => i.id)
+      return [ids.sort((a, b) => b - a).slice(0, Number(params[params.length - 1])).map(id => ({ id }))]
     }
 
     if (/^INSERT INTO `\w+`\.tb_invoice_sequence_control /.test(text)) {
