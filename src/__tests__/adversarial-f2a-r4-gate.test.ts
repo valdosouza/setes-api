@@ -586,7 +586,7 @@ describe('6 — D-F136: voz A/N ⇒ registro em todo leitor (falha fechada)', ()
   it('[RESISTIU] a letra torta não "desautoriza": "a", "A ", "n" sem registro → viva (bloqueia o cancelamento local), nunca liberada', async () => {
     for (const k of ['a', 'A ', 'n']) {
       const pc = planConn({ fiscal: [unrec({ lastKind: k })] })
-      await expect(cancelInvoice(pc.conn, 'setes_setes', 1, 7, { orderId: ORDER, reason: 'x' })).rejects.toMatchObject({ code: 'INVOICE_CANCEL_BLOCKED' })
+      await expect(cancelInvoice(pc.conn, 'setes_setes', 1, 7, { orderId: ORDER, reason: 'x' }, jest.fn().mockResolvedValue(undefined))).rejects.toMatchObject({ code: 'INVOICE_CANCEL_BLOCKED' })
       expect(pc.writes).toEqual([])
     }
   })

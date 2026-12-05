@@ -202,14 +202,14 @@ describe('1 — cancelamento local de NFS-e autorizada em produção (barreira, 
     await expect(plan([row({ authorityRecorded: null })])).rejects.toEqual(voiceDown(/authority_recorded/))
     // C do fisco com minúscula não "libera o efeito": 'c' é viva → o POST recusa (409), nada gravado
     const { conn, writes } = planConn({ fiscal: [row({ lastKind: 'c', lastCode: '101101' })] })
-    await expect(cancelInvoice(conn, 'setes_setes', 1, 7, { orderId: 100, reason: 'x' })).rejects.toMatchObject({ code: 'INVOICE_CANCEL_BLOCKED' })
+    await expect(cancelInvoice(conn, 'setes_setes', 1, 7, { orderId: 100, reason: 'x' }, jest.fn().mockResolvedValue(undefined))).rejects.toMatchObject({ code: 'INVOICE_CANCEL_BLOCKED' })
     expect(writes).toEqual([])
   })
 
   it('[RESISTIU] voz C vigente (101101) em P = o caminho do efeito: cancela SEM apagar a nota (registro fiscal → nota fica, pedido C); substituição/de ofício idem', async () => {
     for (const code of ['101101', '105102', '305101', null]) {
       const { conn, writes } = planConn({ fiscal: [row({ lastKind: 'C', lastCode: code, lastSource: 'Q' })] })
-      await cancelInvoice(conn, 'setes_setes', 1, 7, { orderId: 100, reason: 'efeito do fisco' })
+      await cancelInvoice(conn, 'setes_setes', 1, 7, { orderId: 100, reason: 'efeito do fisco' }, jest.fn().mockResolvedValue(undefined))
       expect(writes.some(w => /tb_invoice SET deleted = 'S'/.test(w))).toBe(false)
       expect(writes.some(w => /UPDATE `setes_setes`\.tb_order SET status = 'C'/.test(w))).toBe(true)
     }
@@ -227,7 +227,7 @@ describe('1 — cancelamento local de NFS-e autorizada em produção (barreira, 
     for (const k of ['A', 'N']) {
       const { conn, writes } = planConn({ fiscal: [unrec({ lastKind: k, lastSource: 'P', environment: 'P' })] })
       let outcome: any
-      try { await cancelInvoice(conn, 'setes_setes', 1, 7, { orderId: 100, reason: 'teste' }); outcome = 'cancelou' } catch (e: any) { outcome = e }
+      try { await cancelInvoice(conn, 'setes_setes', 1, 7, { orderId: 100, reason: 'teste' }, jest.fn().mockResolvedValue(undefined)); outcome = 'cancelou' } catch (e: any) { outcome = e }
       // CERTO: falha fechado — bloqueio `fiscal` (409) ou falha ALTA do mapa (invariante da família, como a D-NE61 para D) — nunca soft-delete
       expect(writes.filter(w => /tb_invoice SET deleted = 'S'/.test(w))).toEqual([])
       expect(outcome).not.toBe('cancelou')

@@ -69,24 +69,26 @@ function planQueries(conn: any, opts: {
 }
 
 const scope = ['setes_setes', 1, 7] as const
+/** NFE.E1.P9: a porta da vida que acaba (a cópia do número) — aqui um `jest.fn` resolvido; a ordem das consultas não muda. */
+const lifeEnds = () => jest.fn().mockResolvedValue(undefined)
 
 describe('cancelInvoice — travar', () => {
   it('motivo vazio → 400 INVOICE_REASON_REQUIRED antes de qualquer leitura', async () => {
     const conn = fakeConn()
-    await expect(cancelInvoice(conn as any, ...scope, { orderId: 100, reason: '   ' }))
+    await expect(cancelInvoice(conn as any, ...scope, { orderId: 100, reason: '   ' }, lifeEnds()))
       .rejects.toMatchObject({ statusCode: 400, code: 'INVOICE_REASON_REQUIRED' })
     expect(conn.query).not.toHaveBeenCalled()
   })
   it('pedido não faturado → 409 INVOICE_NOT_CANCELLABLE', async () => {
     const conn = fakeConn()
     conn.query.mockResolvedValueOnce([[{ status: 'A' }]])
-    await expect(cancelInvoice(conn as any, ...scope, { orderId: 100, reason: 'erro' }))
+    await expect(cancelInvoice(conn as any, ...scope, { orderId: 100, reason: 'erro' }, lifeEnds()))
       .rejects.toMatchObject({ statusCode: 409, code: 'INVOICE_NOT_CANCELLABLE' })
   })
   it('nota sem evento (sincronizada) → 409 "cancele na origem" (Q-P1)', async () => {
     const conn = fakeConn()
     planQueries(conn, { last: [] })
-    await expect(cancelInvoice(conn as any, ...scope, { orderId: 100, reason: 'erro' }))
+    await expect(cancelInvoice(conn as any, ...scope, { orderId: 100, reason: 'erro' }, lifeEnds()))
       .rejects.toMatchObject({ statusCode: 409, code: 'INVOICE_NOT_CANCELLABLE', message: expect.stringMatching(/origem/) })
   })
   it('H1/Q-G1: nota de DEVOLUÇÃO faturada (ordem adjust com âncora) → 409 INVOICE_NOT_CANCELLABLE', async () => {
@@ -95,14 +97,14 @@ describe('cancelInvoice — travar', () => {
       .mockResolvedValueOnce([[{ id: 6700, number: '9', serie: '1', model: '55', value: '30.00', status: '0' }]])
       .mockResolvedValueOnce([[{ lifeEvent: 1, lastEvent: 1, lastKind: 'E' }]])
       .mockResolvedValueOnce([[{ 1: 1 }]]) // âncora existe
-    await expect(cancelInvoice(conn as any, ...scope, { orderId: 6700, reason: 'erro' }))
+    await expect(cancelInvoice(conn as any, ...scope, { orderId: 6700, reason: 'erro' }, lifeEnds()))
       .rejects.toMatchObject({ statusCode: 409, code: 'INVOICE_NOT_CANCELLABLE', message: expect.stringMatching(/devolu/) })
     expect(conn.query).toHaveBeenCalledTimes(4) // parou antes de travar o financeiro
   })
   it('nota já cancelada (último evento C) → 409', async () => {
     const conn = fakeConn()
     planQueries(conn, { last: [{ lifeEvent: 1, lastEvent: 2, lastKind: 'C' }] })
-    await expect(cancelInvoice(conn as any, ...scope, { orderId: 100, reason: 'erro' }))
+    await expect(cancelInvoice(conn as any, ...scope, { orderId: 100, reason: 'erro' }, lifeEnds()))
       .rejects.toMatchObject({ statusCode: 409, code: 'INVOICE_NOT_CANCELLABLE' })
   })
 })
@@ -147,7 +149,7 @@ describe('buildCancelPlan — bloqueios num único código (Q-P4)', () => {
       slips: [{ id: 9, lastKind: 'L' }, { id: 10, lastKind: 'E' }],
       returns: [{ id: 6700, number: '412' }],
     })
-    const err = await cancelInvoice(conn as any, ...scope, { orderId: 100, reason: 'erro' }).catch(e => e)
+    const err = await cancelInvoice(conn as any, ...scope, { orderId: 100, reason: 'erro' }, lifeEnds()).catch(e => e)
     expect(err).toMatchObject({ statusCode: 409, code: 'INVOICE_CANCEL_BLOCKED' })
     const fields = err.fields.map((f: any) => `${f.field}:${f.ref}`)
     // D-G7a: nenhum bloco 'check' — a parcela 1 bloqueia pelo TÍTULO, apontando a tela de Baixas
@@ -269,7 +271,7 @@ describe('buildCancelPlan — bloqueios num único código (Q-P4)', () => {
     for (let i = 0; i < 14; i++) conn.query.mockResolvedValueOnce([{}])   // IBS.E9.P4: 10 tabelas do item (+ tb_order_item_ibscbs, _ibscbs_simples e _ibscbs_tax)
     conn.query.mockResolvedValueOnce([[{ nextEvent: 2 }]]).mockResolvedValueOnce([{}])
     conn.query.mockResolvedValueOnce([{}]).mockResolvedValueOnce([{}]).mockResolvedValueOnce([{}])
-    const r = await cancelInvoice(conn as any, ...scope, { orderId: 100, reason: 'OS errada' })
+    const r = await cancelInvoice(conn as any, ...scope, { orderId: 100, reason: 'OS errada' }, lifeEnds())
     expect(r.releasedTitles).toEqual([])
     const sqls = conn.query.mock.calls.map(c => String(c[0]))
     expect(sqls[sqls.length - 2]).toMatch(/UPDATE `setes_setes`.tb_order SET status = 'A'/)
@@ -316,7 +318,7 @@ describe('cancelInvoice — executar', () => {
       slips: [{ id: 10, lastKind: 'E' }],
     })
     exec.query.mockResolvedValue([[{ nextEvent: 2 }]])
-    const r = await cancelInvoice(exec as any, ...scope, { orderId: 100, reason: 'erro de digitação' })
+    const r = await cancelInvoice(exec as any, ...scope, { orderId: 100, reason: 'erro de digitação' }, lifeEnds())
     expect(r.invoiceNumber).toBe(number)
     expect(r.event).toBe(2)
     expect(slip.cancelBankSlip.mock.calls[0][5]).toBe(note)
@@ -341,7 +343,7 @@ describe('cancelInvoice — executar', () => {
       receipts: [{ checkId: 42, event: 1, parcel: 1, paymentEvent: 1, settledCode: 106, number: 'A' }],
       payments: [{ parcel: 1, event: 1, paidValue: '45.00' }],
     })
-    await expect(cancelInvoice(conn as any, ...scope, { orderId: 100, reason: 'erro' }))
+    await expect(cancelInvoice(conn as any, ...scope, { orderId: 100, reason: 'erro' }, lifeEnds()))
       .rejects.toMatchObject({ statusCode: 409, code: 'NO_OPEN_CASHIER' })
     expect(chk.reverseCheckEvent).not.toHaveBeenCalled()
     expect(conn.query).toHaveBeenCalledTimes(PLAN_QUERIES) // só o plano
@@ -363,7 +365,7 @@ describe('cancelInvoice — executar', () => {
     conn.query.mockResolvedValueOnce([[{ nextEvent: 2 }]]).mockResolvedValueOnce([{}])
     conn.query.mockResolvedValueOnce([{}]).mockResolvedValueOnce([{}])
 
-    const r = await cancelInvoice(conn as any, ...scope, { orderId: 100, reason: 'cliente desistiu' })
+    const r = await cancelInvoice(conn as any, ...scope, { orderId: 100, reason: 'cliente desistiu' }, lifeEnds())
     expect(r).toEqual({
       orderId: 100, invoiceNumber: '7', event: 2, checksReversed: [42],
       bankSlipsCancelled: [10], releasedTitles: [], commissionsCompensated: 1,
@@ -408,7 +410,7 @@ describe('cancelInvoice — executar', () => {
     for (let i = 0; i < 14; i++) conn.query.mockResolvedValueOnce([{}])   // IBS.E9.P4: 10 tabelas do item (+ tb_order_item_ibscbs, _ibscbs_simples e _ibscbs_tax)
     conn.query.mockResolvedValueOnce([[{ nextEvent: 2 }]]).mockResolvedValueOnce([{}])
     conn.query.mockResolvedValueOnce([{}]).mockResolvedValueOnce([{}])
-    const r = await cancelInvoice(conn as any, ...scope, { orderId: 100, reason: 'erro' })
+    const r = await cancelInvoice(conn as any, ...scope, { orderId: 100, reason: 'erro' }, lifeEnds())
     expect(r.checksReversed).toEqual([])
     expect(fs.findOpenCashierIdTx).not.toHaveBeenCalled()
   })
@@ -428,7 +430,7 @@ describe('buildCancelPlan — bloco fiscal pela voz do fiscal_api (F2a A3)', () 
   it('NFS-e AUTORIZADA em produção → bloqueio `fiscal` (cancele no fisco primeiro); a voz é lida da VIEW do fiscal_api, na vida da nota, SEM trava e DEPOIS da trava da nota', async () => {
     const conn = fakeConn()
     planQueries(conn, { fiscal: [row()] })
-    await expect(cancelInvoice(conn as any, ...scope, { orderId: 100, reason: 'erro' }))
+    await expect(cancelInvoice(conn as any, ...scope, { orderId: 100, reason: 'erro' }, lifeEnds()))
       .rejects.toMatchObject({ statusCode: 409, code: 'INVOICE_CANCEL_BLOCKED', fields: [expect.objectContaining({ field: 'fiscal', ref: '2', message: expect.stringMatching(/cancele a NFS-e no fisco primeiro/) })] })
     expect(slip.cancelBankSlip).not.toHaveBeenCalled()
     const calls = conn.query.mock.calls.map((c: any) => String(c[0]))
@@ -552,7 +554,7 @@ describe('D3/D4 — nota com REGISTRO FISCAL cancelada FICA (Q-CA1…Q-CA4, Vald
     const conn = fakeConn()
     planQueries(conn, { fiscal: [row({ lastKind: 'C', lastCode: '101101' })] })
     execTail(conn)
-    const r = await cancelInvoice(conn as any, ...scope, { orderId: 100, reason: 'Cancelada no fisco' })
+    const r = await cancelInvoice(conn as any, ...scope, { orderId: 100, reason: 'Cancelada no fisco' }, lifeEnds())
     expect(r.event).toBe(2)
     const after = conn.query.mock.calls.slice(PLAN_QUERIES).map((c: any) => String(c[0]))
     expect(after[0]).toMatch(/tb_financial SET deleted = 'S'/)
@@ -579,7 +581,7 @@ describe('D3/D4 — nota com REGISTRO FISCAL cancelada FICA (Q-CA1…Q-CA4, Vald
       .mockResolvedValueOnce([[]]).mockResolvedValueOnce([[]])
       .mockResolvedValueOnce([[rawServiceRow({ invoiceId: 8011, lifeEvent: 1, lastKind: 'C', lastCode: '101101' })]])   // voz: C registrada em P
     execTail(conn)
-    const r = await cancelInvoice(conn as any, ...scope, { orderId: 8011, reason: 'Cancelada no fisco' })
+    const r = await cancelInvoice(conn as any, ...scope, { orderId: 8011, reason: 'Cancelada no fisco' }, lifeEnds())
     expect(r.event).toBe(2)
     const sqls = conn.query.mock.calls.map((c: any) => String(c[0]))
     expect(sqls.some(q => /tb_service_order SET open_lock/.test(q))).toBe(false)
@@ -627,7 +629,7 @@ describe('NFE.E1.P4.T1 — plano de cancelamento com a NF-e', () => {
     expect(plan.fiscalRecord).toBe(false)
     const conn2 = fakeConn()
     planQueries(conn2, { merchandiseFiscal: [unrecordedNfe({ attempt: 2, lastKind: 'F' })] })
-    await expect(cancelInvoice(conn2 as any, ...scope, { orderId: 100, reason: 'erro' }))
+    await expect(cancelInvoice(conn2 as any, ...scope, { orderId: 100, reason: 'erro' }, lifeEnds()))
       .rejects.toMatchObject({ statusCode: 409, code: 'INVOICE_CANCEL_BLOCKED' })
     expect(conn2.query).toHaveBeenCalledTimes(PLAN_QUERIES)   // só o plano — nenhuma gravação
   })
@@ -688,3 +690,72 @@ describe('NFE.E1.P4.T1 — plano de cancelamento com a NF-e', () => {
   })
 })
 
+// NFE.E1.P9.T1 (D-NE307; ADV-02 do P6, PM-37): a porta da vida que acaba — a cópia do número para a tabela de controle de sequência
+// roda DEPOIS das recusas do plano e ANTES da primeira gravação, nas duas saídas; recusa = porta não chamada; porta que falha = nada
+// gravado (falha fechada). O `jest.fn` faz o papel do `syncInvoiceSequence` (testado em invoice-sequence-control.test.ts).
+describe('NFE.E1.P9 — a porta `beforeLifeEnds` no cancelamento', () => {
+  /** Depois do plano: MAX(event)+1 devolve 2; o resto responde vazio. */
+  const execTail = (conn: any) =>
+    conn.query.mockImplementation(async (sql: string) => (/MAX\(event\)/.test(String(sql)) ? [[{ nextEvent: 2 }]] : [[]]))
+  const isWrite = (sql: unknown) => /^\s*(INSERT|UPDATE|DELETE)/.test(String(sql))
+
+  it.each([
+    ['nota que SOME (sem registro em produção): nota S, pedido A', [] as any[], /tb_invoice SET deleted = 'S'/],
+    ['nota que FICA (registro em produção): evento C, pedido C', [row({ lastKind: 'C', lastCode: '101101' })], /tb_order SET status = 'C'/],
+  ])('%s — chamada UMA vez, com a nota do pedido, depois do plano e antes da 1ª gravação', async (_label, fiscal, exitSql) => {
+    const conn = fakeConn()
+    planQueries(conn, { fiscal, slips: [{ id: 10, lastKind: 'E' }] })
+    execTail(conn)
+    const port = jest.fn(async () => {
+      // nada foi gravado ainda quando a porta roda: só as leituras do plano
+      expect(conn.query.mock.calls.filter((c: any) => isWrite(c[0]))).toEqual([])
+      expect(conn.query).toHaveBeenCalledTimes(PLAN_QUERIES)
+      expect(slip.cancelBankSlip).not.toHaveBeenCalled()
+    })
+    await cancelInvoice(conn as any, ...scope, { orderId: 100, reason: 'erro' }, port)
+    expect(port).toHaveBeenCalledTimes(1)
+    expect(port).toHaveBeenCalledWith(conn, 'setes_setes', 1, 100)
+    expect(slip.cancelBankSlip).toHaveBeenCalledTimes(1)
+    expect(conn.query.mock.calls.some((c: any) => exitSql.test(String(c[0])))).toBe(true)
+  })
+
+  it('plano bloqueado, sem caixa aberto ou motivo vazio: a porta NÃO é chamada', async () => {
+    let conn = fakeConn()
+    planQueries(conn, { fiscal: [row({ lastKind: 'A', lastCode: '100', lastSource: 'P' })] })
+    let port = jest.fn()
+    await expect(cancelInvoice(conn as any, ...scope, { orderId: 100, reason: 'erro' }, port)).rejects.toMatchObject({ code: 'INVOICE_CANCEL_BLOCKED' })
+    expect(port).not.toHaveBeenCalled()
+
+    conn = fakeConn()
+    fs.findOpenCashierIdTx.mockResolvedValueOnce(null)
+    planQueries(conn, {
+      receipts: [{ checkId: 42, event: 1, parcel: 1, paymentEvent: 1, settledCode: 106, number: 'A' }],
+      payments: [{ parcel: 1, event: 1, paidValue: '45.00' }],
+    })
+    port = jest.fn()
+    await expect(cancelInvoice(conn as any, ...scope, { orderId: 100, reason: 'erro' }, port)).rejects.toMatchObject({ code: 'NO_OPEN_CASHIER' })
+    expect(port).not.toHaveBeenCalled()
+
+    port = jest.fn()
+    await expect(cancelInvoice(fakeConn() as any, ...scope, { orderId: 100, reason: ' ' }, port)).rejects.toMatchObject({ code: 'INVOICE_REASON_REQUIRED' })
+    expect(port).not.toHaveBeenCalled()
+  })
+
+  it('a porta que falha (409 INVOICE_NUMBER_CONFLICT, 503 da voz) sobe como veio e NADA é gravado', async () => {
+    for (const err of [
+      Object.assign(new Error('conflito'), { statusCode: 409, code: 'INVOICE_NUMBER_CONFLICT' }),
+      Object.assign(new Error('fora'), { statusCode: 503, code: 'FISCAL_VOICE_UNAVAILABLE' }),
+    ]) {
+      jest.clearAllMocks()
+      const conn = fakeConn()
+      planQueries(conn, { slips: [{ id: 10, lastKind: 'E' }] })
+      execTail(conn)
+      await expect(cancelInvoice(conn as any, ...scope, { orderId: 100, reason: 'erro' }, jest.fn().mockRejectedValue(err))).rejects.toBe(err)
+      expect(conn.query.mock.calls.filter((c: any) => isWrite(c[0]))).toEqual([])
+      expect(conn.query).toHaveBeenCalledTimes(PLAN_QUERIES)
+      expect(slip.cancelBankSlip).not.toHaveBeenCalled()
+      expect(chk.reverseCheckEvent).not.toHaveBeenCalled()
+      expect(com.insertCommissions).not.toHaveBeenCalled()
+    }
+  })
+})

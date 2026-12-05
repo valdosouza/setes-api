@@ -10,7 +10,7 @@ import {
 import { reverseCheckEvent, isCheckEventCurrent } from '@shared/check'
 import { insertCommissions, getCommissionBalanceByItem, CommissionEntryInput } from '@shared/commission'
 import { findServiceOrderForReopen, reopenServiceOrder, releaseServiceOrderCompetences } from '@shared/service-order'
-import { lockInvoice, insertInvoiceEvent, LockedInvoice } from './invoice'
+import { lockInvoice, insertInvoiceEvent, LockedInvoice, InvoiceLifeSequencePort } from './invoice'
 import { readInvoiceFiscal, fiscalCancelBarriers, invoiceFiscalRecord, BranchCancelBarrier } from './invoice-fiscal-effect'
 
 /**
@@ -423,9 +423,15 @@ function merchandiseFiscalBlock(b: Extract<BranchCancelBarrier, { branch: 'merch
   }
 }
 
+/**
+ * `beforeLifeEnds` (NFE.E1.P9 — D-NE307, ADV-02 do P6): a porta OBRIGATÓRIA da cópia do número para a tabela de controle de
+ * sequência — chamada DEPOIS das recusas do plano (bloqueios e caixa) e ANTES da primeira gravação, nas duas saídas (a nota que
+ * some e a que fica viva com registro em produção). Quem chama a preenche (`billing.service` → `syncInvoiceSequence`). A voz é
+ * conclusiva aqui: o plano recusa a NF-e sem resposta (D-NE270).
+ */
 export async function cancelInvoice(
   conn: PoolConnection, schemaName: string, institutionId: number, userId: number,
-  input: CancelInvoiceInput
+  input: CancelInvoiceInput, beforeLifeEnds: InvoiceLifeSequencePort,
 ): Promise<CancelInvoiceResult> {
   const s = assertSchema(schemaName)
   const reason = String(input.reason ?? '').trim()
@@ -448,6 +454,10 @@ export async function cancelInvoice(
     }
   }
   const note = `Cancelamento da nota ${plan.invoice.number ?? input.orderId}: ${reason}`.slice(0, 255)
+
+  // NFE.E1.P9 (D-NE307): o número que o fisco registrou vai para a tabela de controle ANTES de a vida acabar — a nota ainda
+  // está viva e travada pelo plano. O evento C e a observação acima seguem com o número de ANTES da cópia (mensagens do P4).
+  await beforeLifeEnds(conn, s, institutionId, input.orderId)
 
   // 3. executar — peças existentes, nada reimplementado
   const bankSlipsCancelled: number[] = []

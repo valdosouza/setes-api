@@ -19,6 +19,8 @@ const assessmentPiece = jest.requireMock('../shared/ibscbs-assessment') as { ass
 const actualAssessment = jest.requireActual('../shared/ibscbs-assessment')
 
 function fakeConn() { return { query: jest.fn() } }
+/** NFE.E1.P9: a porta da vida que acaba (`beforeNewLife`) — nos testes de forma, um `jest.fn` resolvido (só roda no revive). */
+const noPort = jest.fn().mockResolvedValue(undefined)
 beforeEach(() => {
   jest.clearAllMocks()
   assessmentPiece.assertIbscbsAssessmentSupported.mockResolvedValue(undefined)
@@ -59,9 +61,9 @@ describe('issueInvoice', () => {
       noteText: 'obs', merchandise: {
         baseIcms: 250, icms: 45, baseIcmsSt: 0, icmsSt: 0, ipi: 0, totalValue: 250,
         freight: 0, expenses: 0, discount: 0, quantity: 2,
-      }, service: null, dtEmission: '2026-09-08',
+      }, service: null, dtEmission: '2026-09-08', beforeNewLife: noPort,
     })
-    expect(r).toEqual({ invoiceNumber: null, event: 3 })
+    expect(r).toEqual({ invoiceNumber: null, event: 3, revived: false })
     const sqls = conn.query.mock.calls.map(c => String(c[0]))
     // D-NE257 (NFE.E1.P3.T1): nenhum MAX+1, nenhuma leitura de faixa, ambiente ou habilitação — só os 5 comandos da nota
     expect(conn.query).toHaveBeenCalledTimes(5)
@@ -93,9 +95,9 @@ describe('issueInvoice', () => {
       .mockResolvedValueOnce([[{ nextEvent: 1 }]]).mockResolvedValueOnce([{}])
     const r = await issueInvoice(conn as any, 'setes_setes', 1, 7, {
       orderId: 300, recipientEntityId: 209, model, serie: '2', totalValue: 10,
-      noteText: null, merchandise: null, service: null, dtEmission: '2026-11-23',
+      noteText: null, merchandise: null, service: null, dtEmission: '2026-11-23', beforeNewLife: noPort,
     })
-    expect(r).toEqual({ invoiceNumber: '12', event: 1 })
+    expect(r).toEqual({ invoiceNumber: '12', event: 1, revived: false })
     expect(String(conn.query.mock.calls[0][0])).toMatch(/MAX\(number_seq\)[\s\S]*FOR UPDATE/)
     expect(conn.query.mock.calls[0][1]).toEqual([1, model, '2'])
     expect(conn.query.mock.calls[1][1][3]).toBe('12')
@@ -117,7 +119,7 @@ describe('issueInvoice', () => {
       .mockResolvedValueOnce([[{ nextEvent: 1 }]]).mockResolvedValueOnce([{}])
     await issueInvoice(conn as any, 'setes_setes', 1, 7, {
       orderId: 101, recipientEntityId: 209, model: 'SE', serie: '1', totalValue: 80,
-      noteText: null, merchandise: null, dtEmission: '2026-10-15',
+      noteText: null, merchandise: null, dtEmission: '2026-10-15', beforeNewLife: noPort,
       service: { totalValue: 80, serviceListId: '1.02', nationalCode: '010201', municipalCode: '0102', cityId: 4004, baseIss: 80, aliqIss: 5, issValue: 4, issWithheld: 'N', liability: '1', description: 'Suporte',
         ibscbs: { group: { classificationCode: '000001', placeIndicatorCode: '100301' }, nbs: '115021000', omitted: [] } as unknown as IbscbsDeclaration },
     })
@@ -138,7 +140,7 @@ describe('issueInvoice', () => {
       .mockResolvedValueOnce([[{ nextEvent: 3 }]]).mockResolvedValueOnce([{}])
     await issueInvoice(conn as any, 'setes_setes', 1, 7, {
       orderId: 101, recipientEntityId: 209, model: 'SE', serie: '1', totalValue: 80,
-      noteText: null, merchandise: null, dtEmission: '2026-12-20',
+      noteText: null, merchandise: null, dtEmission: '2026-12-20', beforeNewLife: noPort,
       service: { totalValue: 80, serviceListId: '1.02', nationalCode: '010201', municipalCode: '0102', cityId: 4004, baseIss: 80, aliqIss: 5, issValue: 4, issWithheld: 'N', liability: '1', description: 'Suporte',
         ibscbs: { group: null, nbs: '115021000', omitted: ['not-classified'] } as unknown as IbscbsDeclaration },
     })
@@ -148,11 +150,73 @@ describe('issueInvoice', () => {
   })
 })
 
+// NFE.E1.P9.T1 (D-NE307): a porta `beforeNewLife` só roda quando o upsert do cabeçalho REVIVEU a nota (affectedRows === 2), DEPOIS
+// do upsert e ANTES dos ramos e do evento E; no 1º faturamento (1) nada novo roda. O `jest.fn` faz o papel do
+// `recordEndedLifeSequenceLine` (testado em invoice-sequence-control.test.ts).
+describe('issueInvoice — NFE.E1.P9: a porta beforeNewLife só no revive', () => {
+  const input55 = (beforeNewLife: any) => ({
+    orderId: 100, recipientEntityId: 209, model: '55', serie: '1', totalValue: 250, noteText: null,
+    merchandise: { baseIcms: 0, icms: 0, baseIcmsSt: 0, icmsSt: 0, ipi: 0, totalValue: 250, freight: 0, expenses: 0, discount: 0, quantity: 1 },
+    service: null, dtEmission: '2026-12-04', beforeNewLife,
+  })
+
+  it('revive (2 linhas afetadas): a porta roda UMA vez, com a nota do pedido, depois do upsert e antes dos ramos e do evento E', async () => {
+    const conn = fakeConn()
+    conn.query
+      .mockResolvedValueOnce([{ affectedRows: 2 }])  // upsert achou a linha excluída: revive
+      .mockResolvedValueOnce([{}]).mockResolvedValueOnce([{}])
+      .mockResolvedValueOnce([[{ nextEvent: 3 }]]).mockResolvedValueOnce([{}])
+    const port = jest.fn().mockResolvedValue(undefined)
+    const r = await issueInvoice(conn as any, 'setes_setes', 1, 7, input55(port))
+    expect(r).toEqual({ invoiceNumber: null, event: 3, revived: true })
+    expect(port).toHaveBeenCalledTimes(1)
+    expect(port).toHaveBeenCalledWith(conn, 'setes_setes', 1, 100)
+    const order = conn.query.mock.invocationCallOrder
+    expect(order[0]).toBeLessThan(port.mock.invocationCallOrder[0])          // depois do upsert do cabeçalho
+    expect(port.mock.invocationCallOrder[0]).toBeLessThan(order[1])          // antes do ramo de mercadoria (e do evento E)
+    expect(String(conn.query.mock.calls[0][0])).toMatch(/INSERT INTO `setes_setes`.tb_invoice[\s\S]*ON DUPLICATE KEY UPDATE/)
+    expect(conn.query).toHaveBeenCalledTimes(5)                                // a porta não muda os comandos da nota
+  })
+
+  it.each([
+    ['1º faturamento (1 linha afetada: inseriu)', [{ affectedRows: 1 }]],
+    ['linha igual (0)', [{ affectedRows: 0 }]],
+    ['resultado sem affectedRows', [{}]],
+  ])('%s: a porta NÃO roda e nada novo roda antes do evento E', async (_label, header) => {
+    const conn = fakeConn()
+    conn.query.mockResolvedValueOnce(header).mockResolvedValueOnce([{}]).mockResolvedValueOnce([{}])
+      .mockResolvedValueOnce([[{ nextEvent: 1 }]]).mockResolvedValueOnce([{}])
+    const port = jest.fn()
+    const r = await issueInvoice(conn as any, 'setes_setes', 1, 7, input55(port))
+    expect(r.revived).toBe(false)
+    expect(port).not.toHaveBeenCalled()
+    expect(conn.query).toHaveBeenCalledTimes(5)
+  })
+
+  it('revive de nota SE (OS): a porta roda do mesmo jeito — quem decide pelo modelo da vida é a cópia', async () => {
+    const conn = fakeConn()
+    conn.query.mockResolvedValueOnce([[{ nextNumber: 4 }]]).mockResolvedValueOnce([{ affectedRows: 2 }])
+      .mockResolvedValueOnce([{}]).mockResolvedValueOnce([{}]).mockResolvedValueOnce([[{ nextEvent: 3 }]]).mockResolvedValueOnce([{}])
+    const port = jest.fn().mockResolvedValue(undefined)
+    const r = await issueInvoice(conn as any, 'setes_setes', 1, 7, { ...input55(port), model: 'SE', merchandise: null })
+    expect(r).toEqual({ invoiceNumber: '4', event: 3, revived: true })
+    expect(port).toHaveBeenCalledTimes(1)
+  })
+
+  it('a porta que falha (409 INVOICE_NUMBER_CONFLICT, 503 da voz) sobe como veio: nem ramo nem evento E', async () => {
+    const err = Object.assign(new Error('conflito'), { statusCode: 409, code: 'INVOICE_NUMBER_CONFLICT' })
+    const conn = fakeConn()
+    conn.query.mockResolvedValueOnce([{ affectedRows: 2 }]).mockResolvedValue([{}])
+    await expect(issueInvoice(conn as any, 'setes_setes', 1, 7, input55(jest.fn().mockRejectedValue(err)))).rejects.toBe(err)
+    expect(conn.query).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('issueInvoice — D-IB99: opção de apuração do IBS/CBS sem suporte recusa ANTES de cunhar o número', () => {
   const input = {
     orderId: 100, recipientEntityId: 209, model: '55', serie: '1', totalValue: 250, noteText: null,
     merchandise: { baseIcms: 0, icms: 0, baseIcmsSt: 0, icmsSt: 0, ipi: 0, totalValue: 250, freight: 0, expenses: 0, discount: 0, quantity: 1 },
-    service: null, dtEmission: '2027-02-10',
+    service: null, dtEmission: '2027-02-10', beforeNewLife: noPort,
   }
 
   it('chama a regra com a conexão da transação, o schema, a institution e a COMPETÊNCIA (dtEmission) — em todo modelo', async () => {
@@ -178,7 +242,7 @@ describe('issueInvoice — D-IB99: opção de apuração do IBS/CBS sem suporte 
     const conn = fakeConn()
     conn.query.mockResolvedValueOnce([[]]).mockResolvedValue([[{ nextEvent: 1 }]])
     const r = await issueInvoice(conn as any, 'setes_setes', 1, 7, input)
-    expect(r).toEqual({ invoiceNumber: null, event: 1 })   // 55: nasce sem número (D-NE257)
+    expect(r).toEqual({ invoiceNumber: null, event: 1, revived: false })   // 55: nasce sem número (D-NE257)
     expect(String(conn.query.mock.calls[1][0])).toMatch(/INSERT INTO `setes_setes`.tb_invoice/)
 
     const se = fakeConn()

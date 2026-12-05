@@ -14,6 +14,7 @@ import { assertSchemaName } from '@shared/field-config'
 import { ListQuery, PagedRows, SearchCriterion, escapeLike } from '@shared/list'
 import { upsertOrderBilling } from '@shared/order-billing'
 import { issueInvoice, InvoiceServiceDraft } from '@shared/invoice'
+import { recordEndedLifeSequenceLine } from '@shared/invoice-sequence-control'
 import { declareServiceIbscbs } from '@shared/service-ibscbs-declaration'
 import { ibscbsOutcomeOf } from '@shared/ibscbs-classification'
 import { releaseServiceOrderCompetences } from '@shared/service-order'
@@ -1089,6 +1090,7 @@ export async function generateInvoice(
   // do billing, bank-slips, checks e settlements).
   return withDeadlockRetry('faturamento da OS', { institutionId, orderId }, 3, async () => {
     const conn = await pool.getConnection()
+    let broken = false
     try {
       await conn.beginTransaction()
       // Regra 7 do PADROES §9 (Q-A12): esta transação CUNHA número de nota
@@ -1181,6 +1183,8 @@ export async function generateInvoice(
       const { invoiceNumber } = await issueInvoice(conn, schemaName, institutionId, userId, {
         orderId, recipientEntityId: customerId, model: 'SE', serie: invoiceSerie, totalValue: total,
         noteText: null, merchandise: null, service: { ...draft, ibscbs }, dtEmission,
+        // NFE.E1.P9 (D-NE307): a OS é sempre SE — a cópia acha a vida de modelo SE e sai sem ler a voz; a porta é a mesma (cerca)
+        beforeNewLife: recordEndedLifeSequenceLine,
       })
       // a OS fatura 'SE', que o ERP numera; nulo só existe em modelo numerado na transmissão (D-NE257) — nunca título "null"
       if (invoiceNumber == null) throw new Error(`Nota da OS ${orderId} nasceu sem número — modelo 'SE' é numerado pelo ERP`)
@@ -1259,10 +1263,14 @@ export async function generateInvoice(
         ibscbs: ibscbsOutcomeOf(ibscbs),
       }
     } catch (err) {
-      await conn.rollback()
+      // NFE.E1.P9 (gate adversarial, achado 1; molde F2AR4-ADV-04 do cancelamento): com a porta do revive o faturamento lê a voz
+      // do fisco DENTRO da transação — a conexão pode ter MORRIDO (ECONNRESET/KILL, o 503 da voz na D-F130); o rollback que
+      // rejeita não substitui o erro original e a conexão quebrada é DESCARTADA (nunca volta ao pool)
+      try { await conn.rollback() } catch { broken = true }
       throw err
     } finally {
-      conn.release()
+      if (broken) conn.destroy()
+      else conn.release()
     }
   })
 }

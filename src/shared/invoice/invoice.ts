@@ -130,6 +130,22 @@ export async function lockInvoice(
   if (!rows[0]) {
     throw new HttpError(404, `Nota do pedido ${invoiceId} não encontrada`, undefined, 'INVOICE_NOT_FOUND')
   }
+  const life = await lockedLifeOf(conn, s, institutionId, invoiceId, rows[0].number ?? invoiceId)
+  return {
+    id: Number(rows[0].id), number: rows[0].number ?? null, serie: rows[0].serie ?? null,
+    model: rows[0].model ?? null, value: Number(rows[0].value ?? 0), status: String(rows[0].status ?? ''),
+    ...life,
+  }
+}
+
+/**
+ * A vida e o último evento pela view de política, em leitura travante COMPARTILHADA — o trecho comum do `lockInvoice` e do
+ * `lockInvoiceAnyState` (D-F32: a definição num lugar só). Roda DEPOIS do `FOR UPDATE` na linha da nota; mais de uma linha =
+ * 409 RESOURCE_BUSY (ver o conhecimento negativo do `lockInvoice`). `label` é como a mensagem chama a nota.
+ */
+async function lockedLifeOf(
+  conn: PoolConnection, s: string, institutionId: number, invoiceId: number, label: string | number,
+): Promise<{ lifeEvent: number | null; lastEvent: number | null; lastKind: string | null }> {
   const [life] = await conn.query<any[]>(
     `SELECT life_event AS lifeEvent, last_event AS lastEvent, last_kind AS lastKind
        FROM \`${s}\`.vw_invoice_life
@@ -137,16 +153,72 @@ export async function lockInvoice(
     [institutionId, invoiceId]
   )
   if (life.length > 1) {
-    throw new HttpError(409, `A nota ${rows[0].number ?? invoiceId} mudou durante a operação — tente novamente`,
+    throw new HttpError(409, `A nota ${label} mudou durante a operação — tente novamente`,
       undefined, ErrorCodes.RESOURCE_BUSY)
   }
   const l = life[0]
   return {
-    id: Number(rows[0].id), number: rows[0].number ?? null, serie: rows[0].serie ?? null,
-    model: rows[0].model ?? null, value: Number(rows[0].value ?? 0), status: String(rows[0].status ?? ''),
     lifeEvent: l?.lifeEvent == null ? null : Number(l.lifeEvent),
     lastEvent: l?.lastEvent == null ? null : Number(l.lastEvent), lastKind: l?.lastKind ?? null,
   }
+}
+
+/**
+ * PORTA da vida que acaba (NFE.E1.P9 — D-NE307): o número que o fisco registrou na vida da nota vai para a tabela de controle de
+ * sequência ANTES de a vida acabar — no cancelamento local (`cancelInvoice`, `beforeLifeEnds`) e no refaturamento
+ * (`issueInvoice`, `beforeNewLife`). A peça da nota DECLARA a porta, obrigatória, e quem chama a preenche: chamar a cópia daqui
+ * criaria o ciclo `@shared/invoice` ↔ `@shared/invoice-sequence-control` (parecer do setes-conceito). Roda na transação de quem
+ * chama; falhar desfaz tudo (falha fechada).
+ */
+export type InvoiceLifeSequencePort = (
+  conn: PoolConnection, s: string, institutionId: number, invoiceId: number,
+) => Promise<unknown>
+
+export interface LockedInvoiceAnyState {
+  id: number
+  /** `deleted = 'N'`. A nota excluída pelo cancelamento local continua com a vida que acabou (a view a inclui — D3). */
+  alive: boolean
+  /** Evento E que abriu a VIDA vigente (D-N27); null = nota sem evento (sincronizada da origem). */
+  lifeEvent: number | null
+  /** O modelo da VIDA vigente — o do evento E que a abriu, NÃO o do cabeçalho: no refaturamento o cabeçalho revivido já traz o
+   *  modelo da vida nova antes do evento E dela. null = nota sem vida. */
+  lifeModel: string | null
+  lastEvent: number | null
+  lastKind: string | null
+}
+
+/**
+ * A nota em QUALQUER estado (viva ou excluída) `FOR UPDATE` + vida, último evento e o modelo da vida — no molde do
+ * `erp.lockInvoice` do núcleo (fiscal-api `src/erp/facts.ts`), que também trava a nota viva ou excluída e diz se está viva.
+ * NFE.E1.P9 (D-NE307): a cópia da vida que ACABOU (cancelamento local, refaturamento) lê a vida de uma nota que já pode estar
+ * excluída — o `lockInvoice` daria 404. null = a nota não existe. Só é chamada sobre nota que existe e já tem eventos (a nota
+ * revivida no refaturamento, a nota da lista na consulta): não deixa trava de intervalo nova. A view tem os mesmos limites do
+ * `lockInvoice` (mais de uma linha = 409 RESOURCE_BUSY).
+ */
+export async function lockInvoiceAnyState(
+  conn: PoolConnection, s: string, institutionId: number, invoiceId: number
+): Promise<LockedInvoiceAnyState | null> {
+  const [rows] = await conn.query<any[]>(
+    `SELECT id, deleted
+       FROM \`${s}\`.tb_invoice
+      WHERE id = ? AND tb_institution_id = ? AND terminal = 0 FOR UPDATE`,
+    [invoiceId, institutionId]
+  )
+  if (!rows[0]) return null
+  const life = await lockedLifeOf(conn, s, institutionId, invoiceId, invoiceId)
+  let lifeModel: string | null = null
+  if (life.lifeEvent != null) {
+    const [ev] = await conn.query<any[]>(
+      `SELECT model
+         FROM \`${s}\`.tb_invoice_event
+        WHERE tb_institution_id = ? AND tb_invoice_id = ? AND terminal = 0 AND event = ? AND kind = 'E' AND deleted = 'N'
+        LOCK IN SHARE MODE`,
+      [institutionId, invoiceId, life.lifeEvent]
+    )
+    lifeModel = ev[0]?.model ?? null
+  }
+  return { id: Number(rows[0].id), alive: String(rows[0].deleted) !== 'S', lifeEvent: life.lifeEvent, lifeModel,
+    lastEvent: life.lastEvent, lastKind: life.lastKind }
 }
 
 export interface InvoiceLife {
@@ -309,12 +381,18 @@ export interface IssueInvoiceInput {
   /** D-IB64: data de EMISSÃO (= `dCompet` do DPS) — o produtor a calcula UMA vez (hoje do estabelecimento, Q-TZ1) e
    *  passa a MESMA à declaração IBS/CBS e aqui: `tb_invoice.dt_emission` e a data do evento E. */
   dtEmission: string
+  /** NFE.E1.P9 (D-NE307): a porta da vida que ACABA no refaturamento — a cópia do número que o fisco registrou na vida anterior
+   *  para a tabela de controle de sequência. OBRIGATÓRIA (produtor que não decide não compila); chamada só quando o upsert do
+   *  cabeçalho REVIVEU a nota (ver `issueInvoice`). */
+  beforeNewLife: InvoiceLifeSequencePort
 }
 
 export interface IssuedInvoice {
   /** null = nota de modelo numerado na transmissão (D-NE257): nasce sem número fiscal. */
   invoiceNumber: string | null
   event: number
+  /** NFE.E1.P9: o upsert do cabeçalho achou a linha (refaturamento — a nota excluída voltou a viver). */
+  revived: boolean
 }
 
 /**
@@ -345,7 +423,7 @@ export async function issueInvoice(
   const invoiceNumber = isNumberedAtTransmission(input.model)
     ? null
     : await nextInvoiceNumber(conn, s, institutionId, input.model, input.serie)
-  await conn.query(
+  const [header] = await conn.query<any>(
     `INSERT INTO \`${s}\`.tb_invoice
        (id, tb_institution_id, terminal, issuer, number, serie,
         tb_entity_id, dt_emission, value, model, status, note, created_at, updated_at, deleted)
@@ -358,6 +436,20 @@ export async function issueInvoice(
      input.recipientEntityId, input.dtEmission,   // D-IB64 (Q-TZ1): a data que o produtor calculou UMA vez
      input.totalValue, input.model, input.noteText || null]
   )
+  // NFE.E1.P9 (D-NE307): a vida ANTERIOR acaba aqui — a porta copia o número que o fisco registrou nela, DEPOIS do upsert (a nota
+  // existe e está travada por ele: nenhuma trava de intervalo nova) e ANTES dos ramos e do evento E (a vida que a view devolve ainda
+  // é a anterior). Só quando o upsert REVIVEU a nota: no `INSERT … ON DUPLICATE KEY UPDATE` o resultado diz 1 linha afetada quando
+  // insere, 2 quando atualiza uma linha que já existia (0 quando ela fica igual; 1 com a opção CLIENT_FOUND_ROWS, que o mysql2 liga
+  // por padrão) — manual do MySQL/MariaDB. O revive dá 2 sempre: `deleted` passa de 'S' (cancelamento local) para 'N'. Com 1 (1º
+  // faturamento, devolução — que nunca é revivida) nada roda antes do evento E, como antes: nenhuma leitura sem trava antes da
+  // invariante do saldo devolvível (`billing.repository`). Comparação `=== 2`, nunca `!== 1`.
+  // ⚠️ Conhecimento negativo (gate adversarial, achado 2): a voz que a porta lê é leitura SEM trava e o retrato REPEATABLE READ do
+  // faturamento já abriu antes (a 1ª leitura sem trava é a das parcelas, sob a trava do PEDIDO); a nfe-api serializa pela trava da
+  // NOTA. Uma voz da vida anterior gravada nesse intervalo (conciliação → C, "A tardio" de uma R) não é vista: a linha fica A quando
+  // o fisco já disse C (a releitura da consulta corrige) ou a vida fica sem linha. Aceito: janela de milissegundos, sem dado errado
+  // gravado (a linha só nasce de fato registrado — D-NE301).
+  const revived = Number(header?.affectedRows ?? 0) === 2
+  if (revived) await input.beforeNewLife(conn, s, institutionId, input.orderId)
   if (input.merchandise) {
     const m = input.merchandise
     await conn.query(
@@ -419,7 +511,7 @@ export async function issueInvoice(
     kind: 'E', dtRecord: input.dtEmission,
     snapshot: { number: invoiceNumber, serie: input.serie, model: input.model, value: input.totalValue },
   })
-  return { invoiceNumber, event }
+  return { invoiceNumber, event, revived }
 }
 
 

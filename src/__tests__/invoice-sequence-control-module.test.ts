@@ -1,5 +1,5 @@
 /// <reference types="jest" />
-// NFE.E1.P6.T3 (D-NE258, D-NE301, D-NE302; S6, S7, S8, S12 da ficha) — `GET /api/invoice-sequence-control` em HTTP real (app +
+// NFE.E1.P6.T3 (D-NE258, D-NE301, D-NE302; S6, S7, S8, S12 da ficha; NFE.E1.P9.T3 — D-NE308 — no fim) — `GET /api/invoice-sequence-control` em HTTP real (app +
 // guarda por roteador). A peça `@shared/invoice-sequence-control` é a real, sobre o banco simulado dela; a porta da voz é simulada.
 import request from 'supertest'
 import { testToken } from '../test-setup/test-token'
@@ -312,5 +312,124 @@ describe('GET /api/invoice-sequence-control — validações (S7) e guarda', () 
       expect([method, res.status]).toEqual([method, 404])
     }
     expect(db.log).toEqual([])
+  })
+})
+
+// NFE.E1.P9.T3 (D-NE308; S4, S5 e S6 da ficha) — a consulta confere também as notas CANCELADAS só no ERP cujo pedido está vivo e
+// aberto: o fato registrado ganha a linha; o número recusado ou sem resposta sai "missing" com o pedido ao lado, sem gravar.
+describe('GET /api/invoice-sequence-control — notas canceladas só no ERP com o pedido aberto (NFE.E1.P9)', () => {
+  /** A nota 55 cancelada só no ERP (excluída, sem número) e o pedido dela (`null` = sem pedido). */
+  const cancelled55 = (id: number, order: { status: string; deleted?: boolean } | null = { status: 'A' }) => {
+    db.invoices.set(id, { id, number: null, serie: '1', model: '55', lifeEvent: 1, deleted: true })
+    if (order) db.orders.set(id, order)
+  }
+  const getP = (from: number, to = from) => get({ environment: 'P', from, to })
+  const voiceReadFor = (invoiceId: number) => voice.mock.calls.filter(c => c[2] === invoiceId).map(c => c[3])
+
+  it('SEQ-026: uma nunca transmitida e outra só recusada (225), pedidos abertos → nenhuma linha; o número recusado sai "missing" com o pedido ao lado', async () => {
+    cancelled55(10); cancelled55(11)
+    voices['11:1'] = [tx({ invoiceId: 11, number: 104, lastKind: 'R', recorded: false, environment: 'P', cnf: '10000905' })]
+    const res = await getP(104)
+    expect(res.status).toBe(200)
+    expect(res.body.data).toEqual([missing(104, 11)])
+    expect(db.writes()).toEqual([])
+    expect(db.lines).toEqual([])
+    expect(db.invoices.get(11)!.number).toBeNull()
+    expect([db.opened, db.released]).toEqual([2, 2])          // uma transação por nota cancelada da lista
+  })
+
+  it('a lista das canceladas: só pedido VIVO e ABERTO, das mais novas para as mais velhas, até 200 — pelo pool, depois das vivas e antes da leitura', async () => {
+    cancelled55(10); cancelled55(13)
+    cancelled55(11, { status: 'A', deleted: true })             // pedido excluído
+    cancelled55(12, null)                                       // sem pedido
+    cancelled55(14, { status: 'F' })                            // pedido que não está aberto
+    db.invoices.set(15, { id: 15, number: null, serie: '1', model: 'SE', lifeEvent: 1, deleted: true }); db.orders.set(15, { status: 'A' })
+    await getP(104)
+    const call = q.mock.calls.find(c => /i\.deleted = 'S'/.test(String(c[0])))!
+    expect(String(call[0]).replace(/\s+/g, ' ')).toMatch(
+      /AND i\.deleted = 'S' AND i\.number IS NULL AND i\.model IN \(\?\) AND EXISTS \(SELECT 1 FROM `setes_setes`\.tb_order o WHERE o\.id = i\.id AND .* AND o\.status = 'A' AND o\.deleted = 'N'\) ORDER BY i\.id DESC LIMIT \?$/)
+    expect(call[1]).toEqual([1, '55', 200])
+    expect(voice.mock.calls.map(c => c[2])).toEqual([13, 10])
+    const at = (re: RegExp) => db.log.findIndex(t => re.test(t))
+    const live = at(/^SELECT id FROM `setes_setes`\.tb_invoice .* number IS NULL/)
+    const cancelled = at(/^SELECT i\.id FROM `setes_setes`\.tb_invoice i /)
+    const read = at(/tb_invoice_sequence_control WHERE .* number BETWEEN \? AND \? AND deleted = 'N' ORDER BY number$/)
+    expect([live < cancelled, cancelled < read, read === db.log.length - 1]).toEqual([true, true, true])
+  })
+
+  it('pedido refaturado (a nota viva de novo, sem tentativa na vida nova) ou excluído: o número fica faltando sem pedido ao lado', async () => {
+    db.invoices.set(10, { id: 10, number: null, serie: '1', model: '55', lifeEvent: 3 })   // refaturada: vida nova (E = 3) ainda sem tentativa
+    db.orders.set(10, { status: 'A' })
+    voices['10:1'] = [tx({ invoiceId: 10, number: 104, lastKind: 'R', recorded: false, environment: 'P', cnf: '10000905' })]
+    cancelled55(11, { status: 'A', deleted: true })
+    voices['11:1'] = [tx({ invoiceId: 11, number: 105, lastKind: 'R', recorded: false, environment: 'P', cnf: '10000906' })]
+    const res = await getP(104, 105)
+    expect(res.body.data).toEqual([missing(104), missing(105)])
+    expect(voiceReadFor(10)).toEqual([3])                       // só a vida nova, pela cópia da nota viva
+    expect(voiceReadFor(11)).toEqual([])
+    expect(db.writes()).toEqual([])
+  })
+
+  it('nota refaturada ENTRE a lista e a trava: sob a trava ela está viva — nada lido nem gravado para ela', async () => {
+    cancelled55(11)
+    voices['11:1'] = [tx({ invoiceId: 11, number: 104, lastKind: 'A', recorded: true, environment: 'P', cnf: '10000905' })]
+    const base = q.getMockImplementation()!
+    q.mockImplementation(async (sql: string, params: any[]) => {
+      const out = await base(sql, params)
+      if (/i\.deleted = 'S'/.test(sql)) Object.assign(db.invoices.get(11)!, { deleted: false, lifeEvent: 3 })   // o refaturamento ganhou a corrida
+      return out
+    })
+    const res = await getP(104)
+    expect(res.body.data).toEqual([missing(104)])
+    expect(voiceReadFor(11)).toEqual([])
+    expect(db.writes()).toEqual([])
+    expect(db.log.filter(t => /^SELECT id, deleted FROM `setes_setes`\.tb_invoice WHERE id = \?/.test(t))).toHaveLength(1)   // travou e viu viva
+    expect(db.opened).toBe(db.released)
+  })
+
+  it('a nota VIVA tem a vez: o número que ela usa não troca de pedido pela cancelada (mesmo mais nova)', async () => {
+    invoice55(12)
+    voices['12:1'] = [tx({ invoiceId: 12, number: 104, lastKind: 'F', recorded: false, environment: 'P', cnf: '10000905' })]
+    cancelled55(13)
+    voices['13:1'] = [tx({ invoiceId: 13, number: 104, lastKind: 'R', recorded: false, environment: 'P', cnf: '10000906' })]
+    expect((await getP(104)).body.data).toEqual([missing(104, 12)])
+  })
+
+  it('S6: vida antiga registrada sem linha (cancelada no ERP antes do passo) ganha a linha na consulta; a nota segue sem número', async () => {
+    cancelled55(11)
+    db.bills.push({ orderId: 11, parcel: 1, number: '11/11-1', deleted: true })
+    voices['11:1'] = [tx({ invoiceId: 11, number: 104, lastKind: 'A', recorded: true, environment: 'P', cnf: '10000905' })]
+    const res = await getP(104)
+    expect(res.body.data).toEqual([{
+      number: 104, situation: 'authorized', orderId: 11, accessKey: accessKeyOf(1, 104, '10000905'), dtRecord: '2026-12-03 09:00:05', note: null, pendingOrderId: null,
+    }])
+    expect(db.invoices.get(11)!.number).toBeNull()
+    expect(db.bills[0].number).toBe('11/11-1')
+    await getP(104)                                             // a próxima consulta confere de novo (S5) e não duplica
+    expect(db.lines.map(l => [l.number, l.situation, l.invoiceId])).toEqual([[104, 'A', 11]])
+  })
+
+  it('409 de nota cancelada (o número já é de OUTRO documento) vai ao log e a consulta segue', async () => {
+    invoice55(12)
+    voices['12:1'] = [tx({ invoiceId: 12, number: 104, lastKind: 'A', recorded: true, environment: 'P', cnf: '10000018' })]
+    cancelled55(11)
+    voices['11:1'] = [tx({ invoiceId: 11, number: 104, lastKind: 'A', recorded: true, environment: 'P', cnf: '10000019' })]
+    const res = await getP(104)
+    expect(res.status).toBe(200)
+    expect(res.body.data[0]).toMatchObject({ number: 104, situation: 'authorized', orderId: 12, accessKey: accessKeyOf(1, 104, '10000018') })
+    expect((logger.error as jest.Mock).mock.calls.map(c => [c[0], c[1].orderId])).toEqual([
+      ['Controle de sequência de notas: número em conflito na conferência da consulta (nota cancelada)', 11],
+    ])
+    expect(db.opened).toBe(db.released)
+  })
+
+  it('S12 do P6: banco fiscal ILEGÍVEL na nota cancelada → 503; a lista NÃO sai sem conferir', async () => {
+    cancelled55(11)
+    voice.mockRejectedValue(new FiscalVoiceUnavailableError('fora', 'REFVOZ09'))
+    const res = await getP(104)
+    expect([res.status, res.body.code, res.body.ref]).toEqual([503, 'FISCAL_VOICE_UNAVAILABLE', 'REFVOZ09'])
+    expect(res.body.data).toBeUndefined()
+    expect(db.log.some(t => /number BETWEEN \? AND \? AND deleted = 'N' ORDER BY number$/.test(t))).toBe(false)
+    expect([db.opened, db.released]).toEqual([1, 1])
   })
 })

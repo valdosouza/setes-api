@@ -14,6 +14,7 @@ import { receiveChecksOnBilling, CheckReceiveItem } from '@shared/check'
 import { withDeadlockRetry } from '@shared/db/deadlock-retry'
 import { insertCommissions, CommissionEntryInput } from '@shared/commission'
 import { issueInvoice, InvoiceServiceDraft } from '@shared/invoice'
+import { recordEndedLifeSequenceLine } from '@shared/invoice-sequence-control'
 import { declareServiceIbscbs } from '@shared/service-ibscbs-declaration'
 import { ibscbsOutcomeOf, IbscbsOutcome } from '@shared/ibscbs-classification'
 import type { IbscbsSimplesDeclared } from '@shared/ibscbs-simples-das'
@@ -494,6 +495,7 @@ async function persistInvoiceOnce(
 ): Promise<InvoiceResult> {
   const s = assertSchema(schemaName)
   const conn = await pool.getConnection()
+  let broken = false
   try {
     await conn.beginTransaction()
 
@@ -580,7 +582,15 @@ async function persistInvoiceOnce(
       } : null,
       service: serviceDraft && ibscbs ? { ...serviceDraft, ibscbs } : null,
       dtEmission: params.dtEmission,
+      // NFE.E1.P9 (D-NE307): no refaturamento, o número que o fisco registrou na vida anterior vai para a tabela de controle
+      beforeNewLife: recordEndedLifeSequenceLine,
     })
+    // CINTO (NFE.E1.P9, leitura 4 da ficha; molde do cinto da IB-2 acima): a devolução nunca é REVIVIDA — o cancelamento recusa
+    // nota de devolução e a âncora só nasce em pedido novo (outros módulos). Se um dia for, a cópia da vida anterior teria lido
+    // (sem trava) antes do recomputo do saldo devolvível abaixo. Erro de programação: falha alto e a transação inteira desfaz.
+    if (params.returnPlan && issued.revived) {
+      throw new Error(`Devolução ${params.orderId} com a nota REVIVIDA — a invariante do saldo devolvível (assertReturnableInTx) não admite`)
+    }
     const invoiceNumber = issued.invoiceNumber
 
     // financeiro (decisões 25/29 — 3º produtor das MESMAS tabelas)
@@ -684,10 +694,14 @@ async function persistInvoiceOnce(
       ibscbs: ibscbs ? ibscbsOutcomeOf(ibscbs) : null,
     }
   } catch (err) {
-    await conn.rollback()
+    // NFE.E1.P9 (gate adversarial, achado 1; molde F2AR4-ADV-04 do cancelamento): com a porta do revive o faturamento lê a voz do
+    // fisco DENTRO da transação — a conexão pode ter MORRIDO (ECONNRESET/KILL, o 503 da voz na D-F130); o rollback que rejeita
+    // não substitui o erro original e a conexão quebrada é DESCARTADA (nunca volta ao pool)
+    try { await conn.rollback() } catch { broken = true }
     throw err
   } finally {
-    conn.release()
+    if (broken) conn.destroy()
+    else conn.release()
   }
 }
 

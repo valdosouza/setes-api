@@ -2,7 +2,7 @@
 // NFE.E1.P6.T2 e T5 (D-NE259, D-NE301, D-NE302, D-NE303) — o escritor único da tabela de controle de sequência, a cópia por nota,
 // a releitura das autorizadas e a leitura da sequência. Banco simulado (src/test-setup/sequence-fake-db.ts); a voz do fisco entra pela
 // porta `@shared/fiscal-voice`, simulada. Casos do vetor do Vault `fiscal-api/VETORES_TESTE/nfe-controle-sequencia.json`
-// (SEQ-010 a SEQ-022), montados aqui.
+// (SEQ-010 a SEQ-022; SEQ-023 a SEQ-028 da versão 2, NFE.E1.P9), montados aqui.
 jest.mock('../shared/db/connection', () => ({ __esModule: true, default: { query: jest.fn(), getConnection: jest.fn() } }))
 jest.mock('../shared/fiscal-voice', () => ({
   __esModule: true,
@@ -13,10 +13,10 @@ jest.mock('../shared/fiscal-voice', () => ({
 
 import { readMerchandiseVoiceOfLife, readServiceVoiceOfLife } from '../shared/fiscal-voice'
 import {
-  syncInvoiceSequence, recheckAuthorizedLines, readSequence, recordSequenceLine, SequenceLine,
+  syncInvoiceSequence, recheckAuthorizedLines, readSequence, recordSequenceLine, SequenceLine, recordEndedLifeSequenceLine,
 } from '../shared/invoice-sequence-control'
 import { SequenceFakeDb, attempt, accessKeyOf } from '../test-setup/sequence-fake-db'
-import { setInvoiceNumberFromFisco } from '../shared/invoice'
+import { setInvoiceNumberFromFisco, lockInvoice, lockInvoiceAnyState } from '../shared/invoice'
 
 const S = 'setes_teste'
 const INST = 7
@@ -224,6 +224,211 @@ describe('syncInvoiceSequence — cópia por nota', () => {
     voices['10:1'] = [a]
     await expect(sync(10)).rejects.toThrow(/modelo da chave \(65\) não é o da nota \(55\)/)
     expect(db.writes()).toEqual([])
+  })
+})
+
+// NFE.E1.P9.T1 (D-NE307; ADV-02 do P6, PM-37) — a cópia da VIDA QUE ACABOU: a nota excluída pelo cancelamento local, ou o cabeçalho
+// já revivido pelo refaturamento. Casos SEQ-023 a SEQ-028 do vetor (versão 2), montados aqui.
+describe('recordEndedLifeSequenceLine — a cópia da vida que acabou (NFE.E1.P9)', () => {
+  const ended = (id: number, opts?: { onlyIfDeleted?: boolean }) =>
+    recordEndedLifeSequenceLine(db.connection() as any, S, INST, id, opts)
+  const cancelled55 = (id: number, lifeEvent = 1) =>
+    db.invoices.set(id, { id, number: null, serie: '1', model: '55', lifeEvent, deleted: true })
+
+  it('nota EXCLUÍDA (cancelada no ERP antes do passo — a que a consulta confere) com a vida autorizada em H → linha A; não toca a nota nem os títulos', async () => {
+    cancelled55(10)
+    db.bills.push({ orderId: 10, parcel: 1, number: '10/10-1', deleted: true })
+    voices['10:1'] = [attempt({ invoiceId: 10, lifeEvent: 1, number: 100, environment: 'H', lastKind: 'A', recorded: true })]
+    expect(await ended(10)).toEqual({ orderId: 10, situation: 'A', pending: null })
+    expect(db.lines).toEqual([expect.objectContaining({ environment: 'H', number: 100, situation: 'A', invoiceId: 10, lifeEvent: 1 })])
+    expect(db.invoices.get(10)!.number).toBeNull()
+    expect(db.bills[0].number).toBe('10/10-1')
+    expect(db.writes()).toEqual([expect.stringMatching(/^INSERT INTO `setes_teste`\.tb_invoice_sequence_control /)])
+  })
+
+  it('a trava da nota em QUALQUER estado é o 1º comando (texto próprio, sem o filtro deleted); depois a view e o modelo do evento E', async () => {
+    cancelled55(10, 3)
+    voices['10:3'] = [attempt({ invoiceId: 10, lifeEvent: 3, number: 7, lastKind: 'A', recorded: true })]
+    await ended(10)
+    expect(db.log[0]).toBe("SELECT id, deleted FROM `setes_teste`.tb_invoice WHERE id = ? AND tb_institution_id = ? AND terminal = 0 FOR UPDATE")
+    expect(db.log[1]).toMatch(/FROM `setes_teste`\.vw_invoice_life WHERE .* LOCK IN SHARE MODE$/)
+    expect(db.log[2]).toMatch(/^SELECT model FROM `setes_teste`\.tb_invoice_event WHERE .* AND event = \? AND kind = 'E' AND deleted = 'N' LOCK IN SHARE MODE$/)
+    expect(voice.mock.calls[0].slice(1)).toEqual([INST, 10, 3])
+  })
+
+  it('nota excluída: denegada (302) → linha D; cancelada no fisco (135) → linha C', async () => {
+    cancelled55(10); cancelled55(11)
+    voices['10:1'] = [attempt({ invoiceId: 10, lifeEvent: 1, number: 101, environment: 'H', lastKind: 'D', recorded: true })]
+    voices['11:1'] = [attempt({ invoiceId: 11, lifeEvent: 1, number: 103, environment: 'P', lastKind: 'C', recorded: true })]
+    expect((await ended(10)).situation).toBe('D')
+    expect((await ended(11)).situation).toBe('C')
+    expect(db.lines.map(l => [l.environment, l.number, l.situation])).toEqual([['H', 101, 'D'], ['P', 103, 'C']])
+  })
+
+  it.each([
+    ['rejeitada (225)', 'R'], ['sem resposta (falha)', 'F'],
+  ])('%s: NÃO grava linha e devolve o número que a tentativa usa (SEQ-026)', async (_label, kind) => {
+    cancelled55(10)
+    voices['10:1'] = [attempt({ invoiceId: 10, lifeEvent: 1, number: 104, environment: 'P', lastKind: kind, recorded: false })]
+    expect(await ended(10)).toEqual({ orderId: 10, situation: null, pending: { model: '55', serie: 1, environment: 'P', number: 104 } })
+    expect(db.writes()).toEqual([])
+  })
+
+  it('nunca transmitida (sem tentativa na vida): nada gravado, nada pendente (SEQ-026)', async () => {
+    cancelled55(10)
+    expect(await ended(10)).toEqual({ orderId: 10, situation: null, pending: null })
+    expect(db.writes()).toEqual([])
+  })
+
+  it('vida de modelo que o ERP numera (SE): nem lê a voz', async () => {
+    db.invoices.set(10, { id: 10, number: '5', serie: '1', model: 'SE', lifeEvent: 1, deleted: true })
+    expect(await ended(10)).toEqual({ orderId: 10, situation: null, pending: null })
+    expect(voice).not.toHaveBeenCalled()
+    expect(readServiceVoiceOfLife).not.toHaveBeenCalled()
+  })
+
+  it('sem nota, ou nota sem vida: nada (nunca 404 — a nota excluída também é achada)', async () => {
+    db.invoices.set(10, { id: 10, number: null, serie: '1', model: '55', lifeEvent: null, deleted: true })
+    expect(await ended(10)).toEqual({ orderId: 10, situation: null, pending: null })
+    expect(await ended(999)).toEqual({ orderId: 999, situation: null, pending: null })
+    expect(voice).not.toHaveBeenCalled()
+    expect(db.writes()).toEqual([])
+  })
+
+  it('o número já está na sequência para OUTRO documento: 409 INVOICE_NUMBER_CONFLICT', async () => {
+    invoice55(11)
+    voices['11:1'] = [attempt({ invoiceId: 11, lifeEvent: 1, number: 60, cnf: '10000019', lastKind: 'A', recorded: true })]
+    await sync(11)
+    cancelled55(10)
+    voices['10:1'] = [attempt({ invoiceId: 10, lifeEvent: 1, number: 60, cnf: '10000018', lastKind: 'A', recorded: true })]
+    await expect(ended(10)).rejects.toMatchObject({ statusCode: 409, code: 'INVOICE_NUMBER_CONFLICT' })
+    expect(db.lines).toEqual([expect.objectContaining({ number: 60, invoiceId: 11 })])
+  })
+
+  it('a voz ilegível sobe como veio (503 da porta) e nada é gravado', async () => {
+    cancelled55(10)
+    const unavailable = Object.assign(new Error('fora'), { statusCode: 503, code: 'FISCAL_VOICE_UNAVAILABLE' })
+    voice.mockRejectedValueOnce(unavailable)
+    await expect(ended(10)).rejects.toBe(unavailable)
+    expect(db.writes()).toEqual([])
+  })
+
+  it('CABEÇALHO REVIVIDO (refaturamento): viva, sem número, modelo SE no cabeçalho e a vida anterior 55 → a linha da vida anterior, pelo modelo do evento E', async () => {
+    db.invoices.set(10, { id: 10, number: null, serie: '1', model: 'SE', lifeEvent: 1, lifeModel: '55' })
+    voices['10:1'] = [attempt({ invoiceId: 10, lifeEvent: 1, number: 106, lastKind: 'A', recorded: true })]
+    expect(await ended(10)).toEqual({ orderId: 10, situation: 'A', pending: null })
+    expect(db.lines).toEqual([expect.objectContaining({ model: '55', number: 106, situation: 'A', lifeEvent: 1 })])
+    expect(db.invoices.get(10)).toMatchObject({ number: null, model: 'SE' })
+  })
+
+  it('a chave com modelo diferente do da VIDA falha alto (linha da voz incoerente)', async () => {
+    cancelled55(10)
+    const a = attempt({ invoiceId: 10, lifeEvent: 1, number: 8, lastKind: 'A', recorded: true })
+    a.accessKey = a.accessKey.slice(0, 20) + '65' + a.accessKey.slice(22)
+    voices['10:1'] = [a]
+    await expect(ended(10)).rejects.toThrow(/modelo da chave \(65\) não é o da vida \(55\)/)
+    expect(db.writes()).toEqual([])
+  })
+
+  it('onlyIfDeleted (a consulta): a nota VIVA — refaturada entre a lista e a trava — é pulada sem ler a voz', async () => {
+    invoice55(10)
+    voices['10:1'] = [attempt({ invoiceId: 10, lifeEvent: 1, number: 9, lastKind: 'A', recorded: true })]
+    expect(await ended(10, { onlyIfDeleted: true })).toEqual({ orderId: 10, situation: null, pending: null })
+    expect(voice).not.toHaveBeenCalled()
+    expect(db.writes()).toEqual([])
+    cancelled55(11)
+    voices['11:1'] = [attempt({ invoiceId: 11, lifeEvent: 1, number: 10, lastKind: 'A', recorded: true })]
+    expect((await ended(11, { onlyIfDeleted: true })).situation).toBe('A')
+  })
+
+  it('evento E sem modelo (só o retroativo de cabeçalho sem modelo — 042/046 copiam o do cabeçalho; o issueInvoice grava sempre o do faturamento): não é vida de 55 — nada, sem ler a voz', async () => {
+    db.invoices.set(10, { id: 10, number: null, serie: '1', model: '55', lifeEvent: 1, lifeModel: null, deleted: true })
+    expect(await ended(10)).toEqual({ orderId: 10, situation: null, pending: null })
+    expect(voice).not.toHaveBeenCalled()
+    expect(db.writes()).toEqual([])
+  })
+
+  // De ponta a ponta pelo caminho REAL (gate socrático M1/B1): no cancelamento a porta é `syncInvoiceSequence` sobre a nota ainda
+  // VIVA (billing.service → cancelInvoice); a nota cancelada com registro do fisco nunca é excluída; no refaturamento a porta é
+  // `recordEndedLifeSequenceLine` sobre o cabeçalho já revivido (sem número) e a vida que a view devolve ainda é a anterior. Os
+  // testes das portas estão em invoice-cancel.test.ts e invoice.test.ts; a cerca nfe-e1-p9-life-end-fence prende quem as preenche.
+  const revive = (id: number) => Object.assign(db.invoices.get(id)!, { deleted: false, number: null })   // o upsert do 55
+
+  it('SEQ-023: autorizada em H; o cancelamento local copia pela nota viva (linha A, número e títulos); excluída e refaturada, a cópia do revive acha a mesma linha — uma só', async () => {
+    invoice55(10)
+    db.bills.push({ orderId: 10, parcel: 1, number: '10/10-1' })
+    voices['10:1'] = [attempt({ invoiceId: 10, lifeEvent: 1, number: 100, environment: 'H', lastKind: 'A', recorded: true, cnf: '10000901' })]
+    expect((await sync(10)).situation).toBe('A')                        // porta do cancelamento, antes de qualquer escrita dele
+    expect(db.invoices.get(10)!.number).toBe('100')
+    expect(db.bills[0].number).toBe('10/100-1')
+    db.invoices.get(10)!.deleted = true; db.bills[0].deleted = true     // o cancelamento exclui a nota e os títulos
+    revive(10)
+    expect(await ended(10)).toEqual({ orderId: 10, situation: 'A', pending: null })   // porta do revive
+    expect(db.lines.map(l => [l.model, l.serie, l.environment, l.number, l.situation, l.invoiceId, l.lifeEvent]))
+      .toEqual([['55', 1, 'H', 100, 'A', 10, 1]])
+    expect(db.lines[0].accessKey).toBe('41261233009911002506550010000001001100009016')   // a chave do vetor
+  })
+
+  it('SEQ-024: denegada em H — o cancelamento local copia pela nota viva (D 101); excluída e refaturada, a cópia do revive repete D sem 2ª linha; a vida nova (E = 3) autorizada com 102: D 101 e A 102', async () => {
+    invoice55(10)
+    voices['10:1'] = [attempt({ invoiceId: 10, lifeEvent: 1, number: 101, environment: 'H', lastKind: 'D', recorded: true, cnf: '10000902' })]
+    expect((await sync(10)).situation).toBe('D')
+    expect(db.invoices.get(10)!.number).toBe('101')
+    db.invoices.get(10)!.deleted = true
+    revive(10)
+    expect((await ended(10)).situation).toBe('D')
+    db.invoices.get(10)!.lifeEvent = 3                                  // o evento E novo: a vida 3 (E1, C2, E3)
+    voices['10:3'] = [attempt({ invoiceId: 10, lifeEvent: 3, number: 102, environment: 'H', lastKind: 'A', recorded: true, cnf: '10000903' })]
+    expect((await sync(10)).situation).toBe('A')
+    expect(db.lines.map(l => [l.environment, l.number, l.situation, l.lifeEvent])).toEqual([['H', 101, 'D', 1], ['H', 102, 'A', 3]])
+    expect(db.lines.map(l => l.accessKey)).toEqual([
+      '41261233009911002506550010000001011100009021', '41261233009911002506550010000001021100009037',
+    ])
+    expect(db.invoices.get(10)!.number).toBe('102')
+  })
+
+  it('SEQ-025: cancelada no fisco em P (135) sem cópia depois do evento — o cancelamento no ERP mantém a nota viva (registro fiscal) e a porta copia pela nota: linha C', async () => {
+    invoice55(10)
+    voices['10:1'] = [attempt({ invoiceId: 10, lifeEvent: 1, number: 103, environment: 'P', lastKind: 'C', recorded: true, cnf: '10000904' })]
+    expect((await sync(10)).situation).toBe('C')
+    expect(db.lines.map(l => [l.environment, l.number, l.situation, l.accessKey]))
+      .toEqual([['P', 103, 'C', '41261233009911002506550010000001031100009042']])
+  })
+
+  it('SEQ-027: a mesma vida copiada depois do evento (A), no cancelamento com o registro do fisco (C; a nota fica viva) e na consulta (releitura): uma linha só, A → C, sem voltar', async () => {
+    invoice55(10)
+    voices['10:1'] = [attempt({ invoiceId: 10, lifeEvent: 1, number: 105, lastKind: 'A', recorded: true, cnf: '10000906' })]
+    expect((await sync(10)).situation).toBe('A')
+    voices['10:1'] = [attempt({ invoiceId: 10, lifeEvent: 1, number: 105, lastKind: 'C', recorded: true, cnf: '10000906', lastDh: '2026-12-04 10:00:00' })]
+    expect((await sync(10)).situation).toBe('C')
+    await recheckAuthorizedLines(db.pool(), S, axis(), 100, 110)
+    expect(db.lines).toEqual([expect.objectContaining({ number: 105, situation: 'C', dtRecord: '2026-12-04 10:00:00', accessKey: '41261233009911002506550010000001051100009063' })])
+  })
+
+  it('SEQ-028: vida antiga (cancelada no ERP ANTES do passo, sem linha) — a cópia do refaturamento grava a linha A da vida que acabou', async () => {
+    // o cabeçalho acabou de ser revivido pelo upsert; nenhuma linha da vida 1 existe (o cancelamento foi antes do NFE.E1.P9)
+    db.invoices.set(10, { id: 10, number: null, serie: '1', model: '55', lifeEvent: 1 })
+    voices['10:1'] = [attempt({ invoiceId: 10, lifeEvent: 1, number: 106, environment: 'H', lastKind: 'A', recorded: true, cnf: '10000907' })]
+    expect(db.lines).toEqual([])
+    expect(await ended(10)).toEqual({ orderId: 10, situation: 'A', pending: null })
+    expect(db.lines.map(l => [l.model, l.serie, l.environment, l.number, l.situation, l.accessKey]))
+      .toEqual([['55', 1, 'H', 106, 'A', '41261233009911002506550010000001061100009079']])
+    expect(db.invoices.get(10)!.number).toBeNull()                      // a vida nova nasce sem número (D-NE257)
+  })
+})
+
+describe('lockInvoiceAnyState — a nota em qualquer estado (NFE.E1.P9)', () => {
+  it('diz se está viva, a vida e o modelo do evento E; sem nota = null; o lockInvoice segue com os mesmos 2 comandos', async () => {
+    db.invoices.set(10, { id: 10, number: null, serie: '1', model: 'SE', lifeEvent: 2, lifeModel: '55', deleted: true })
+    expect(await lockInvoiceAnyState(db.connection() as any, S, INST, 10))
+      .toEqual({ id: 10, alive: false, lifeEvent: 2, lifeModel: '55', lastEvent: 2, lastKind: 'E' })
+    expect(await lockInvoiceAnyState(db.connection() as any, S, INST, 999)).toBeNull()
+    invoice55(11)
+    db.log = []
+    await lockInvoice(db.connection() as any, S, INST, 11)
+    expect(db.log).toHaveLength(2)
+    expect(db.log[0]).toMatch(/^SELECT id, number, serie, model, value, status FROM `setes_teste`\.tb_invoice WHERE .* AND deleted = 'N' FOR UPDATE$/)
+    expect(db.log[1]).toMatch(/^SELECT life_event AS lifeEvent, last_event AS lastEvent, last_kind AS lastKind FROM `setes_teste`\.vw_invoice_life /)
   })
 })
 
