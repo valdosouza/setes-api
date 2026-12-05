@@ -128,6 +128,8 @@ export async function getOrder(
   id: number, schemaName: string, institutionId: number
 ): Promise<OrderFull | null> {
   assertSchemaName(schemaName)
+  // NFE.E1.P10.T2 (Q-NFE-P1-6, D-NE279): `invoiceDtEmission` = a data do faturamento da nota viva (o mesmo JOIN `inv` da lista), para
+  // o aviso dos 7 dias no app; nula sem nota viva (nunca faturado ou nota excluída no cancelamento local)
   const [rows] = await pool.query<any[]>(
     `SELECT s.id, s.number,
             s.tb_customer_id AS customerId,
@@ -136,7 +138,8 @@ export async function getOrder(
             COALESCE(se.nick_trade, se.name_company) AS salesmanName,
             o.status,
             DATE_FORMAT(o.dt_record, '%Y-%m-%d') AS dtRecord,
-            COALESCE(t.total_value, 0) AS totalValue
+            COALESCE(t.total_value, 0) AS totalValue,
+            DATE_FORMAT(inv.dt_emission, '%Y-%m-%d') AS invoiceDtEmission
      FROM \`${schemaName}\`.tb_order_sale s
      INNER JOIN \`${schemaName}\`.tb_order o
         ON o.id = s.id AND o.tb_institution_id = s.tb_institution_id
@@ -146,6 +149,9 @@ export async function getOrder(
      LEFT JOIN \`${schemaName}\`.tb_order_totalizer t
         ON t.id = s.id AND t.tb_institution_id = s.tb_institution_id
        AND t.terminal = s.terminal AND t.deleted = 'N'
+     LEFT JOIN \`${schemaName}\`.tb_invoice inv
+        ON inv.id = s.id AND inv.tb_institution_id = s.tb_institution_id
+       AND inv.terminal = s.terminal AND inv.deleted = 'N'
      WHERE s.id = ? AND s.tb_institution_id = ? AND s.deleted = 'N'`,
     [id, institutionId]
   )

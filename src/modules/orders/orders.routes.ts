@@ -246,7 +246,7 @@ router.get('/banks-lookup', controller.banksLookup)
  *         required: true
  *         schema: { type: integer }
  *     responses:
- *       200: { description: 'Envelope { ok, data: OrderFull }' }
+ *       200: { description: 'Envelope { ok, data: OrderFull } — inclui invoiceDtEmission (string AAAA-MM-DD|null: a data do faturamento da nota viva; nula sem nota — o aviso dos 7 dias, D-NE279)' }
  *       401: { description: Não autenticado }
  *       404: { description: Pedido não encontrado }
  */
