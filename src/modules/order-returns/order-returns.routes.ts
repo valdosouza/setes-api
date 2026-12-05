@@ -144,7 +144,9 @@ router.post('/', controller.create)
  *       Cabeçalho (pedido original, cliente, status) + itens com
  *       maxQuantity = saldo devolvível do produto EXCLUINDO esta
  *       devolução (teto de edição da tela; o gate real é o lock do
- *       faturamento).
+ *       faturamento). O cabeçalho traz invoiceDtEmission (AAAA-MM-DD,
+ *       a data do faturamento da nota viva da devolução; nula sem
+ *       nota — o aviso dos 7 dias, D-NE279).
  *     tags: [order-returns]
  *     security: [{ BearerAuth: [] }]
  *     responses:

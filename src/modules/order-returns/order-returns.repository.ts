@@ -105,6 +105,8 @@ export async function getReturn(
   id: number, schemaName: string, institutionId: number
 ): Promise<OrderReturnFull | null> {
   assertSchemaName(schemaName)
+  // NFE.E1.P10.T2 (Q-NFE-P1-6, D-NE279): `invoiceDtEmission` = a data do faturamento da nota viva da devolução (a nota tem o id da
+  // devolução), para o aviso dos 7 dias no app; nula sem nota viva
   const [rows] = await pool.query<any[]>(
     `SELECT r.id, a.number,
             o.status,
@@ -113,7 +115,8 @@ export async function getReturn(
             s.number AS originNumber,
             a.tb_entity_id AS customerId,
             COALESCE(ce.nick_trade, ce.name_company) AS customerName,
-            COALESCE(t.total_value, 0) AS totalValue
+            COALESCE(t.total_value, 0) AS totalValue,
+            DATE_FORMAT(inv.dt_emission, '%Y-%m-%d') AS invoiceDtEmission
      FROM \`${schemaName}\`.tb_order_stock_adjust_return r
      INNER JOIN \`${schemaName}\`.tb_order_stock_adjust a
         ON a.id = r.id AND a.tb_institution_id = r.tb_institution_id
@@ -128,6 +131,9 @@ export async function getReturn(
      LEFT JOIN \`${schemaName}\`.tb_order_totalizer t
         ON t.id = r.id AND t.tb_institution_id = r.tb_institution_id
        AND t.terminal = r.terminal AND t.deleted = 'N'
+     LEFT JOIN \`${schemaName}\`.tb_invoice inv
+        ON inv.id = r.id AND inv.tb_institution_id = r.tb_institution_id
+       AND inv.terminal = r.terminal AND inv.deleted = 'N'
      WHERE r.id = ? AND r.tb_institution_id = ? AND r.deleted = 'N'`,
     [id, institutionId]
   )

@@ -55,6 +55,8 @@ export interface OrderFull {
   dtRecord:     string | null
   items:        OrderItemRow[]
   totalValue:   number
+  /** `tb_invoice.dt_emission` da nota viva (AAAA-MM-DD), nula sem nota — o aviso dos 7 dias do app (NFE.E1.P10.T2, D-NE279). */
+  invoiceDtEmission: string | null
 }
 
 export interface OpenOrderInput {
