@@ -11,6 +11,8 @@ export interface FakeInvoice {
   lifeEvent: number | null
   lastKind?: string | null
   deleted?: boolean
+  /** NFE.E1.P9: o modelo do evento E da vida (o cabeçalho revivido pode trazer outro); sem ele, o do cabeçalho. */
+  lifeModel?: string | null
 }
 export interface FakeBill { orderId: number; parcel: number; number: string; deleted?: boolean }
 export interface FakeLine {
@@ -45,6 +47,15 @@ export class SequenceFakeDb {
     if (/^SELECT id, number, serie, model, value, status FROM `\w+`\.tb_invoice WHERE .* FOR UPDATE$/.test(text)) {
       const inv = this.invoices.get(Number(params[0]))
       return [inv && !inv.deleted ? [{ id: inv.id, number: inv.number, serie: inv.serie, model: inv.model, value: 100, status: '0' }] : []]
+    }
+    // NFE.E1.P9: a trava da nota em QUALQUER estado (`lockInvoiceAnyState`) — texto próprio, sem o filtro `deleted`
+    if (/^SELECT id, deleted FROM `\w+`\.tb_invoice WHERE id = \? AND tb_institution_id = \? AND terminal = 0 FOR UPDATE$/.test(text)) {
+      const inv = this.invoices.get(Number(params[0]))
+      return [inv ? [{ id: inv.id, deleted: inv.deleted ? 'S' : 'N' }] : []]
+    }
+    if (/^SELECT model FROM `\w+`\.tb_invoice_event WHERE .* AND event = \? AND kind = 'E' AND deleted = 'N' LOCK IN SHARE MODE$/.test(text)) {
+      const inv = this.invoices.get(Number(params[1]))
+      return [inv && inv.lifeEvent === Number(params[2]) ? [{ model: inv.lifeModel !== undefined ? inv.lifeModel : inv.model }] : []]
     }
     if (/FROM `\w+`\.vw_invoice_life WHERE .* LOCK IN SHARE MODE$/.test(text)) {
       const inv = this.invoices.get(Number(params[1]))

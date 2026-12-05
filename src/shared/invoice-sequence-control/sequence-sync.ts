@@ -3,7 +3,9 @@ import type { MerchandiseTransmissionView } from 'fiscal-api/reading'
 import { PoolConnection } from 'mysql2/promise'
 import { HttpError } from '@shared/errors/http-error'
 import { ErrorCodes } from '@shared/errors/error-codes'
-import { lockInvoice, isNumberedAtTransmission, setInvoiceNumberFromFisco, readInvoiceFiscal } from '@shared/invoice'
+import {
+  lockInvoice, lockInvoiceAnyState, isNumberedAtTransmission, setInvoiceNumberFromFisco, readInvoiceFiscal,
+} from '@shared/invoice'
 import { renumberInvoiceBills } from '@shared/bill-number'
 import { numberOfAccessKey } from './access-key-number'
 import {
@@ -57,7 +59,9 @@ export interface InvoiceSequenceSync {
 
 /**
  * Cópia POR NOTA, dentro da transação de quem chama. Ordem:
- *  1. `lockInvoice` — o 1º comando da transação (D-F121); dá a VIDA vigente. Nota inexistente → 404;
+ *  1. `lockInvoice` — o 1º comando da transação (D-F121); dá a VIDA vigente. Nota inexistente → 404. No cancelamento local
+ *     (NFE.E1.P9, D-NE307, porta `beforeLifeEnds`) a nota já foi travada pelo plano, DEPOIS do pedido (D-F121) — a cópia repete a
+ *     trava;
  *  2. só para modelo numerado na transmissão (o 55): os demais devolvem "nada a copiar";
  *  3. a voz da NF-e na vida (`readInvoiceFiscal` com o ramo de mercadoria) e a VIGENTE dela (`currentOf` do núcleo);
  *  4. `situationOf` do estado do núcleo. Sem situação: nada é gravado (D-NE301) e devolve o número que a tentativa usa (S8);
@@ -74,20 +78,42 @@ export async function syncInvoiceSequence(
     orderId: invoiceId, invoiceNumber: invoice.number, situation: null, billsRenumbered: 0, pending: null,
   }
   if (invoice.model == null || !isNumberedAtTransmission(invoice.model) || invoice.lifeEvent == null) return nothing
-  const reading = await readInvoiceFiscal(conn, institutionId, invoiceId, invoice.lifeEvent, { merchandise: true })
+  const copy = await copyLifeLine(conn, s, institutionId, invoiceId, invoice.lifeEvent, invoice.model, 'da nota')
+  if (copy.kind === 'none') return nothing
+  if (copy.kind === 'pending') return { ...nothing, pending: copy.pending }
+  const invoiceNumber = String(copy.line.number)            // S9: sem zeros à esquerda, como os outros modelos da web
+  await setInvoiceNumberFromFisco(conn, s, institutionId, invoiceId, invoiceNumber)
+  const billsRenumbered = await renumberInvoiceBills(conn, s, institutionId, invoiceId, invoiceNumber)
+  return { orderId: invoiceId, invoiceNumber, situation: copy.stored.situation, billsRenumbered, pending: null }
+}
+
+type LifeCopy =
+  | { kind: 'none' }
+  | { kind: 'pending'; pending: PendingNumber }
+  | { kind: 'recorded'; line: SequenceLine; stored: SequenceLine }
+
+/**
+ * O pedaço comum das duas cópias (NFE.E1.P9): a voz da NF-e na vida → a situação → a linha pelo escritor único → a conferência de
+ * dono (P6). Recebe o MODELO DA VIDA — o da nota viva na cópia por nota; o do evento E na vida que acabou (o cabeçalho revivido
+ * pode já trazer outro). Não toca nota nem título: isso é de quem chama.
+ */
+async function copyLifeLine(
+  conn: PoolConnection, s: string, institutionId: number, invoiceId: number, lifeEvent: number, lifeModel: string, whose: string,
+): Promise<LifeCopy> {
+  const reading = await readInvoiceFiscal(conn, institutionId, invoiceId, lifeEvent, { merchandise: true })
   const cur = reading.merchandiseCurrent ?? null
-  if (!cur) return nothing
+  if (!cur) return { kind: 'none' }
   const state = fiscalStateOf(cur)
   const situation = situationOf(state)
   if (!situation) {
     const used = numberOfAccessKey(cur.accessKey)
-    return { ...nothing, pending: { model: used.model, serie: used.serie, environment: cur.environment, number: used.number } }
+    return { kind: 'pending', pending: { model: used.model, serie: used.serie, environment: cur.environment, number: used.number } }
   }
   // gate adversarial ADV-04: com o pedido de cancelamento em voo a última voz é a do PEDIDO, não a da autorização — a linha
   // `A` nasce sem data (a leitura publicada só traz a última voz) em vez de nascer com a data errada
-  const line = lineOf(institutionId, invoiceId, invoice.lifeEvent, cur, situation, state !== 'cancel_in_flight')
-  if (line.model !== invoice.model) {
-    throw new Error(`nota ${invoiceId}: o modelo da chave (${line.model}) não é o da nota (${invoice.model}) — linha da voz incoerente`)
+  const line = lineOf(institutionId, invoiceId, lifeEvent, cur, situation, state !== 'cancel_in_flight')
+  if (line.model !== lifeModel) {
+    throw new Error(`nota ${invoiceId}: o modelo da chave (${line.model}) não é o ${whose} (${lifeModel}) — linha da voz incoerente`)
   }
   const stored = await recordSequenceLine(conn, s, line)
   if (stored.invoiceId !== line.invoiceId || stored.lifeEvent !== line.lifeEvent || stored.accessKey !== line.accessKey) {
@@ -95,10 +121,42 @@ export async function syncInvoiceSequence(
       `O número ${line.number} (série ${line.serie}) já está na sequência de notas para outro documento (pedido ${stored.invoiceId ?? '—'}) — nada foi alterado`,
       undefined, ErrorCodes.INVOICE_NUMBER_CONFLICT)
   }
-  const invoiceNumber = String(line.number)                 // S9: sem zeros à esquerda, como os outros modelos da web
-  await setInvoiceNumberFromFisco(conn, s, institutionId, invoiceId, invoiceNumber)
-  const billsRenumbered = await renumberInvoiceBills(conn, s, institutionId, invoiceId, invoiceNumber)
-  return { orderId: invoiceId, invoiceNumber, situation: stored.situation, billsRenumbered, pending: null }
+  return { kind: 'recorded', line, stored }
+}
+
+/** O que a cópia da vida que acabou fez: a situação gravada (null = nada) e, sem registro do fisco, o número que a tentativa usa. */
+export interface EndedLifeSequenceLine {
+  orderId: number
+  situation: SequenceSituation | null
+  pending: PendingNumber | null
+}
+
+/**
+ * A cópia da VIDA QUE ACABOU (NFE.E1.P9 — ADV-02 do P6, PM-37, D-NE307): o número que o fisco registrou na vida vigente da nota
+ * vai para a tabela de controle mesmo quando a nota já não está viva — no REFATURAMENTO (porta `beforeNewLife` do `issueInvoice`,
+ * logo depois do upsert que reviveu o cabeçalho: a vida que a view devolve ainda é a anterior) e na CONSULTA (D-NE308: a nota
+ * cancelada com o pedido aberto, `onlyIfDeleted` — a nota refaturada entre a lista e a trava já está viva e é pulada). Ordem:
+ *  1. `lockInvoiceAnyState` — a nota em qualquer estado (na consulta, o 1º comando da transação; no refaturamento repete a trava
+ *     que o upsert já deu). Sem nota, sem vida, vida de modelo que não é numerado na transmissão — ou, com `onlyIfDeleted`, nota
+ *     viva — → nada;
+ *  2. o pedaço comum (`copyLifeLine`) com o modelo DA VIDA (o do evento E). Sem situação: nada gravado (D-NE301) e devolve o número
+ *     que a tentativa usa.
+ * Grava SÓ a linha: não toca a nota (o refaturamento zera o número dela) nem os títulos (os da vida antiga já foram excluídos no
+ * cancelamento). Falha FECHADA, como a cópia por nota: voz ilegível → 503; número já de outro documento → 409
+ * `INVOICE_NUMBER_CONFLICT`. O 5º parâmetro é opcional: a função serve de porta `InvoiceLifeSequencePort` sem ele.
+ */
+export async function recordEndedLifeSequenceLine(
+  conn: PoolConnection, s: string, institutionId: number, invoiceId: number, opts: { onlyIfDeleted?: boolean } = {},
+): Promise<EndedLifeSequenceLine> {
+  const nothing: EndedLifeSequenceLine = { orderId: invoiceId, situation: null, pending: null }
+  const invoice = await lockInvoiceAnyState(conn, s, institutionId, invoiceId)
+  if (!invoice || invoice.lifeEvent == null || invoice.lifeModel == null) return nothing
+  if (opts.onlyIfDeleted === true && invoice.alive) return nothing
+  if (!isNumberedAtTransmission(invoice.lifeModel)) return nothing
+  const copy = await copyLifeLine(conn, s, institutionId, invoiceId, invoice.lifeEvent, invoice.lifeModel, 'da vida')
+  if (copy.kind === 'none') return nothing
+  if (copy.kind === 'pending') return { ...nothing, pending: copy.pending }
+  return { ...nothing, situation: copy.stored.situation }
 }
 
 /**

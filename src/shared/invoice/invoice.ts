@@ -130,6 +130,22 @@ export async function lockInvoice(
   if (!rows[0]) {
     throw new HttpError(404, `Nota do pedido ${invoiceId} não encontrada`, undefined, 'INVOICE_NOT_FOUND')
   }
+  const life = await lockedLifeOf(conn, s, institutionId, invoiceId, rows[0].number ?? invoiceId)
+  return {
+    id: Number(rows[0].id), number: rows[0].number ?? null, serie: rows[0].serie ?? null,
+    model: rows[0].model ?? null, value: Number(rows[0].value ?? 0), status: String(rows[0].status ?? ''),
+    ...life,
+  }
+}
+
+/**
+ * A vida e o último evento pela view de política, em leitura travante COMPARTILHADA — o trecho comum do `lockInvoice` e do
+ * `lockInvoiceAnyState` (D-F32: a definição num lugar só). Roda DEPOIS do `FOR UPDATE` na linha da nota; mais de uma linha =
+ * 409 RESOURCE_BUSY (ver o conhecimento negativo do `lockInvoice`). `label` é como a mensagem chama a nota.
+ */
+async function lockedLifeOf(
+  conn: PoolConnection, s: string, institutionId: number, invoiceId: number, label: string | number,
+): Promise<{ lifeEvent: number | null; lastEvent: number | null; lastKind: string | null }> {
   const [life] = await conn.query<any[]>(
     `SELECT life_event AS lifeEvent, last_event AS lastEvent, last_kind AS lastKind
        FROM \`${s}\`.vw_invoice_life
@@ -137,16 +153,61 @@ export async function lockInvoice(
     [institutionId, invoiceId]
   )
   if (life.length > 1) {
-    throw new HttpError(409, `A nota ${rows[0].number ?? invoiceId} mudou durante a operação — tente novamente`,
+    throw new HttpError(409, `A nota ${label} mudou durante a operação — tente novamente`,
       undefined, ErrorCodes.RESOURCE_BUSY)
   }
   const l = life[0]
   return {
-    id: Number(rows[0].id), number: rows[0].number ?? null, serie: rows[0].serie ?? null,
-    model: rows[0].model ?? null, value: Number(rows[0].value ?? 0), status: String(rows[0].status ?? ''),
     lifeEvent: l?.lifeEvent == null ? null : Number(l.lifeEvent),
     lastEvent: l?.lastEvent == null ? null : Number(l.lastEvent), lastKind: l?.lastKind ?? null,
   }
+}
+
+export interface LockedInvoiceAnyState {
+  id: number
+  /** `deleted = 'N'`. A nota excluída pelo cancelamento local continua com a vida que acabou (a view a inclui — D3). */
+  alive: boolean
+  /** Evento E que abriu a VIDA vigente (D-N27); null = nota sem evento (sincronizada da origem). */
+  lifeEvent: number | null
+  /** O modelo da VIDA vigente — o do evento E que a abriu, NÃO o do cabeçalho: no refaturamento o cabeçalho revivido já traz o
+   *  modelo da vida nova antes do evento E dela. null = nota sem vida. */
+  lifeModel: string | null
+  lastEvent: number | null
+  lastKind: string | null
+}
+
+/**
+ * A nota em QUALQUER estado (viva ou excluída) `FOR UPDATE` + vida, último evento e o modelo da vida — no molde do
+ * `erp.lockInvoice` do núcleo (fiscal-api `src/erp/facts.ts`), que também trava a nota viva ou excluída e diz se está viva.
+ * NFE.E1.P9 (D-NE307): a cópia da vida que ACABOU (cancelamento local, refaturamento) lê a vida de uma nota que já pode estar
+ * excluída — o `lockInvoice` daria 404. null = a nota não existe. Só é chamada sobre nota que existe e já tem eventos (a nota
+ * revivida no refaturamento, a nota da lista na consulta): não deixa trava de intervalo nova. A view tem os mesmos limites do
+ * `lockInvoice` (mais de uma linha = 409 RESOURCE_BUSY).
+ */
+export async function lockInvoiceAnyState(
+  conn: PoolConnection, s: string, institutionId: number, invoiceId: number
+): Promise<LockedInvoiceAnyState | null> {
+  const [rows] = await conn.query<any[]>(
+    `SELECT id, deleted
+       FROM \`${s}\`.tb_invoice
+      WHERE id = ? AND tb_institution_id = ? AND terminal = 0 FOR UPDATE`,
+    [invoiceId, institutionId]
+  )
+  if (!rows[0]) return null
+  const life = await lockedLifeOf(conn, s, institutionId, invoiceId, invoiceId)
+  let lifeModel: string | null = null
+  if (life.lifeEvent != null) {
+    const [ev] = await conn.query<any[]>(
+      `SELECT model
+         FROM \`${s}\`.tb_invoice_event
+        WHERE tb_institution_id = ? AND tb_invoice_id = ? AND terminal = 0 AND event = ? AND kind = 'E' AND deleted = 'N'
+        LOCK IN SHARE MODE`,
+      [institutionId, invoiceId, life.lifeEvent]
+    )
+    lifeModel = ev[0]?.model ?? null
+  }
+  return { id: Number(rows[0].id), alive: String(rows[0].deleted) !== 'S', lifeEvent: life.lifeEvent, lifeModel,
+    lastEvent: life.lastEvent, lastKind: life.lastKind }
 }
 
 export interface InvoiceLife {
