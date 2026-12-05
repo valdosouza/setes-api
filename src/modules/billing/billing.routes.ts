@@ -108,8 +108,9 @@ router.post('/validate', requirePrivilegeFor(PRIVILEGE_FATURAR, resolveFromBody)
  *       401: { description: Sem JWT }
  *       403: { description: Flag billing desabilitada }
  *       404: { description: Ordem não encontrada }
- *       409: { description: Ordem já faturada }
+ *       409: { description: "Ordem já faturada; ou, no REFATURAMENTO, o número que o fisco registrou na vida anterior da nota já está na sequência de notas para outro documento (INVOICE_NUMBER_CONFLICT — a cópia para a tabela de controle roda antes da vida nova, NFE.E1.P9; dado incoerente, vai ao suporte; nada foi gravado)" }
  *       422: { description: "Pendências de validação (REQUIRES_VALIDATION), negociação ausente ou — com ramo de serviço, depois da obrigação (D-IB8/D-IB62/D-IB63) — INVOICE_SERVICE_IBSCBS_REQUIRED / INVOICE_SERVICE_MULTI_DECLARATION (fields[] por item); em QUALQUER nota (mercadoria também — D-IB99), IBSCBS_REGULAR_REGIME_UNSUPPORTED quando a opção de apuração do IBS/CBS vigente na competência é o regime regular (2/3), ainda não suportado — nada é gravado; com MERCADORIA (IBS.E9.P3, D-IB134/D-IB136), BILLING_IBSCBS_CLASSIFICATION_REQUIRED quando a regra de tributação do item não tem a classificação de IBS/CBS, ou IBSCBS_CLASSIFICATION_NOT_FOUND quando o cClassTrib da regra não existe ou não está vigente na data de emissão (fields[] por item; o code é o do primeiro problema) — nada é gravado. O /validate lista as mesmas pendências (scope item, field ibscbsClassification)" }
+ *       503: { description: "No REFATURAMENTO de nota cuja vida anterior era NF-e (55): a voz do fisco (banco do serviço fiscal) ilegível agora — FISCAL_VOICE_UNAVAILABLE com ref do alarme (D-F130); nada foi gravado (NFE.E1.P9)" }
  *       500: { description: Erro interno }
  */
 // Q-P5 (cancelamento, 2026-09-08): FATURAR e CANCELAR são privilégios de

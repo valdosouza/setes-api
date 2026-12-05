@@ -381,12 +381,18 @@ export interface IssueInvoiceInput {
   /** D-IB64: data de EMISSÃO (= `dCompet` do DPS) — o produtor a calcula UMA vez (hoje do estabelecimento, Q-TZ1) e
    *  passa a MESMA à declaração IBS/CBS e aqui: `tb_invoice.dt_emission` e a data do evento E. */
   dtEmission: string
+  /** NFE.E1.P9 (D-NE307): a porta da vida que ACABA no refaturamento — a cópia do número que o fisco registrou na vida anterior
+   *  para a tabela de controle de sequência. OBRIGATÓRIA (produtor que não decide não compila); chamada só quando o upsert do
+   *  cabeçalho REVIVEU a nota (ver `issueInvoice`). */
+  beforeNewLife: InvoiceLifeSequencePort
 }
 
 export interface IssuedInvoice {
   /** null = nota de modelo numerado na transmissão (D-NE257): nasce sem número fiscal. */
   invoiceNumber: string | null
   event: number
+  /** NFE.E1.P9: o upsert do cabeçalho achou a linha (refaturamento — a nota excluída voltou a viver). */
+  revived: boolean
 }
 
 /**
@@ -417,7 +423,7 @@ export async function issueInvoice(
   const invoiceNumber = isNumberedAtTransmission(input.model)
     ? null
     : await nextInvoiceNumber(conn, s, institutionId, input.model, input.serie)
-  await conn.query(
+  const [header] = await conn.query<any>(
     `INSERT INTO \`${s}\`.tb_invoice
        (id, tb_institution_id, terminal, issuer, number, serie,
         tb_entity_id, dt_emission, value, model, status, note, created_at, updated_at, deleted)
@@ -430,6 +436,20 @@ export async function issueInvoice(
      input.recipientEntityId, input.dtEmission,   // D-IB64 (Q-TZ1): a data que o produtor calculou UMA vez
      input.totalValue, input.model, input.noteText || null]
   )
+  // NFE.E1.P9 (D-NE307): a vida ANTERIOR acaba aqui — a porta copia o número que o fisco registrou nela, DEPOIS do upsert (a nota
+  // existe e está travada por ele: nenhuma trava de intervalo nova) e ANTES dos ramos e do evento E (a vida que a view devolve ainda
+  // é a anterior). Só quando o upsert REVIVEU a nota: no `INSERT … ON DUPLICATE KEY UPDATE` o resultado diz 1 linha afetada quando
+  // insere, 2 quando atualiza uma linha que já existia (0 quando ela fica igual; 1 com a opção CLIENT_FOUND_ROWS, que o mysql2 liga
+  // por padrão) — manual do MySQL/MariaDB. O revive dá 2 sempre: `deleted` passa de 'S' (cancelamento local) para 'N'. Com 1 (1º
+  // faturamento, devolução — que nunca é revivida) nada roda antes do evento E, como antes: nenhuma leitura sem trava antes da
+  // invariante do saldo devolvível (`billing.repository`). Comparação `=== 2`, nunca `!== 1`.
+  // ⚠️ Conhecimento negativo (gate adversarial, achado 2): a voz que a porta lê é leitura SEM trava e o retrato REPEATABLE READ do
+  // faturamento já abriu antes (a 1ª leitura sem trava é a das parcelas, sob a trava do PEDIDO); a nfe-api serializa pela trava da
+  // NOTA. Uma voz da vida anterior gravada nesse intervalo (conciliação → C, "A tardio" de uma R) não é vista: a linha fica A quando
+  // o fisco já disse C (a releitura da consulta corrige) ou a vida fica sem linha. Aceito: janela de milissegundos, sem dado errado
+  // gravado (a linha só nasce de fato registrado — D-NE301).
+  const revived = Number(header?.affectedRows ?? 0) === 2
+  if (revived) await input.beforeNewLife(conn, s, institutionId, input.orderId)
   if (input.merchandise) {
     const m = input.merchandise
     await conn.query(
@@ -491,7 +511,7 @@ export async function issueInvoice(
     kind: 'E', dtRecord: input.dtEmission,
     snapshot: { number: invoiceNumber, serie: input.serie, model: input.model, value: input.totalValue },
   })
-  return { invoiceNumber, event }
+  return { invoiceNumber, event, revived }
 }
 
 

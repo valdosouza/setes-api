@@ -4,6 +4,7 @@
 // revivido) e o financeiro revive a parcela soft-deletada pelo cancelamento.
 import pool from '../shared/db/connection'
 import { generateInvoice } from '../modules/service-orders/service-orders.repository'
+import { recordEndedLifeSequenceLine } from '../shared/invoice-sequence-control'
 
 // IB-2 (D-IB71): a declaração IBS/CBS tem teste próprio (ibscbs-declaration.test.ts) — aqui a fronteira é mockada
 jest.mock('../shared/service-ibscbs-declaration', () => ({
@@ -108,6 +109,7 @@ describe('service-orders.generateInvoice (Q-G3)', () => {
     expect(inv.issueInvoice).toHaveBeenCalledWith(conn, 'setes_setes', 1, 7, {
       orderId: 300, recipientEntityId: 55, model: 'SE', serie: '1', totalValue: 150,
       noteText: null, merchandise: null, dtEmission,
+      beforeNewLife: recordEndedLifeSequenceLine,   // NFE.E1.P9 (D-NE307): a porta da vida que acaba
       // Onda 3 (A2 fechado): ramo de serviço CONGELADO — regra do serviço, ISS por item + a declaração IBS/CBS (IB-2)
       service: {
         totalValue: 150, serviceListId: '1.02', nationalCode: '010201', municipalCode: '0102', cityId: 4004,
@@ -134,6 +136,29 @@ describe('service-orders.generateInvoice (Q-G3)', () => {
     expect(sqls[sqls.length - 2]).toMatch(/UPDATE `setes_setes`\.tb_order\s+SET status = 'F'/)
     expect(sqls[sqls.length - 1]).toMatch(/UPDATE `setes_setes`\.tb_service_order[\s\S]*SET open_lock = NULL/)
     expect(conn.commit).toHaveBeenCalled()
+  })
+
+  it('NFE.E1.P9 (gate adversarial, achado 1): a porta do revive falha com a conexão MORTA — o rollback que rejeita não troca o erro e a conexão é descartada', async () => {
+    const conn: any = mockConn()
+    conn.destroy = jest.fn()
+    conn.rollback.mockRejectedValue(new Error("Can't add new command when connection is in closed state"))
+    mockFiscal()
+    conn.query
+      .mockResolvedValueOnce([{}])                                        // regra 7: lockInstitutionCounters (1o lock)
+      .mockResolvedValueOnce([[{ status: 'A' }]])                                           // lockOpenOrder
+      .mockResolvedValueOnce([[{ itemsQtde: 1, productQtde: 1, productValue: 150, discountValue: 0 }]]) // recalc sums
+      .mockResolvedValueOnce([{}])                                                          // totalizer upsert
+      .mockResolvedValueOnce([[{ n: 1 }]])                                                  // itens vivos
+      .mockResolvedValueOnce([[{ n: 0 }]])                                                  // Q-A20: nenhum item inválido
+      .mockResolvedValueOnce([[{ customerId: 55 }]])                                        // cliente da OS
+      .mockResolvedValueOnce(TX_ITEMS)                                                      // itens sob o lock (Onda 3)
+      .mockResolvedValueOnce([{}])                                                          // tb_order_item_issqn
+    const err = Object.assign(new Error('banco fiscal ilegível'), { statusCode: 503, code: 'FISCAL_VOICE_UNAVAILABLE', ref: 'REFVOZ11' })
+    inv.issueInvoice.mockRejectedValueOnce(err)
+    await expect(generateInvoice(300, { dtExpiration: '2026-10-05', paymentTypeId: 6, parcels: 2 }, 'setes_setes', 1, 7)).rejects.toBe(err)
+    expect(conn.commit).not.toHaveBeenCalled()
+    expect(conn.destroy).toHaveBeenCalledTimes(1)
+    expect(conn.release).not.toHaveBeenCalled()
   })
 
   it('Q-A20 (cinto): item com produto inativo/mercadoria/inexistente → 422 antes da nota', async () => {
