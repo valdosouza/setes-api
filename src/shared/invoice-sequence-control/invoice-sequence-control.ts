@@ -147,7 +147,9 @@ function assertLineDomain(line: SequenceLine): void {
  * passagem `A` → `C`. A passagem exige a MESMA chave de acesso: o cancelamento é do mesmo documento que foi autorizado.
  * A linha nunca é excluída (`deleted` nasce 'N' e nenhum código o muda): a releitura daqui é pela chave primária, sem filtro.
  *
- * Só grava a situação de NOTA (A, C, D) — a inutilizada é do NFE.E1.P8 e não passa por aqui hoje.
+ * Grava a situação de NOTA (A, C, D: com nota e vida) e, desde o NFE.E1.P8 (D-NE300, D-NE301), a INUTILIZADA (`I`: sem nota, vida,
+ * chave nem terminal — o CHECK `ck_invoice_sequence_control_void_invoice` da 088 exige `I` = sem nota). A guarda é a mesma: a linha
+ * `I` repetida não muda nada, e a `I` nunca troca uma linha de nota que já existe (nem a nota troca uma `I` — rejeição 206 no fisco).
  * Devolve a linha COMO FICOU no banco (quem chama confere se é a dele).
  * A releitura é TRAVANTE (`FOR UPDATE`): lê a versão confirmada de agora, não o retrato da transação — sem isso, uma linha que outra
  * transação acabou de confirmar (o upsert daqui vira nada a fazer) seria devolvida na versão velha (gate adversarial, ADV-06).
@@ -157,8 +159,12 @@ function assertLineDomain(line: SequenceLine): void {
  */
 export async function recordSequenceLine(conn: Query, s: string, line: SequenceLine): Promise<SequenceLine> {
   assertLineDomain(line)
-  if (line.situation === 'I') throw new Error(`${SEQUENCE_TABLE}: a inutilizada não é gravada por este passo (NFE.E1.P8)`)
-  if (line.invoiceId == null || line.lifeEvent == null) {
+  const voided = line.situation === 'I'
+  if (voided) {
+    if (line.invoiceId != null || line.lifeEvent != null || line.accessKey != null || line.terminal != null) {
+      throw new Error(`${SEQUENCE_TABLE}: a inutilizada não tem nota, vida, chave nem terminal (número ${line.number})`)
+    }
+  } else if (line.invoiceId == null || line.lifeEvent == null) {
     throw new Error(`${SEQUENCE_TABLE}: linha de nota sem nota ou sem vida (número ${line.number})`)
   }
   const table = tableOf(s)
@@ -173,7 +179,7 @@ export async function recordSequenceLine(conn: Query, s: string, line: SequenceL
        updated_at = IF(${turnsCancelled}, NOW(), updated_at),
        situation  = IF(${turnsCancelled}, 'C', situation)`,
     [line.institutionId, line.model, line.serie, line.environment, line.number, line.situation, line.invoiceId,
-     line.terminal ?? 0, line.lifeEvent, line.accessKey, line.dtRecord, line.note ? line.note.slice(0, 100) : null]
+     voided ? null : line.terminal ?? 0, line.lifeEvent, line.accessKey, line.dtRecord, line.note ? line.note.slice(0, 100) : null]
   )
   const [rows] = await conn.query(
     `SELECT ${LINE_COLUMNS} FROM ${table}
