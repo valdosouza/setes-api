@@ -6,6 +6,7 @@ import { withDeadlockRetry } from '@shared/db/deadlock-retry'
 import { todayFor } from '@shared/time-zone'
 import { lastErpWebEmissionDate } from '@shared/invoice/emission-date'
 import { emitterRegimeAt } from '@shared/entity-tax/entity-tax.repository'
+import { sourceKindOf, sourceKindHasSync } from '@shared/catalog-owner'
 import {
   IBSCBS_ASSESSMENTS, IBSCBS_ASSESSMENT_WITHOUT_OPTION, IbscbsAssessment, IbscbsAssessmentDatedOption,
   ibscbsAssessmentOf, isIbscbsAssessment, isIbscbsAssessmentDate,
@@ -182,8 +183,10 @@ export interface IbscbsAssessmentView {
   simplesRegime:  string | null
   regularAllowed: boolean
   /**
-   * D-IB104: o estabelecimento tem chave do sincronizador (viva — ativa OU pausada): também emite pelo ERP Desktop, cujas notas não passam
-   * pela opção registrada aqui. A tela avisa que a opção governa só as notas emitidas por este sistema (o ERP web).
+   * D-IB104 × D-OI10 (setes-api:IBS.E6.P6): a origem dos cadastros do estabelecimento é D (`source_kind` — o ERP Desktop é dono e também
+   * emite; as notas dele chegam pela sincronização sem passar pela opção registrada aqui). A tela avisa que a opção governa só as notas
+   * emitidas por este sistema (o ERP web). Nunca pela chave do sincronizador: ela é só autenticação e fica viva e bloqueada depois da
+   * troca D → W (D-PR73) — por ela, o estabelecimento que virou W seguiria avisado para sempre.
    */
   desktopEmission: boolean
   regularStart: string
@@ -200,10 +203,10 @@ export async function readIbscbsAssessmentView(
   const today = await todayFor(schemaName, institutionId, q)
   const lastInvoice = await lastErpWebEmissionDate(q, schemaName, institutionId)
   const { simplesRegime } = await emitterRegimeAt(q, schemaName, institutionId, today, { lock: false })
-  // D-IB104: a chave do sincronizador (escrita pelo módulo institutions — D12 da revisão do sincronizador); só a PRESENÇA, nunca a chave
-  const [keys] = await q.query(
-    "SELECT 1 AS ok FROM setes_central.tb_sync_api_key WHERE tb_institution_id = ? AND deleted = 'N' LIMIT 1", [institutionId])
-  const desktopEmission = (keys as any[]).length > 0
+  // D-IB104 × D-OI10: o FATO da origem dos cadastros, pela peça do dono do catálogo (`sourceKindOf` — é nela que a herança da fundadora
+  // do grupo entra, D-TM10); null (sem linha viva) = sem aviso, como o `catalogOwner` da sessão
+  const kind = await sourceKindOf(institutionId)
+  const desktopEmission = kind !== null && sourceKindHasSync(kind)
   const [rows] = await q.query(
     `SELECT DATE_FORMAT(valid_from, '%Y-%m-%d') AS validFrom, assessment
        FROM ?? WHERE tb_institution_id = ? AND deleted = 'N' ORDER BY valid_from`,
