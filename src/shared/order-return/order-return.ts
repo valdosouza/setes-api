@@ -56,6 +56,13 @@ export const QTY_EPSILON = 1e-6
  *
  * Vigente = ordem de ajuste viva E (sem nota OU nota cujo último evento ≠ 'C').
  * D-F32 (F2a, etapa A2): o "último evento" vem da VIEW de política `vw_invoice_life` (065) — uma definição só.
+ *
+ * NFE.E1.P11 (Q-P11-1): o cancelamento da nota da devolução não reescreve nada (a ordem soft-deletada OU o evento 'C' tira os elos
+ * da conta); a devolução reaberta (sem registro fiscal, volta a 'A') que é refaturada tem o saldo conferido ANTES do evento E da vida
+ * nova, e os elos dos itens vivos RENASCEM por upsert em `persistReturn` (o elo de item removido fica como história — não soma,
+ * porque a soma cruza com o item vivo).
+ * ⚠️ Quem soma ou usa elos por esta regra TEM de cruzar com o item vivo da devolução (`tb_order_item` com `deleted = 'N'`): o elo
+ * de item removido de uma devolução reaberta fica vivo e, depois do refaturamento, é "vigente" por esta regra (gates do NFE.E1.P11).
  */
 export const CURRENT_RETURN_SQL = (schema: string, retAlias = 'r') => `
       EXISTS (SELECT 1 FROM \`${schema}\`.tb_order adj
@@ -432,6 +439,8 @@ export async function assertReturnableInTx(
  * existe caminho "insere se ausente" (seria reintroduzir um segundo
  * momento de nascimento; um produtor futuro, como o sync, cria a SUA
  * âncora na inserção dele).
+ * NFE.E1.P11 (Q-P11-1): na devolução reaberta e refaturada o elo do item já existe (a PK é por item) — RENASCE por upsert, com a
+ * origem do plano novo; nenhum elo é apagado.
  */
 export async function persistReturn(
   conn: PoolConnection, schemaName: string, institutionId: number,
@@ -455,7 +464,10 @@ export async function persistReturn(
          (id, tb_institution_id, tb_order_id, terminal, kind,
           tb_order_id_ori, tb_order_item_id_ori, terminal_ori, kind_ori,
           created_at, updated_at)
-       VALUES (?, ?, ?, 0, ?, ?, ?, 0, ?, NOW(), NOW())`,
+       VALUES (?, ?, ?, 0, ?, ?, ?, 0, ?, NOW(), NOW())
+       ON DUPLICATE KEY UPDATE
+         tb_order_id_ori = VALUES(tb_order_id_ori), tb_order_item_id_ori = VALUES(tb_order_item_id_ori), terminal_ori = 0,
+         kind_ori = VALUES(kind_ori), deleted = 'N', updated_at = NOW()`,
       [link.itemId, institutionId, adjustOrderId, link.itemKind,
        plan.orderIdOri, link.itemIdOri, link.kindOri]
     )

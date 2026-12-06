@@ -1,7 +1,7 @@
 /// <reference types="jest" />
-// CINTO do NFE.E1.P9 (leitura 4 da ficha; molde do teste do cinto de `cancel-autorizada-adversarial.test.ts:66-85`): a devolução
-// nunca é REVIVIDA — se um dia for, a cópia da vida anterior (`beforeNewLife`) teria lido sem trava ANTES do recomputo do saldo
-// devolvível (invariante do `assertReturnableInTx`, billing.repository.ts). Erro de programação: falha alto, nada é confirmado.
+// O refaturamento do NFE.E1.P9 (a porta do revive, `beforeNewLife`) no `persistInvoice`. O CINTO do P9 que recusava a devolução
+// REVIVIDA saiu no NFE.E1.P11 (Q-P11-1: a devolução cancelada sem registro fiscal volta a aberta e refatura): o recomputo do saldo
+// devolvível (`assertReturnableInTx`) subiu para ANTES da nota — a devolução revivida é coberta por `nfe-e1-p11-return-rebill.test.ts`.
 import pool from '../shared/db/connection'
 import { persistInvoice } from '../modules/billing/billing.repository'
 
@@ -49,29 +49,30 @@ const PLAN = { originalOrderId: 9, lines: [] }
 
 beforeEach(() => jest.clearAllMocks())
 
-describe('NFE.E1.P9 — cinto: devolução com a nota revivida', () => {
-  it('devolução + issueInvoice com revived=true → erro alto, nada confirmado, o saldo devolvível nem é recalculado', async () => {
+describe('NFE.E1.P9 — a porta do revive no faturamento (o cinto da devolução saiu no NFE.E1.P11)', () => {
+  it('devolução: o recomputo do saldo roda ANTES da nota (NFE.E1.P11) — recusado, a nota nem nasce', async () => {
     const conn = openOrderConn()
     mockGetConnection.mockResolvedValue(conn)
     mockIssueInvoice.mockResolvedValue({ invoiceNumber: null, event: 3, revived: true })
-    await expect(persistInvoice('setes_setes', 1, returnParams(PLAN) as any)).rejects.toThrow(/Devolução 10 com a nota REVIVIDA/)
-    expect(mockIssueInvoice).toHaveBeenCalledTimes(1)
-    expect(mockIssueInvoice.mock.calls[0][4].beforeNewLife).toBe(recordEndedLifeSequenceLine)
-    expect(mockAssertReturnable).not.toHaveBeenCalled()
-    expect(conn.commit).not.toHaveBeenCalled()
-    expect(conn.rollback).toHaveBeenCalled()
-  })
-
-  it('devolução de 1º faturamento (revived=false): o cinto deixa passar e o recomputo do saldo roda depois da nota', async () => {
-    const conn = openOrderConn()
-    mockGetConnection.mockResolvedValue(conn)
-    mockIssueInvoice.mockResolvedValue({ invoiceNumber: null, event: 1, revived: false })
     const stop = new Error('parada do teste: o recomputo do saldo devolvível rodou')
     mockAssertReturnable.mockRejectedValue(stop)
     await expect(persistInvoice('setes_setes', 1, returnParams(PLAN) as any)).rejects.toBe(stop)
     expect(mockAssertReturnable).toHaveBeenCalledTimes(1)
-    expect(mockIssueInvoice.mock.invocationCallOrder[0]).toBeLessThan(mockAssertReturnable.mock.invocationCallOrder[0])
+    expect(mockIssueInvoice).not.toHaveBeenCalled()
     expect(conn.commit).not.toHaveBeenCalled()
+    expect(conn.rollback).toHaveBeenCalled()
+  })
+
+  it('devolução com a nota revivida (NFE.E1.P11): não há mais erro do cinto; a porta do revive é a do P9', async () => {
+    const conn = openOrderConn()
+    mockGetConnection.mockResolvedValue(conn)
+    mockIssueInvoice.mockResolvedValue({ invoiceNumber: null, event: 3, revived: true })
+    mockAssertReturnable.mockResolvedValue(undefined)
+    const outcome = await persistInvoice('setes_setes', 1, returnParams(PLAN) as any).then(() => null, (e: Error) => e)
+    expect(String(outcome?.message ?? '')).not.toMatch(/REVIVIDA/)
+    expect(mockIssueInvoice).toHaveBeenCalledTimes(1)
+    expect(mockIssueInvoice.mock.calls[0][4].beforeNewLife).toBe(recordEndedLifeSequenceLine)
+    expect(mockAssertReturnable.mock.invocationCallOrder[0]).toBeLessThan(mockIssueInvoice.mock.invocationCallOrder[0])
   })
 
   it.each([
@@ -100,11 +101,11 @@ describe('NFE.E1.P9 — cinto: devolução com a nota revivida', () => {
     expect(conn.release).not.toHaveBeenCalled()
   })
 
-  it('venda (sem devolução) com a nota revivida: o cinto não se aplica (o refaturamento comum segue)', async () => {
+  it('venda (sem devolução) com a nota revivida: o refaturamento comum segue, sem recomputo de saldo', async () => {
     const conn = openOrderConn()
     mockGetConnection.mockResolvedValue(conn)
     mockIssueInvoice.mockResolvedValue({ invoiceNumber: null, event: 3, revived: true })
-    // depois da nota o fluxo segue (financeiro, comissão, ...): o que importa aqui é não ser o erro do cinto
+    // depois da nota o fluxo segue (financeiro, comissão, ...): o que importa aqui é não haver erro de devolução revivida
     const outcome = await persistInvoice('setes_setes', 1, returnParams(null) as any).then(() => null, (e: Error) => e)
     expect(String(outcome?.message ?? '')).not.toMatch(/REVIVIDA/)
     expect(mockAssertReturnable).not.toHaveBeenCalled()

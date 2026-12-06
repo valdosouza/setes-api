@@ -514,6 +514,20 @@ async function persistInvoiceOnce(
     // faturamento (antes só havia conferência com item de serviço, e só de id|kind|produto).
     await assertBillingInputsUnchanged(conn, s, institutionId, params.orderId, params.inputPrint)
 
+    // devolução de mercadoria (Q3/Q4): o saldo devolvível é REVALIDADO aqui dentro, sob lock do pedido ORIGINAL (o plano foi montado
+    // fora da transação — R2/HIGH dos gates); a âncora e os elos entram depois da nota (`persistReturn`, abaixo).
+    // INVARIANTE (gate adversarial 2026-08-24): o retrato REPEATABLE READ só pode abrir DEPOIS da trava da venda de origem — a 1ª
+    // leitura NÃO-locking da transação é a dos itens vivos do recomputo, logo depois do `FOR UPDATE` da venda, e então as SUMs. Um
+    // SELECT simples adicionado antes deste ponto congelaria o retrato antes da trava e reabriria a corrida (tudo acima é travante: o
+    // pedido, e a conferência do D-FAT1, `billing.input-print.ts`). Até o NFE.E1.P11 as parcelas (`resolveParcels`, leitura sem
+    // trava) vinham antes e a invariante não valia na devolução — gates do P11.
+    // NFE.E1.P11 (Q-P11-1, D-A36): a conta vem ANTES da nota — o evento E da vida nova faria os elos da vida morta da devolução
+    // reaberta voltarem a contar como vigentes (a `CURRENT_RETURN_SQL` lê o último evento da nota); aqui eles ainda não contam.
+    if (params.returnPlan) {
+      await assertReturnableInTx(
+        conn, schemaName, institutionId, params.orderId, params.returnPlan)
+    }
+
     // parcelas resolvidas SOB o lock do pedido (negociação não pode mudar por baixo)
     const parcels = await params.resolveParcels(conn)
 
@@ -547,16 +561,15 @@ async function persistInvoiceOnce(
     // OS), sob o lock do pedido e logo antes da nota — presunção do serviço travada (compartilhada), competência = a data
     // de emissão (D-IB64). Obrigatória e incompleta = 422 e a transação inteira desfaz. Ramo montado ANTES (o 422 do
     // código nacional — D-N2 — continua vindo primeiro).
-    // ⚠️ Conhecimento: as leituras do catálogo central aqui são NÃO travantes (D-IB70) — numa DEVOLUÇÃO elas viriam antes
-    // do recomputo do saldo devolvível (invariante do `assertReturnableInTx` abaixo); a devolução nasce só com itens de
+    // ⚠️ Conhecimento: as leituras do catálogo central aqui são NÃO travantes (D-IB70). A devolução nasce só com itens de
     // mercadoria P/M/C (`order-returns`: pré-carga pelo predicado da peça `@shared/product-kind`), por isso ela não tem
     // ramo de serviço nem passa por aqui.
     if (serviceItems.length > 0) {
-      // CINTO (gate socrático da IB-2): a devolução não tem ramo de serviço por construção de OUTRO módulo — se um dia
-      // tiver, as leituras não travantes do catálogo abaixo viriam antes do recomputo do saldo devolvível. Erro de
-      // programação, não regra de negócio: falha alto em vez de quebrar a invariante em silêncio.
+      // CINTO (gate socrático da IB-2): a devolução não tem ramo de serviço por construção de OUTRO módulo — serviço numa
+      // devolução é erro de programação, não regra de negócio: falha alto. (Até o NFE.E1.P11 o motivo era também a ordem: estas
+      // leituras viriam antes do recomputo do saldo devolvível; o recomputo subiu para antes da nota e esse motivo deixou de valer.)
       if (params.returnPlan) {
-        throw new Error(`Devolução ${params.orderId} com ramo de serviço — a invariante do saldo devolvível (assertReturnableInTx) não admite`)
+        throw new Error(`Devolução ${params.orderId} com ramo de serviço — a devolução só tem mercadoria (P/M/C)`)
       }
       // D-IB71 no 2º produtor (gate socrático da IB-2): os itens foram lidos FORA da transação (billing.service) — a releitura
       // SOB o lock do pedido é a do D-FAT1, no começo da transação (`assertBillingInputsUnchanged`, travante): nunca uma
@@ -585,12 +598,8 @@ async function persistInvoiceOnce(
       // NFE.E1.P9 (D-NE307): no refaturamento, o número que o fisco registrou na vida anterior vai para a tabela de controle
       beforeNewLife: recordEndedLifeSequenceLine,
     })
-    // CINTO (NFE.E1.P9, leitura 4 da ficha; molde do cinto da IB-2 acima): a devolução nunca é REVIVIDA — o cancelamento recusa
-    // nota de devolução e a âncora só nasce em pedido novo (outros módulos). Se um dia for, a cópia da vida anterior teria lido
-    // (sem trava) antes do recomputo do saldo devolvível abaixo. Erro de programação: falha alto e a transação inteira desfaz.
-    if (params.returnPlan && issued.revived) {
-      throw new Error(`Devolução ${params.orderId} com a nota REVIVIDA — a invariante do saldo devolvível (assertReturnableInTx) não admite`)
-    }
+    // NFE.E1.P11 (Q-P11-1): a devolução cancelada sem registro fiscal volta a aberta e REVIVE aqui — o cinto do NFE.E1.P9 que a
+    // recusava saiu: o saldo devolvível já foi conferido acima, antes do renascimento e da cópia da vida anterior (`beforeNewLife`).
     const invoiceNumber = issued.invoiceNumber
 
     // financeiro (decisões 25/29 — 3º produtor das MESMAS tabelas)
@@ -621,16 +630,9 @@ async function persistInvoiceOnce(
       )
     }
 
-    // devolução de mercadoria (Q3/Q4): o saldo devolvível é REVALIDADO
-    // aqui dentro, sob lock do pedido ORIGINAL (o plano foi montado fora
-    // da transação — R2/HIGH dos gates), e só então âncora + elos entram.
-    // INVARIANTE (gate adversarial 2026-08-24): as SUMs do recomputo
-    // precisam ser as PRIMEIRAS leituras NÃO-locking desta transação —
-    // um SELECT simples adicionado antes deste ponto congelaria o
-    // snapshot REPEATABLE READ antes do lock e reabriria a corrida.
+    // devolução de mercadoria (Q3/Q4): o saldo já foi revalidado acima (antes da nota — NFE.E1.P11); agora a âncora (viva) e os elos
+    // entram — na devolução reaberta os elos da vida morta RENASCEM por upsert (`persistReturn`)
     if (params.returnPlan) {
-      await assertReturnableInTx(
-        conn, schemaName, institutionId, params.orderId, params.returnPlan)
       await persistReturn(conn, schemaName, institutionId, params.orderId, params.returnPlan)
     }
 
