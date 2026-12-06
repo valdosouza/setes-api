@@ -457,8 +457,12 @@ describe('recordSequenceLine — o único escritor', () => {
     expect(await recordSequenceLine(db, S, line({ situation: 'A' }))).toMatchObject({ situation: 'C' })
   })
 
-  it('recusa a inutilizada (NFE.E1.P8), linha sem nota ou sem vida, e valor fora do domínio — antes de qualquer comando', async () => {
-    await expect(recordSequenceLine(db, S, line({ situation: 'I', invoiceId: null }))).rejects.toThrow(/NFE\.E1\.P8/)
+  it('recusa a inutilizada COM nota, vida, chave ou terminal (NFE.E1.P8), linha de nota sem nota ou sem vida, e valor fora do domínio — antes de qualquer comando', async () => {
+    const voided = { situation: 'I' as const, invoiceId: null, lifeEvent: null, accessKey: null, terminal: null }
+    await expect(recordSequenceLine(db, S, line({ ...voided, invoiceId: 10 }))).rejects.toThrow(/inutilizada não tem nota, vida, chave nem terminal/)
+    await expect(recordSequenceLine(db, S, line({ ...voided, lifeEvent: 1 }))).rejects.toThrow(/inutilizada não tem/)
+    await expect(recordSequenceLine(db, S, line({ ...voided, accessKey: accessKeyOf(1, 3138) }))).rejects.toThrow(/inutilizada não tem/)
+    await expect(recordSequenceLine(db, S, line({ ...voided, terminal: 0 }))).rejects.toThrow(/inutilizada não tem/)
     await expect(recordSequenceLine(db, S, line({ invoiceId: null }))).rejects.toThrow(/sem nota ou sem vida/)
     await expect(recordSequenceLine(db, S, line({ lifeEvent: null }))).rejects.toThrow(/sem nota ou sem vida/)
     await expect(recordSequenceLine(db, S, line({ model: '57' }))).rejects.toThrow(/modelo "57"/)

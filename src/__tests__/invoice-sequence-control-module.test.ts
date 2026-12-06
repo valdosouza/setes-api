@@ -17,6 +17,8 @@ jest.mock('../feature-flags/flag.service', () => ({ __esModule: true, isModuleEn
 jest.mock('../shared/fiscal-voice', () => ({
   __esModule: true, ...jest.requireActual('../shared/fiscal-voice'),
   readMerchandiseVoiceOfLife: jest.fn(), readServiceVoiceOfLife: jest.fn(async () => []),
+  // NFE.E1.P8: as faixas inutilizadas aceitas (padrão: nenhuma) — sem a simulação o leitor real cairia no banco simulado
+  readVoidedRangesOfAxis: jest.fn(async () => []),
 }))
 jest.mock('../shared/time-zone', () => ({
   __esModule: true, ...jest.requireActual('../shared/time-zone'), institutionZoneFor: jest.fn(async () => 'America/Sao_Paulo'),
@@ -112,7 +114,8 @@ describe('GET /api/invoice-sequence-control — a sequência', () => {
     expect(recheck).toBeGreaterThanOrEqual(0)
     expect([recheck < list, list < copy, copy < read]).toEqual([true, true, true])
     expect(read).toBe(db.log.length - 1)                       // a leitura é o ÚLTIMO comando
-    expect([db.opened, db.released]).toEqual([1, 1])           // só a transação da nota (a releitura sem cancelamento não abre nenhuma)
+    // a transação da nota e a da cópia das inutilizadas (NFE.E1.P8; a releitura sem cancelamento não abre nenhuma)
+    expect([db.opened, db.released]).toEqual([2, 2])
   })
 
   it('as notas sem número: só as vivas do modelo numerado na transmissão, das mais novas para as mais velhas, no máximo 200', async () => {
@@ -154,7 +157,7 @@ describe('GET /api/invoice-sequence-control — a sequência', () => {
   })
 })
 
-describe('GET /api/invoice-sequence-control — inutilizada (linha que o NFE.E1.P8 vai gravar)', () => {
+describe('GET /api/invoice-sequence-control — inutilizada (NFE.E1.P8)', () => {
   it('a linha I sai "voided", sem pedido e sem chave, e a releitura das autorizadas não a toca', async () => {
     db.lines.push({
       institutionId: 1, model: '55', serie: 1, environment: 'H', number: 3, situation: 'I', invoiceId: null, terminal: null,
@@ -165,6 +168,45 @@ describe('GET /api/invoice-sequence-control — inutilizada (linha que o NFE.E1.
       number: 3, situation: 'voided', orderId: null, accessKey: null, dtRecord: '2026-12-03 09:00:05', note: 'falha de numeração', pendingOrderId: null,
     })
     expect(voice).not.toHaveBeenCalled()
+    expect(db.writes()).toEqual([])
+  })
+
+  const voidedRanges = voicePort.readVoidedRangesOfAxis as jest.Mock
+  const accepted = (from: number, to = from, over: Record<string, unknown> = {}) => ({
+    institutionId: 1, id: 98, model: '55', serie: 1, numberFrom: from, numberTo: to, environment: 'H',
+    dhRecbto: '2026-11-30 14:02:11', protocol: '141260000753839', ...over,
+  })
+
+  it('D-NE309: abrir a consulta COPIA a faixa aceita do intervalo — o número sai "voided" com o protocolo, sem pedido ao lado', async () => {
+    voidedRanges.mockResolvedValueOnce([accepted(4)])
+    const res = await get()
+    expect(res.status).toBe(200)
+    expect(res.body.data[3]).toEqual({
+      number: 4, situation: 'voided', orderId: null, accessKey: null, dtRecord: '2026-11-30 11:02:11',
+      note: 'Protocolo Inutilização: 141260000753839', pendingOrderId: null,
+    })
+    expect(voidedRanges).toHaveBeenCalledWith(expect.anything(), { institutionId: 1, model: '55', serie: 1, environment: 'H' })
+    expect(db.lines.map(l => [l.number, l.situation, l.invoiceId])).toEqual([[4, 'I', null]])
+  })
+
+  it('S10: a cópia das inutilizadas roda DEPOIS das notas e ANTES da leitura, numa transação própria; a nota ganha a disputa e a faixa vira alarme', async () => {
+    invoice55(10)
+    voices['10:1'] = [tx({ invoiceId: 10, number: 4, lastKind: 'A', recorded: true })]
+    voidedRanges.mockResolvedValueOnce([accepted(3, 4)])
+    const res = await get()
+    expect(res.status).toBe(200)
+    expect(res.body.data.slice(2, 4).map((i: any) => [i.number, i.situation, i.orderId])).toEqual([[3, 'voided', null], [4, 'authorized', 10]])
+    const order = db.log.filter(t => /^(BEGIN|COMMIT)$/.test(t) || /^INSERT INTO/.test(t) || /number BETWEEN \? AND \? AND deleted = 'N' ORDER BY number$/.test(t))
+      .map(t => /^INSERT/.test(t) ? 'INSERT' : /BETWEEN/.test(t) ? 'READ' : t)
+    // nota (BEGIN, INSERT, COMMIT), depois a das inutilizadas (BEGIN, READ do intervalo, INSERT do 3, COMMIT), e só então a leitura da tela
+    expect(order).toEqual(['BEGIN', 'INSERT', 'COMMIT', 'BEGIN', 'READ', 'INSERT', 'COMMIT', 'READ'])
+    expect(logger.error).toHaveBeenCalledWith(expect.stringMatching(/faixa inutilizada aceita já tem linha de nota/), expect.objectContaining({ number: 4, situation: 'A' }))
+  })
+
+  it('banco fiscal ILEGÍVEL na leitura das faixas → 503 FISCAL_VOICE_UNAVAILABLE; a lista não sai e nada da faixa é gravado', async () => {
+    voidedRanges.mockRejectedValueOnce(new FiscalVoiceUnavailableError('SELECT command denied', 'REFVOZ10'))
+    const res = await get()
+    expect([res.status, res.body.code, res.body.ref]).toEqual([503, 'FISCAL_VOICE_UNAVAILABLE', 'REFVOZ10'])
     expect(db.writes()).toEqual([])
   })
 })
@@ -335,7 +377,7 @@ describe('GET /api/invoice-sequence-control — notas canceladas só no ERP com 
     expect(db.writes()).toEqual([])
     expect(db.lines).toEqual([])
     expect(db.invoices.get(11)!.number).toBeNull()
-    expect([db.opened, db.released]).toEqual([2, 2])          // uma transação por nota cancelada da lista
+    expect([db.opened, db.released]).toEqual([3, 3])          // uma transação por nota cancelada da lista e a das inutilizadas (NFE.E1.P8)
   })
 
   it('a lista das canceladas: só pedido VIVO e ABERTO, das mais novas para as mais velhas, até 200 — pelo pool, depois das vivas e antes da leitura', async () => {
