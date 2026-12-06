@@ -145,7 +145,8 @@ describe('nota (9) — famílias que o plano conhece × catálogo da biblioteca'
     }
     // (4) o 5.0.0 também publica em `fiscal-api/reading` os leitores das faixas retiradas e da habilitação (não são a voz, mas leem o
     // fiscal_api): só a porta `@shared/fiscal-voice` pode chamá-los (é o ÚNICO lugar que lê o fiscal_api) — hoje ninguém chama
-    const fiscalReaders = /\b(readWithdrawnRanges|assertWithdrawnRangesViewReadable|readIssuerView|assertIssuerViewReadable)\b/
+    // NFE.E1.P8: o núcleo 6.1.0 publica também o leitor das faixas inutilizadas ACEITAS — só a porta o chama (`readVoidedRangesOfAxis`)
+    const fiscalReaders = /\b(readWithdrawnRanges|assertWithdrawnRangesViewReadable|readIssuerView|assertIssuerViewReadable|readVoidedRanges|assertVoidedRangesViewReadable)\b/
     expect(files.filter(f => fiscalReaders.test(code(f)) && !rel(f).startsWith('shared/fiscal-voice/')).map(rel)).toEqual([])
   })
 })

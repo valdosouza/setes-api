@@ -1,8 +1,10 @@
 import {
   readFamilyTransmissions, readFamilyTransmissionsMany, assertFamilyViewsReadable, SERVICE_VOICE_READING,
-  invoiceRef, WEB_TERMINAL, MERCHANDISE_VOICE_READING,
+  invoiceRef, WEB_TERMINAL, MERCHANDISE_VOICE_READING, readVoidedRanges, assertVoidedRangesViewReadable, VOIDED_RANGES_VIEW,
 } from 'fiscal-api/reading'
-import type { ServiceTransmissionView, InvoiceLifeRef, ReadQueryable, MerchandiseTransmissionView } from 'fiscal-api/reading'
+import type {
+  ServiceTransmissionView, InvoiceLifeRef, ReadQueryable, MerchandiseTransmissionView, VoidedRange, WithdrawnRangeScope,
+} from 'fiscal-api/reading'
 import { HttpError } from '@shared/errors/http-error'
 import { ErrorCodes } from '@shared/errors/error-codes'
 import { newCrashRef, recordCrash } from '@shared/errors/crash.repository'
@@ -151,4 +153,38 @@ export async function assertFiscalVoiceReadable(q: ReadQueryable): Promise<strin
   const db = fiscalDbName()
   await assertFamilyViewsReadable(q, db, READ_FAMILIES)
   return `${db} — conferida(s): ${READ_FAMILIES.map(r => r.branch).join(', ')}`
+}
+
+/* ─────────────── faixas inutilizadas que o fisco ACEITOU (setes-api:NFE.E1.P8 — D-NE300, D-NE301, D-NE304, D-NE309) ─────────────── */
+
+/** O eixo de uma sequência de notas, como a peça do controle de sequência o tem (o modelo é conferido pelo leitor do núcleo). */
+export interface VoidedRangesAxis {
+  institutionId: number
+  model: string
+  serie: number
+  environment: 'H' | 'P'
+}
+
+/**
+ * As faixas inutilizadas que o fisco ACEITOU (102 ou 563) de UM eixo — a view `vw_invoice_number_voided` da nfe-api (`NFE-API#9`),
+ * pelo leitor do núcleo 6.1.0 (`readVoidedRanges`, fiscal-api:FAMILIA.E5.P9). A faixa pedida sem resposta ou rejeitada NÃO chega aqui
+ * (o filtro é da view — D-NE301). Fato da NOSSA numeração (D-NE161), fora de `READ_FAMILIES`. Mesma porta, mesmo alarme (`guarded`):
+ * banco fiscal ilegível ou linha que o mapa estrito recusa = 503 `FISCAL_VOICE_UNAVAILABLE`.
+ */
+export function readVoidedRangesOfAxis(q: ReadQueryable, axis: VoidedRangesAxis): Promise<VoidedRange[]> {
+  const scope = {
+    institutionId: axis.institutionId, model: axis.model as WithdrawnRangeScope['model'], serie: axis.serie, environment: axis.environment,
+  }
+  return guarded('faixas inutilizadas aceitas', axis.institutionId, () => readVoidedRanges(q, fiscalDbName(), scope))
+}
+
+/**
+ * Conferência do BOOT da leitura das faixas aceitas (`NFE-API#9`, S8 da ficha do NFE.E1.P8): sem a view, uma coluna ou o GRANT ao
+ * `setes_api`, o setes-api NÃO sobe — nunca 503 na 1ª consulta da sequência. Ordem de implantação: a migration 003 da nfe-api e a
+ * linha dela no `ops/grants.sql` ANTES do reinício do setes-api. Devolve o que conferiu, para o log.
+ */
+export async function assertVoidedRangesReadable(q: ReadQueryable): Promise<string> {
+  const db = fiscalDbName()
+  await assertVoidedRangesViewReadable(q, db)
+  return `${db}.${VOIDED_RANGES_VIEW} — conferida`
 }

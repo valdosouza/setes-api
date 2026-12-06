@@ -55,7 +55,7 @@ describe('NFE.E1.P3 — o 55 não é numerado no faturamento', () => {
     const billing = sourceFiles(path.join(SRC, 'modules', 'billing'))
     expect(billing.length).toBeGreaterThan(3)
     for (const f of [INVOICE, ...billing]) {
-      expect(`${rel(f)}: ${/number_void|readWithdrawnRanges|readIssuerView|establishment_issuer|last_number/i.test(code(f))}`)
+      expect(`${rel(f)}: ${/number_void|readWithdrawnRanges|readIssuerView|establishment_issuer|last_number|readVoidedRanges|syncVoidedNumbers/i.test(code(f))}`)
         .toBe(`${rel(f)}: false`)
     }
     expect(code(INVOICE)).not.toMatch(/environment/i)
