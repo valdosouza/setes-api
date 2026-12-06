@@ -178,6 +178,10 @@ router.put('/theme', adminGuard, async (req: Request, res: Response) => {
  * /api/core/menus:
  *   get:
  *     summary: Árvore módulos → interfaces → privilégios, filtrada pelo usuário
+ *     description: >
+ *       A tela vinculada a mais de um módulo do cliente vem em cada um deles, na posição do vínculo, com o mesmo `id`,
+ *       a mesma chave e os mesmos privilégios (MENU.E3.P1). Dentro do mesmo módulo ela vem uma vez só, e a tela que está
+ *       num módulo não volta no grupo padrão.
  *     tags: [Core]
  */
 router.get('/menus', async (req: Request, res: Response) => {

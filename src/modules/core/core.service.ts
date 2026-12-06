@@ -149,6 +149,9 @@ export interface MenuModule {
  * MESMA regra das guardas (o super tudo; o admin todo verbo registrado das telas contratadas; o regular o concedido; a delegável só pelo
  * verbo marcado pelo Super). Daqui só o ARRANJO: o super vê o catálogo central agrupado (inclusive o grupo Super); os demais, os módulos
  * do schema + as telas sem módulo por `group_default`, fora o grupo Super (D-PV55) — e, ao usuário da Setes, a delegável.
+ * MENU.E3.P1 (PM-39; template de menu, SETES-APP#26/#27): a tela vinculada a MAIS DE UM módulo do schema aparece em cada um, na posição
+ * do seu vínculo e com os mesmos botões (a tela é uma só no catálogo; o vínculo só guarda presença e posição). Dentro do mesmo módulo ela
+ * aparece uma vez, e a tela que está num módulo não volta no grupo padrão.
  */
 export async function getMenus(payload: InstitutionPayload): Promise<MenuModule[]> {
   const superUser = isSuper(payload)
@@ -171,9 +174,19 @@ export async function getMenus(payload: InstitutionPayload): Promise<MenuModule[
       ])
 
   const modules = new Map<string, MenuModule>()
-  const seen = new Set<number>()
+  const seen = new Set<number>()     // telas que já estão no menu, em qualquer lugar
+  const linked = new Set<string>()   // vínculos (módulo do cliente × tela) já postos
   const add = (row: MenuInterfaceRow) => {
-    if (!visible(row.interfaceId) || seen.has(row.interfaceId)) return
+    if (!visible(row.interfaceId)) return
+    if (row.moduleId !== null) {
+      // MENU.E3.P1: a tela vinculada a mais de um módulo do cliente entra em CADA um — uma vez por módulo
+      const link = `${row.moduleId}:${row.interfaceId}`
+      if (linked.has(link)) return
+      linked.add(link)
+    } else if (seen.has(row.interfaceId)) {
+      // grupo padrão (telas sem módulo, a delegável, o catálogo do super): só a tela que ainda não está em lugar nenhum do menu
+      return
+    }
     seen.add(row.interfaceId)
     const key = row.moduleId !== null ? `m:${row.moduleId}` : `g:${row.moduleDescription ?? 'Geral'}`
     if (!modules.has(key)) {
