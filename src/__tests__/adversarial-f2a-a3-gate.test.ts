@@ -345,10 +345,12 @@ describe('3 — GET /api/billing/:orderId/cancel-plan e /fiscal-effect (D-F115/D
     expect(conn.rollback).toHaveBeenCalledTimes(3); expect(conn.release).toHaveBeenCalledTimes(3); expect(conn.commit).not.toHaveBeenCalled()
   })
 
-  it('[RESISTIU] OS × venda × devolução: devolução → 409 do plano (nasce na tela de devoluções); fiscal-effect de nota sem voz → none', async () => {
-    const { conn } = planConn({ anchor: [{ 1: 1 }] }); getConn.mockResolvedValue(conn)
+  it('[RESISTIU] OS × venda × devolução: devolução sem voz → o plano consultivo diz cancelável (NFE.E1.P11 — antes 409), sem gravar; fiscal-effect de nota sem voz → none', async () => {
+    const { conn, writes } = planConn({ anchor: [{ 1: 1 }] }); getConn.mockResolvedValue(conn)
     const r = await plan(300)
-    expect([r.status, r.body.code]).toEqual([409, 'INVOICE_NOT_CANCELLABLE'])
+    expect(r.status).toBe(200)
+    expect(r.body.data).toMatchObject({ cancellable: true, blocks: [] })
+    expect(writes).toEqual([]); expect(conn.commit).not.toHaveBeenCalled()
     lifeRows = [{ invoiceId: 300, invoiceDeleted: 'N', lifeEvent: 4, lastEvent: 4, lastKind: 'E' }]
     expect((await effect(300)).body.data).toMatchObject({ effect: 'none', lifeEvent: 4 })
   })

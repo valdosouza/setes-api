@@ -131,7 +131,12 @@ router.post('/invoice', requirePrivilegeFor(PRIVILEGE_FATURAR, resolveFromBody),
  *       boletos abertos, estorna o recebimento dos cheques em custódia (exige
  *       caixa aberto — D16), compensa a comissão, soft-deleta financeiro,
  *       snapshots fiscais e a nota (número liberado — D4), grava o evento C
- *       e devolve o pedido a aberto (refaturável). Privilégio CANCELAR (7).
+ *       e devolve o pedido a aberto (refaturável). A nota de DEVOLUÇÃO segue a
+ *       mesma regra e a mesma barreira da NF-e (NFE.E1.P11): sem registro
+ *       fiscal a devolução volta a aberta; os elos por item ficam e o saldo
+ *       devolvível da venda de origem volta pela leitura (D-A36). Privilégio
+ *       CANCELAR (7) da interface do RAMO (orders, service-orders ou
+ *       order-returns).
  *     tags: [billing]
  *     security: [{ BearerAuth: [] }]
  *     requestBody:
