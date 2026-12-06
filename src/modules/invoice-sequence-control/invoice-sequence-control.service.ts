@@ -9,7 +9,7 @@ import { InstitutionPayload } from '@shared/types/express'
 import { institutionZoneFor, withZoneWall } from '@shared/time-zone'
 import {
   SequenceAxis, InvoiceSequenceSync, recheckAuthorizedLines, syncInvoiceSequence, readSequence, situationNameOf,
-  recordEndedLifeSequenceLine, EndedLifeSequenceLine, PendingNumber,
+  recordEndedLifeSequenceLine, EndedLifeSequenceLine, PendingNumber, syncVoidedNumbers, VoidedSync,
 } from '@shared/invoice-sequence-control'
 import { SequenceQueryDto } from './invoice-sequence-control.dto'
 import { SequenceItem } from './invoice-sequence-control.interface'
@@ -41,6 +41,29 @@ async function copyOne<T>(
 }
 
 /**
+ * NFE.E1.P8 (D-NE309, S10 da ficha): a cópia das inutilizadas aceitas do eixo e do intervalo pedidos, numa transação curta PRÓPRIA —
+ * o mesmo ciclo do `copyOne`, que pede o id de uma nota e não serve aqui. Deadlock reexecuta do zero.
+ */
+async function copyVoided(s: string, axis: SequenceAxis, from: number, to: number): Promise<VoidedSync> {
+  return withDeadlockRetry('cópia das inutilizadas (consulta da sequência)', { institutionId: axis.institutionId, from, to }, 3, async () => {
+    const conn = await pool.getConnection()
+    let broken = false
+    try {
+      await conn.beginTransaction()
+      const out = await syncVoidedNumbers(conn, s, axis, from, to)
+      await conn.commit()
+      return out
+    } catch (err) {
+      try { await conn.rollback() } catch { broken = true }
+      throw err
+    } finally {
+      if (broken) conn.destroy()
+      else conn.release()
+    }
+  })
+}
+
+/**
  * GET /api/invoice-sequence-control (NFE.E1.P6 — D-NE258, D-NE301, D-NE302). A sequência de notas de um eixo (modelo, série e
  * ambiente) num intervalo: um item por NÚMERO, com o que o fisco registrou — ou `missing` (faltando), que NÃO é gravado: é a ausência
  * da linha (RF-NFE-60).
@@ -54,6 +77,9 @@ async function copyOne<T>(
  *     e a trava é pulada). O número recusado ou sem resposta dela sai `missing` com o pedido ao lado; o fato registrado (autorizada,
  *     denegada, cancelada no fisco) ganha a linha — também o da vida encerrada antes do passo (S6). O número que uma nota VIVA já
  *     mostra não é trocado.
+ *  4. NFE.E1.P8 (D-NE309): copia as inutilizadas que o fisco ACEITOU do intervalo pedido — uma linha `I` por número ainda sem linha
+ *     (`syncVoidedNumbers`), numa transação própria e DEPOIS das notas (S10: na disputa por um número, a nota ganha a linha e a faixa
+ *     vira o alarme de conflito no log, sem derrubar a consulta).
  * É um GET que grava (S6 — custo aceito na ficha). Falha FECHADA: banco fiscal ilegível → 503 `FISCAL_VOICE_UNAVAILABLE`, e a lista
  * NÃO sai sem conferir (S12). Duas exceções por NOTA não derrubam a consulta: a nota que sumiu entre a lista e a trava (404) e a
  * nota cujo número já é de outro documento (409 `INVOICE_NUMBER_CONFLICT` — registrada no log como erro; a tela segue mostrando o
@@ -105,6 +131,9 @@ export async function fetchSequence(institution: InstitutionPayload, query: Sequ
     }
     notePending(out.pending, invoiceId)
   }
+
+  // NFE.E1.P8: as inutilizadas aceitas do intervalo (o conflito já foi alarmado no log pela cópia; a tela mostra a linha que existe)
+  await copyVoided(s, axis, query.from, query.to)
 
   const zone = await institutionZoneFor(schemaName, institutionId)
   return (await readSequence(pool, s, axis, query.from, query.to)).map(({ number, line }): SequenceItem => {
