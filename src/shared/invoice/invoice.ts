@@ -441,10 +441,12 @@ export async function issueInvoice(
   // é a anterior). Só quando o upsert REVIVEU a nota: no `INSERT … ON DUPLICATE KEY UPDATE` o resultado diz 1 linha afetada quando
   // insere, 2 quando atualiza uma linha que já existia (0 quando ela fica igual; 1 com a opção CLIENT_FOUND_ROWS, que o mysql2 liga
   // por padrão) — manual do MySQL/MariaDB. O revive dá 2 sempre: `deleted` passa de 'S' (cancelamento local) para 'N'. Com 1 (1º
-  // faturamento, devolução — que nunca é revivida) nada roda antes do evento E, como antes: nenhuma leitura sem trava antes da
-  // invariante do saldo devolvível (`billing.repository`). Comparação `=== 2`, nunca `!== 1`.
+  // faturamento) nada roda antes do evento E, como antes. A devolução REAPARECE revivida desde o NFE.E1.P11 (Q-P11-1: a cancelada sem
+  // registro fiscal volta a aberta): o recomputo travado do saldo devolvível já rodou antes desta nota (`billing.repository`), então a
+  // leitura sem trava da porta não reabre a corrida. Comparação `=== 2`, nunca `!== 1`.
   // ⚠️ Conhecimento negativo (gate adversarial, achado 2): a voz que a porta lê é leitura SEM trava e o retrato REPEATABLE READ do
-  // faturamento já abriu antes (a 1ª leitura sem trava é a das parcelas, sob a trava do PEDIDO); a nfe-api serializa pela trava da
+  // faturamento já abriu antes (a 1ª leitura sem trava é a das parcelas, sob a trava do PEDIDO — na devolução, a dos itens vivos do
+  // recomputo do saldo, depois da trava da venda de origem; NFE.E1.P11); a nfe-api serializa pela trava da
   // NOTA. Uma voz da vida anterior gravada nesse intervalo (conciliação → C, "A tardio" de uma R) não é vista: a linha fica A quando
   // o fisco já disse C (a releitura da consulta corrige) ou a vida fica sem linha. Aceito: janela de milissegundos, sem dado errado
   // gravado (a linha só nasce de fato registrado — D-NE301).

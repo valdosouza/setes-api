@@ -17,14 +17,15 @@ const sqlOnly = codeOnly(seed)
 const of = (k: string, privilege: string) => CONSUMED_PRIVILEGES.find(c => c.interface === k && c.privilege === privilege)
 
 describe('seed 83 — CONSULTAR em order-returns e o app na lista (NFE.E1.P10.T1)', () => {
-  it('o catálogo: order-returns × CONSULTAR existe SEM a marca de ausente e o where diz a API fiscal do ramo; o CANCELAR segue ausente (P11)', () => {
+  it('o catálogo: order-returns × CONSULTAR existe SEM a marca de ausente e o where diz a API fiscal do ramo; o CANCELAR também (P11)', () => {
     expect(of('order-returns', 'CONSULTAR')).toBeDefined()
     expect(of('order-returns', 'CONSULTAR')!.absentBy).toBeUndefined()
     expect(of('order-returns', 'CONSULTAR')!.where).toMatch(/^API fiscal do ramo: consultar a NF-e de devolução/)
-    expect(of('order-returns', 'CANCELAR')!.absentBy).toEqual(expect.any(String))
+    // NFE.E1.P11.T2: o CANCELAR da devolução passou a existir (seed 84 — privilege-cancel-seed.test.ts)
+    expect(of('order-returns', 'CANCELAR')!.absentBy).toBeUndefined()
   })
 
-  it('a lista diz que o app consome TRANSMITIR e CONSULTAR em orders e em order-returns; o CANCELAR de orders segue com o app', () => {
+  it('a lista diz que o app consome TRANSMITIR e CONSULTAR em orders e em order-returns; o CANCELAR só no pedido', () => {
     for (const k of ['orders', 'order-returns']) {
       for (const p of ['TRANSMITIR', 'CONSULTAR']) {
         expect([k, p, [...of(k, p)!.consumers].sort()]).toEqual([k, p, ['app', 'nfse']])
@@ -32,6 +33,8 @@ describe('seed 83 — CONSULTAR em order-returns e o app na lista (NFE.E1.P10.T1
       }
     }
     expect(of('orders', 'CANCELAR')!.consumers).toContain('app')
+    // NFE.E1.P11.T2: o CANCELAR da devolução existe, mas o app não o consome — a tela Devoluções sai com o Pedido de Ajuste
+    // (SETES-APP#35; Valdo 2026-12-06, Q-P11-2)
     expect(of('order-returns', 'CANCELAR')!.consumers).not.toContain('app')
   })
 

@@ -10,8 +10,8 @@ export type OrderInterfaceKey = 'service-orders' | 'order-returns' | 'orders'
  * específica, depois referenciado como opção na tela, e o código alinhado com o
  * privilégio atribuído à interface". A devolução tem interface própria
  * (`order-returns`, seed 54: FATURAR); quem só tem FATURAR em `orders` não
- * fatura devolução e vice-versa. CANCELAR em `order-returns` entra com a Onda 2
- * (ramo adjust no cancelamento) — hoje a devolução faturada não cancela.
+ * fatura devolução e vice-versa. O mesmo vale para o CANCELAR: a devolução
+ * faturada cancela no local com CANCELAR em `order-returns` (NFE.E1.P11, seed 84).
  *
  * D-F32 (F2a, etapa A2 — prompt_apis_fiscais_isoladas.md §22.9): a regra mora na VIEW de política
  * `vw_order_interface` (migration 065, colação fixa na 068) — a MESMA que a nfse-api lê; uma verdade só (antes:

@@ -36,9 +36,12 @@ import { readInvoiceFiscal, fiscalCancelBarriers, invoiceFiscalRecord, BranchCan
  *        - com registro fiscal: nota, ramos e snapshots FICAM (é o documento),
  *          pedido vira 'C' (cancelado, nunca refaturável), OS libera a competência.
  *
- * Fora daqui: estorno de título baixado (settlements — D2), cancelar
- * devolução (order-returns), ramo SEFAZ (fase de transmissão), estoque (D11),
- * privilégio/HTTP (módulo billing). O vínculo tb_order_item_tax_rule é do
+ * A nota de DEVOLUÇÃO (NFE.E1.P11) segue o MESMO caminho e a mesma barreira da NF-e (D-NE270); os elos por item NÃO são
+ * tocados — o saldo devolvível da venda de origem volta pela leitura da D-A36 (`CURRENT_RETURN_SQL`: o evento C tira a
+ * devolução da conta).
+ *
+ * Fora daqui: estorno de título baixado (settlements — D2), ramo SEFAZ (fase de transmissão), estoque (D11),
+ * privilégio/HTTP (módulo billing — o CANCELAR da devolução é o de `order-returns`). O vínculo tb_order_item_tax_rule é do
  * PEDIDO e NÃO se toca (parecer §3).
  */
 
@@ -154,23 +157,18 @@ export async function buildCancelPlan(
       undefined, 'INVOICE_NOT_CANCELLABLE')
   }
 
-  // H1 / Q-G1 (gate socrático 2026-09-09): nota de DEVOLUÇÃO faturada — a
-  // composição não conhece o ramo adjust (elos por item, saldo da venda de
-  // origem); Onda 1 RECUSA (assunção registrada; ramo adjust na Onda 2).
-  // D-A31 (HIGH da adversarial da Rodada 6): a âncora SOFT-DELETADA também
-  // conta — é devolução, viva ou não. Com o filtro `deleted = 'N'` a guarda
-  // sumia no estado que a própria D-A31 nomeia (âncora morta + ordem viva), o
-  // cancelamento passava e os elos `tb_order_item_return` ficavam vivos: a
-  // venda de origem perdia o saldo devolvível PARA SEMPRE.
-  const [anchor] = await conn.query<any[]>(
+  // NFE.E1.P11 (PM-38, Q-P11-1): a nota de DEVOLUÇÃO faturada cancela aqui, como a da venda — mesma barreira da NF-e (D-NE270,
+  // 2f abaixo) e mesmo destino (D3/D4/D5: sem registro fiscal a devolução volta a 'A' e refatura; com registro vira 'C'). Até o
+  // P11 esta guarda recusava (409, "Onda 2"). A âncora continua TRAVADA aqui (a ordem das travas não muda: pedido → nota →
+  // âncora → títulos; o D10 do cancelamento da VENDA trava a âncora antes do pedido da devolução — ordem inversa que já existia, e o
+  // deadlock possível sai pelo `withDeadlockRetry`; o D10 relido decide certo) e lida SEM o filtro `deleted` (D-A31: a âncora soft-deletada também é devolução — cancela igual; depois o
+  // refaturamento a recusa, `RETURN_ANCHOR_INCONSISTENT`). Os elos `tb_order_item_return` NÃO são tocados: o evento C tira a
+  // devolução da conta do saldo devolvível da venda de origem (D-A36, `CURRENT_RETURN_SQL`).
+  await conn.query<any[]>(
     `SELECT 1 FROM \`${s}\`.tb_order_stock_adjust_return
       WHERE id = ? AND tb_institution_id = ? AND terminal = 0 FOR UPDATE`,
     [orderId, institutionId]
   )
-  if (anchor.length > 0) {
-    throw new HttpError(409, 'Nota de devolução — o cancelamento nasce na tela de devoluções (fora desta onda)',
-      undefined, 'INVOICE_NOT_CANCELLABLE')
-  }
   const blocks: CancelBlock[] = []
 
   // Q-G3 (Valdo 2026-09-09: "a nota da OS deve ser cancelável"): ordem de
@@ -321,7 +319,11 @@ export async function buildCancelPlan(
     }
   }
 
-  // 2d. devoluções vigentes apontando para esta nota (Q-P7: qualquer status da ordem viva)
+  // 2d. devoluções vigentes apontando para esta nota: a ordem viva que não é 'C' (Q-P7; `status` aceita nulo, e o nulo barra como antes do
+  // NFE.E1.P11 — gates do P11) — a aberta, inclusive a REABERTA (cancelada sem
+  // registro fiscal, NFE.E1.P11), barra; a 'C' (cancelada com registro fiscal) não conta (D-A36). O status vem do JOIN travado (lido
+  // fresco); a `CURRENT_RETURN_SQL` não serve aqui (subconsulta na view leria o retrato antigo — regra 13 do §11 do PADROES_BANCO.md —
+  // e não barraria a reaberta, cuja nota tem o último evento 'C').
   const [returns] = await conn.query<any[]>(
     // `number` = o que a tela de Devoluções mostra (a.number) — subconsulta NÃO travante: a ordem dos locks (C1) não muda
     `SELECT r.id,
@@ -331,7 +333,7 @@ export async function buildCancelPlan(
        FROM \`${s}\`.tb_order_stock_adjust_return r
        JOIN \`${s}\`.tb_order o
          ON o.id = r.id AND o.tb_institution_id = r.tb_institution_id
-        AND o.terminal = r.terminal AND o.deleted = 'N'
+        AND o.terminal = r.terminal AND o.deleted = 'N' AND COALESCE(o.status, '') <> 'C'
       WHERE r.tb_institution_id = ? AND r.tb_order_id_ori = ? AND r.deleted = 'N'
       ORDER BY r.id FOR UPDATE`,
     [institutionId, orderId]

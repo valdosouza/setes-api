@@ -495,8 +495,9 @@ export async function removeItem(
   }
 }
 
-/** Cancela devolução ABERTA — ramo + âncora + backbone na mesma transação
- *  (devolução cancelada não tem elos, logo não suja o saldo derivado). */
+/** Cancela devolução ABERTA — ramo + âncora + backbone na mesma transação. A devolução que nunca faturou não tem elos; a
+ *  REABERTA (nota cancelada sem registro fiscal — NFE.E1.P11) tem os elos da vida morta, que não sujam o saldo derivado: a
+ *  ordem soft-deletada aqui (e, antes, o evento C da nota) os tira da conta (D-A36, `CURRENT_RETURN_SQL`). */
 export async function cancelReturn(
   orderId: number, schemaName: string, institutionId: number
 ): Promise<void> {

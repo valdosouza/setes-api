@@ -91,15 +91,13 @@ describe('cancelInvoice — travar', () => {
     await expect(cancelInvoice(conn as any, ...scope, { orderId: 100, reason: 'erro' }, lifeEnds()))
       .rejects.toMatchObject({ statusCode: 409, code: 'INVOICE_NOT_CANCELLABLE', message: expect.stringMatching(/origem/) })
   })
-  it('H1/Q-G1: nota de DEVOLUÇÃO faturada (ordem adjust com âncora) → 409 INVOICE_NOT_CANCELLABLE', async () => {
+  it('NFE.E1.P11 (antes H1/Q-G1, que recusava): nota de DEVOLUÇÃO faturada (ordem adjust com âncora) segue o plano como a da venda', async () => {
     const conn = fakeConn()
-    conn.query.mockResolvedValueOnce([[{ status: 'F' }]])
-      .mockResolvedValueOnce([[{ id: 6700, number: '9', serie: '1', model: '55', value: '30.00', status: '0' }]])
-      .mockResolvedValueOnce([[{ lifeEvent: 1, lastEvent: 1, lastKind: 'E' }]])
-      .mockResolvedValueOnce([[{ 1: 1 }]]) // âncora existe
-    await expect(cancelInvoice(conn as any, ...scope, { orderId: 6700, reason: 'erro' }, lifeEnds()))
-      .rejects.toMatchObject({ statusCode: 409, code: 'INVOICE_NOT_CANCELLABLE', message: expect.stringMatching(/devolu/) })
-    expect(conn.query).toHaveBeenCalledTimes(4) // parou antes de travar o financeiro
+    planQueries(conn, { invoice: [{ id: 6700, number: '9', serie: '1', model: '55', value: '30.00', status: '0' }], anchor: [{ 1: 1 }] })
+    const plan = await buildCancelPlan(conn as any, 'setes_setes', 1, 6700)
+    expect(plan.blocks).toEqual([])
+    expect(plan.fiscalRecord).toBe(false)
+    expect(conn.query).toHaveBeenCalledTimes(PLAN_QUERIES) // o plano inteiro (a âncora não recusa mais) — o caso todo: nfe-e1-p11-return-cancel
   })
   it('nota já cancelada (último evento C) → 409', async () => {
     const conn = fakeConn()
@@ -130,14 +128,15 @@ describe('buildCancelPlan — bloqueios num único código (Q-P4)', () => {
     expect(plan.commissionEntries).toEqual([])
   })
 
-  it('H-2 (adversarial R6): devolução com âncora SOFT-DELETADA e ordem viva NÃO cancela — a guarda lê a âncora morta também', async () => {
+  it('H-2 (adversarial R6) e NFE.E1.P11: a âncora é lida e TRAVADA sem o filtro `deleted` (D-A31) — a soft-deletada com a ordem viva cancela igual', async () => {
     const conn = fakeConn()
     planQueries(conn, { anchor: [{ 1: 1 }] })
-    await expect(buildCancelPlan(conn as any, 'setes_setes', 1, 7622))
-      .rejects.toMatchObject({ statusCode: 409, code: 'INVOICE_NOT_CANCELLABLE' })
+    const plan = await buildCancelPlan(conn as any, 'setes_setes', 1, 7622)
+    expect(plan.blocks).toEqual([])
     const anchorSql = String(conn.query.mock.calls[3][0])
     expect(anchorSql).toMatch(/tb_order_stock_adjust_return/)
     expect(anchorSql).not.toMatch(/deleted = 'N'/)
+    expect(anchorSql).toMatch(/FOR UPDATE/)
   })
 
   it('título baixado (D2), boleto liquidado (D9), cheque que TRANSITOU (D-G7a) e devolução (D10) → listados; o cheque não interfere, a BAIXA bloqueia', async () => {
