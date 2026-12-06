@@ -155,7 +155,8 @@ router.post('/invoice', requirePrivilegeFor(PRIVILEGE_FATURAR, resolveFromBody),
  *       500: { description: Erro interno }
  */
 // Q-G16/Q-G22: CANCELAR na interface do RAMO do pedido — ciclo de OS vivo →
-// `service-orders`, senão `orders` (orderId inválido cai em `orders`; o DTO recusa depois)
+// `service-orders`; âncora de devolução, mesmo soft-deletada (D-A31) → `order-returns`
+// (NFE.E1.P11); senão `orders` (orderId inválido cai em `orders`; o DTO recusa depois)
 router.post('/cancel', requirePrivilegeFor(PRIVILEGE_CANCELAR, resolveFromBody), controller.cancel)
 
 /**

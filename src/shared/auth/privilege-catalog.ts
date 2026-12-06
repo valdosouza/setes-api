@@ -178,10 +178,13 @@ export const CONSUMED_PRIVILEGES: readonly ConsumedPrivilege[] = Object.freeze([
   // ── Devolução (order-returns) ───────────────────────────────────────────────────────────────────────────────────────────
   { interface: 'order-returns', privilege: 'FATURAR', consumers: ['api', 'app'],
     where: `POST /api/billing/validate, /invoice (${BRANCH_WHERE}) · botão Faturar (order_return_page)` },
+  // NFE.E1.P11.T2 (PM-38; Q-NFE-P1-3 do setes-app — troca a A-PV12 no último par da devolução): a devolução faturada cancela no
+  // local com a barreira da NF-e da venda (D-NE270) — o par passa a EXISTIR no catálogo (seed 84, aplicado ANTES do app — D-PV9). O app
+  // NÃO consome o par: a tela Devoluções sai do menu quando o Pedido de Ajuste nascer (SETES-APP#35), e o privilégio da tela que sai é
+  // da ficha desse passo (Valdo 2026-12-06, Q-P11-2: "nao teremos tela de devlucao e sim pedido de ajuste de estoque").
   { interface: 'order-returns', privilege: 'CANCELAR', consumers: ['api', 'nfse'],
-    where: `POST /api/billing/cancel… · API da NFS-e: reconferir/cancelar (${BRANCH_WHERE})`,
-    absentBy: 'cancelar a devolução faturada é a Onda 2 do cancelamento (ramo adjust — billing.interface-resolver.ts); hoje o ' +
-      'plano bloqueia e a tela não tem o botão (§3 do prompt_privilegios_interfaces.md: "cancelar = Onda 2"; A-PV12)' },
+    where: 'POST /api/billing/cancel, /cancel-waiver, GET /:orderId/cancel-plan · API fiscal do ramo: cancelar a NF-e de devolução ' +
+      `(${BRANCH_WHERE})` },
   // NFE.E1.P4.T2 (D-E14, D-NE25 — troca a A-PV12 só neste par): a devolução é NF-e de mercadoria e o 1º release a transmite — o par
   // passa a EXISTIR no catálogo (seed 79, aplicado ANTES do app — D-PV9). Quem confere é a API fiscal do ramo, pela `vw_user_access`
   // (D-F13); a cerca enxerga hoje a guarda por ramo da API da NFS-e (a API da NF-e ainda não é varrida por ela).
