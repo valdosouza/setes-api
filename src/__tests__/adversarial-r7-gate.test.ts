@@ -97,14 +97,11 @@ describe('cerca por varredura — quem ESCREVE nas tabelas que o ERP Desktop ali
     expect(importers(/\bensureDefaultCategor(y|ies)\b/)).toEqual(['modules/institutions/institutions.repository.ts', 'shared/category-kind/index.ts'])
     // em CÓDIGO (não em comentário): nenhuma chamada/importação das peças da Rodada 6 sobrou
     expect(importers(/\b(hasActiveSyncKey|assertNoActiveSyncKey|webBornSince)\(|@shared\/sync-key|sync-write\.guard|ErrorCodes\.(SYNC_MANAGED_CATALOG|SYNC_KEY_WEB_ROWS)/)).toEqual([])
-    // a chave do sincronizador só é ESCRITA (SQL) pelo módulo institutions, que a administra — nunca por cadastro (D-PR47: é só autenticação).
-    // LEITURA fora dele: só a do main (D-IB104 — `readIbscbsAssessmentView` lê a PRESENÇA da chave para o aviso "emite pelo ERP Desktop"
-    // da tela do Estabelecimento); não decide dono do catálogo nem escrita de cadastro
-    expect(importers(/setes_central\.tb_sync_api_key/)).toEqual(['modules/institutions/institutions.repository.ts', 'shared/ibscbs-assessment/index.ts'])
-    const assessment = read(path.join(SRC, 'shared', 'ibscbs-assessment', 'index.ts'))
-    expect(assessment.match(/[^\n]*setes_central\.tb_sync_api_key[^\n]*/g)).toEqual([
-      expect.stringMatching(/^\s*"SELECT 1 AS ok FROM setes_central\.tb_sync_api_key WHERE tb_institution_id = \? AND deleted = 'N' LIMIT 1", \[institutionId\]\)$/),
-    ])
+    // a chave do sincronizador só é citada em SQL pelo módulo institutions, que a administra — nunca por cadastro (D-PR47; D-TM10 item 3:
+    // é só autenticação). Nenhuma LEITURA fora dele: o aviso "emite pelo ERP Desktop" da tela do Estabelecimento (D-IB104) lê a origem dos
+    // cadastros (`source_kind` = D, D-OI10 — setes-api:IBS.E6.P6), nunca a chave, que fica viva e bloqueada depois da troca D → W (D-PR73)
+    expect(importers(/setes_central\.tb_sync_api_key/)).toEqual(['modules/institutions/institutions.repository.ts'])
+    expect(read(path.join(SRC, 'shared', 'ibscbs-assessment', 'index.ts'))).not.toMatch(/tb_sync_api_key/)
   })
 })
 

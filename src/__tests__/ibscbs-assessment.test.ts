@@ -39,11 +39,17 @@ function fakeTxConn(opts: {
 }
 const sqlOf = (conn: { query: jest.Mock }) => conn.query.mock.calls.map(c => String(c[0]))
 
-/** O pool da PRÉ-CHECAGEM (sem trava): a última nota viva e o opSimpNac gravado. */
-function poolAnswers(a: { last?: string | null; simplesRegime?: string | null } = {}) {
-  pool.query.mockImplementation(async (sql: string) => /simples_regime/.test(sql)
-    ? [[{ simplesRegime: a.simplesRegime === undefined ? '3' : a.simplesRegime }]]
-    : [[{ last: a.last ?? null }]])
+/**
+ * O pool da PRÉ-CHECAGEM (sem trava): a última nota viva e o opSimpNac gravado. E o FATO da origem dos cadastros que a visão lê pela peça
+ * do dono do catálogo (`sourceKindOf` — D-IB104 × D-OI10): `kind` padrão 'W'; null = nenhuma linha viva da institution.
+ */
+function poolAnswers(a: { last?: string | null; simplesRegime?: string | null; kind?: string | null } = {}) {
+  pool.query.mockImplementation(async (sql: string) => {
+    if (/source_kind/.test(sql)) return [a.kind === null ? [] : [{ kind: a.kind ?? 'W' }]]
+    return /simples_regime/.test(sql)
+      ? [[{ simplesRegime: a.simplesRegime === undefined ? '3' : a.simplesRegime }]]
+      : [[{ last: a.last ?? null }]]
+  })
 }
 
 beforeEach(() => {
@@ -143,7 +149,7 @@ describe('ibscbsAssessmentAt — a opção que governa a data', () => {
 
 describe('readIbscbsAssessmentView — o que a tela mostra', () => {
   it('sem linha vigente: vale 1 (sem linha); a linha futura é editável e não suportada', async () => {
-    const q = { query: jest.fn(async (sql: string) => /tb_sync_api_key/.test(sql) ? [[]] : [[{ validFrom: '2027-01-01', assessment: '3' }]]) }
+    const q = { query: jest.fn().mockResolvedValue([[{ validFrom: '2027-01-01', assessment: '3' }]]) }
     const v = await readIbscbsAssessmentView('setes_acme', 7, q)
     expect(v).toEqual({
       today: '2026-11-01', lastInvoice: null, firstStart: '2026-11-01', simplesRegime: null, regularAllowed: false, desktopEmission: false,
@@ -399,18 +405,46 @@ describe('D-IB102 — só o optante do Simples ME/EPP (3) ou com opção pendent
       .rejects.toMatchObject({ code: 'IBSCBS_ASSESSMENT_NOT_FOUND' })
   })
 
-  it('D-IB104: a visão diz se o estabelecimento também emite pelo ERP Desktop (chave do sincronizador viva — ativa ou pausada)', async () => {
-    const q = (keys: unknown[]) => ({ query: jest.fn(async (sql: string, params: unknown[] = []) => {
-      if (/tb_sync_api_key/.test(sql)) {
-        expect(sql).toMatch(/tb_institution_id = \? AND deleted = 'N' LIMIT 1/)   // só a PRESENÇA; nunca lê a chave
-        expect(sql).not.toMatch(/api_key\b(?! WHERE)|establishment_code/)
-        expect(params).toEqual([7])
-        return [keys]
-      }
-      return [[]]
-    }) })
-    expect((await readIbscbsAssessmentView('setes_acme', 7, q([{ ok: 1 }]))).desktopEmission).toBe(true)
-    expect((await readIbscbsAssessmentView('setes_acme', 7, q([]))).desktopEmission).toBe(false)
+  // D-IB104 × D-OI10 (setes-api:IBS.E6.P6; prompt_fase_ibs_cbs §14.7, nota da janela de merge): "também emite pelo ERP Desktop" é o FATO
+  // da origem dos cadastros (`source_kind` = D — era L), lido pela peça do dono do catálogo; nunca a chave do sincronizador, que é só
+  // autenticação e fica VIVA e bloqueada depois da troca D → W (D-PR73). O `q` da visão responde UMA linha a qualquer SQL da chave: se a
+  // visão voltasse a ler a chave, os casos W avisariam.
+  const viewQ = () => ({ query: jest.fn(async (sql: string) => /tb_sync_api_key/.test(sql) ? [[{ ok: 1 }]] : [[]]) })
+  const keySqls = (m: jest.Mock) => m.mock.calls.map(c => String(c[0])).filter(s => /tb_sync_api_key/.test(s))
+  const noKeyQ = () => ({ query: jest.fn().mockResolvedValue([[]]) })   // nenhuma chave
+
+  it('D-IB104: origem D (o ERP Desktop é dono e também emite) → avisa, mesmo sem chave nenhuma', async () => {
+    poolAnswers({ kind: 'D' })
+    expect((await readIbscbsAssessmentView('setes_acme', 7, noKeyQ())).desktopEmission).toBe(true)
+  })
+
+  it('D-IB104: origem W (nativo web, sem chave por construção) → não avisa', async () => {
+    poolAnswers({ kind: 'W' })
+    expect((await readIbscbsAssessmentView('setes_acme', 7, noKeyQ())).desktopEmission).toBe(false)
+  })
+
+  it('D-IB104 × D-PR73: W depois da troca D → W, com a chave viva e bloqueada, NÃO avisa — a visão nunca consulta a chave', async () => {
+    poolAnswers({ kind: 'W' })
+    const q = viewQ()
+    expect((await readIbscbsAssessmentView('setes_acme', 7, q)).desktopEmission).toBe(false)
+    expect(keySqls(q.query)).toEqual([])
+    expect(keySqls(pool.query)).toEqual([])
+  })
+
+  it('D-IB104: sem linha viva da institution, ou letra fora de W/D (L/P de antes da 081) → não avisa (sourceKindOf = null)', async () => {
+    for (const kind of [null, 'L', 'P']) {
+      poolAnswers({ kind })
+      expect([kind, (await readIbscbsAssessmentView('setes_acme', 7, noKeyQ())).desktopEmission]).toEqual([kind, false])
+    }
+  })
+
+  it('D-IB104: o fato é lido pela institution do pedido, pela peça do dono do catálogo (só a coluna, linha viva)', async () => {
+    poolAnswers({ kind: 'D' })
+    await readIbscbsAssessmentView('setes_acme', 7, viewQ())
+    const reads = pool.query.mock.calls.filter(c => /source_kind/.test(String(c[0])))
+    expect(reads).toHaveLength(1)
+    expect(String(reads[0][0])).toMatch(/SELECT source_kind AS kind FROM setes_central\.tb_institution WHERE id = \? AND deleted = 'N'/)
+    expect(reads[0][1]).toEqual([7])
   })
 
   it('a visão diz à tela se o regular é admitido', async () => {
