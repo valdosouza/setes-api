@@ -1,0 +1,260 @@
+/// <reference types="jest" />
+// CAMPO.E10.P1 — o lado API do motor de campos vira biblioteca (D-CF6, D-CF10; PM-17; ficha
+// projetos/setes-api/SUBJECT/ENTIDADE_UNICA/ficha-campo-e10-p1-motor-de-campos-biblioteca.md).
+//
+// T2 — o salvar confere IGUAL antes e depois da extração: um ORÁCULO com a regra de hoje (cópia LITERAL de
+// `src/shared/field-config/field-config.service.ts` no `main` bdb1186, linhas :38-53, :65-67, :77-83 e :109-131) contra o adaptador
+// `@shared/field-config`, numa grade de casos. A única diferença aceita é a S4 da ficha do fiscal-api:CAMPOS.E1.P1 (aceita pelo Valdo em
+// 2026-12-02): nome herdado de `Object.prototype` conta como AUSENTE — fica na tabela própria do fim, com o comportamento de hoje e o da
+// biblioteca escritos lado a lado.
+import * as repo from '../shared/field-config/field-config.repository'
+import {
+  getResolvedFields, invalidateFieldConfig, assertClientRequired, fieldNameToCamel,
+} from '../shared/field-config/field-config.service'
+import { HttpError } from '../shared/errors/http-error'
+import { InstitutionPayload } from '../shared/types/express'
+
+jest.mock('../shared/field-config/field-config.repository')
+
+const mockCatalog   = repo.listCatalogFields    as jest.Mock
+const mockConfig    = repo.listFieldConfig      as jest.Mock
+const mockFindByKey = repo.findInterfaceIdByKey as jest.Mock
+
+const institution: InstitutionPayload = { institutionId: 7, userId: 1, role: 'admin', schemaName: 'setes_acme' }
+
+// ── ORÁCULO: a regra de hoje, cópia literal (só os nomes ganharam o prefixo `oracle`; tipos locais) ────────────────────────────────────
+interface OCatalog { fieldName: string; tableName: string | null; kind: string; required: 'S' | 'N' }
+interface OConfig { fieldName: string; fieldCaption: string | null; required: 'S' | 'N' | null; mask: string | null }
+interface OResolved {
+  fieldName: string; tableName: string | null; kind: string; requiredTech: 'S' | 'N'; required: 'S' | 'N'
+  caption: string | null; mask: string | null; customized: 'S' | 'N'
+}
+interface OFieldError { field: string; message: string }
+
+function oracleResolve(catalog: OCatalog[], config: OConfig[]): OResolved[] {          // service.ts :38-53
+  const configByField = new Map(config.map(c => [c.fieldName, c]))
+
+  const resolved: OResolved[] = catalog.map(cat => {
+    const custom = configByField.get(cat.fieldName)
+    return {
+      fieldName:    cat.fieldName,
+      tableName:    cat.tableName,
+      kind:         cat.kind,
+      requiredTech: cat.required,
+      // técnico 'S' é inegociável; no resto vale o aperto do cliente
+      required:     cat.required === 'S' ? 'S' : (custom?.required ?? 'N'),
+      caption:      custom?.fieldCaption ?? null,
+      mask:         custom?.mask ?? null,
+      customized:   custom ? 'S' : 'N',
+    }
+  })
+  return resolved
+}
+
+function oracleFieldNameToCamel(fieldName: string): string {                          // service.ts :65-67
+  return fieldName.replace(/_([a-z0-9])/g, (_, c: string) => c.toUpperCase())
+}
+
+function oracleValueAtPath(values: Record<string, unknown>, path: string): unknown {   // service.ts :77-83
+  return path.split('.').reduce<unknown>(
+    (acc, key) => (acc !== null && typeof acc === 'object'
+      ? (acc as Record<string, unknown>)[key] : undefined),
+    values)
+}
+
+function oracleAssert(                                                                // service.ts :109-131
+  interfaceId: number | null,
+  resolvedOf: () => OResolved[],
+  values: Record<string, unknown>,
+  payloadPaths: Readonly<Record<string, string>> = {},
+  onlyFields?: readonly string[],
+): void {
+  if (interfaceId === null) return
+
+  const fields = resolvedOf()
+  const missing: OFieldError[] = []
+  for (const field of fields) {
+    if (field.requiredTech === 'S' || field.required !== 'S') continue
+    if (onlyFields && !onlyFields.includes(field.fieldName)) continue
+    const path = payloadPaths[field.fieldName] ?? oracleFieldNameToCamel(field.fieldName)
+    const value = oracleValueAtPath(values, path)
+    if (value === undefined || value === null || String(value).trim() === '') {
+      missing.push({
+        field:   path,
+        message: 'Campo obrigatório (configuração do cliente)',
+      })
+    }
+  }
+  if (missing.length > 0) {
+    throw new HttpError(400, 'Campos obrigatórios não preenchidos', missing,
+      'REQUIRED_FIELDS')
+  }
+}
+
+// ── comparação ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+type Outcome = 'ok' | { status: number; message: string; fields: unknown; code: string | undefined } | { thrown: string }
+
+async function outcome(run: () => Promise<void> | void): Promise<Outcome> {
+  try { await run(); return 'ok' } catch (e) {
+    if (e instanceof HttpError) return { status: e.statusCode, message: e.message, fields: e.fields, code: e.code }
+    return { thrown: (e as Error).name }
+  }
+}
+
+// cada caso numa tela PRÓPRIA (chave e id distintos): o cache da chave não tem invalidação e o TTL é lido no import (service.ts :14, :69-76)
+let screenSeq = 0
+const idByKey = new Map<string, number | null>()
+const screenById = new Map<number, { catalog: OCatalog[]; config: OConfig[] }>()
+function newScreen(catalog: OCatalog[], config: OConfig[], hasCatalog = true): { key: string; id: number | null } {
+  screenSeq += 1
+  const key = `campo-e10-p1-tela-${screenSeq}`
+  const id = hasCatalog ? 9000 + screenSeq : null
+  idByKey.set(key, id)
+  if (id !== null) {
+    screenById.set(id, { catalog, config })
+    invalidateFieldConfig(institution.institutionId, id)
+  }
+  return { key, id }
+}
+
+function setAtPath(target: Record<string, unknown>, path: string, value: unknown): void {
+  const steps = path.split('.')
+  let at = target
+  for (const step of steps.slice(0, -1)) {
+    if (at[step] === null || typeof at[step] !== 'object') at[step] = {}
+    at = at[step] as Record<string, unknown>
+  }
+  at[steps[steps.length - 1]] = value
+}
+
+// ── a grade ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+const CATALOG: OCatalog[] = [
+  { fieldName: 'id',                    tableName: 'tb_x',        kind: 'Integer', required: 'S' },   // técnico: só o DTO confere
+  { fieldName: 'name',                  tableName: 'tb_x',        kind: 'String',  required: 'N' },
+  { fieldName: 'aliq_iss',              tableName: 'tb_x',        kind: 'Float',   required: 'N' },
+  { fieldName: 'tb_financial_plans_id', tableName: 'tb_x',        kind: 'Integer', required: 'N' },
+  { fieldName: 'classification_code',   tableName: 'tb_x_ibscbs', kind: 'String',  required: 'N' },
+  { fieldName: 'note',                  tableName: 'tb_x',        kind: 'String',  required: 'N' },   // não apertado
+]
+const ADJUST: OConfig[] = [
+  { fieldName: 'id',                    fieldCaption: null,  required: 'N',  mask: null },
+  { fieldName: 'name',                  fieldCaption: null,  required: 'S',  mask: null },
+  { fieldName: 'aliq_iss',              fieldCaption: null,  required: 'S',  mask: '#,##' },
+  { fieldName: 'tb_financial_plans_id', fieldCaption: null,  required: 'S',  mask: null },
+  { fieldName: 'classification_code',   fieldCaption: 'cClassTrib', required: 'S', mask: null },
+  { fieldName: 'note',                  fieldCaption: 'Obs', required: null, mask: null },
+]
+const PATHS: ReadonlyArray<Readonly<Record<string, string>>> = [
+  {},
+  { tb_financial_plans_id: 'financialPlansId' },
+  { classification_code: 'ibscbs.classificationCode' },
+  { tb_financial_plans_id: 'financialPlansId', classification_code: 'ibscbs.classificationCode', name: 'name' },
+]
+const SAMPLES: readonly unknown[] = [undefined, null, '', '  ', '\t\n', 0, false, NaN, {}, [], 'x', ' a ', 1, -1, true]
+const ONLY: ReadonlyArray<readonly string[] | undefined> = [
+  undefined, [], ['name'], ['aliq_iss', 'classification_code'], ['id', 'note'], ['tb_financial_plans_id', 'name', 'aliq_iss'],
+]
+
+function payloadsFor(paths: Readonly<Record<string, string>>): Array<{ label: string; values: Record<string, unknown> }> {
+  const pathOf = (f: string): string => paths[f] ?? oracleFieldNameToCamel(f)
+  const out: Array<{ label: string; values: Record<string, unknown> }> = [{ label: 'payload vazio', values: {} }]
+  for (const v of SAMPLES) {
+    const values: Record<string, unknown> = {}
+    for (const c of CATALOG) setAtPath(values, pathOf(c.fieldName), v)
+    out.push({ label: `todos = ${String(JSON.stringify(v))}`, values })
+  }
+  // só o nome preenchido; degrau do caminho ausente, nulo, texto e objeto vazio
+  out.push({ label: 'só o nome', values: { name: 'Fulano' } })
+  out.push({ label: 'degrau nulo', values: { name: 'a', aliqIss: 1, financialPlansId: 2, tbFinancialPlansId: 2, ibscbs: null } })
+  out.push({ label: 'degrau texto', values: { name: 'a', aliqIss: 1, financialPlansId: 2, tbFinancialPlansId: 2, ibscbs: 'texto' } })
+  out.push({ label: 'degrau vazio', values: { name: 'a', aliqIss: 1, financialPlansId: 2, tbFinancialPlansId: 2, ibscbs: {} } })
+  return out
+}
+
+beforeEach(() => {
+  mockCatalog.mockReset()
+  mockConfig.mockReset()
+  mockFindByKey.mockReset()
+  mockFindByKey.mockImplementation(async (k: string) => idByKey.get(k) ?? null)
+  mockCatalog.mockImplementation(async (iid: number) => screenById.get(iid)?.catalog ?? [])
+  mockConfig.mockImplementation(async (_s: string, _inst: number, iid: number) => screenById.get(iid)?.config ?? [])
+})
+
+describe('CAMPO.E10.P1 · T2 — getResolvedFields responde igual ao oráculo (catálogo × ajuste do cliente)', () => {
+  const cases: Array<{ name: string; catalog: OCatalog[]; config: OConfig[] }> = [
+    { name: 'catálogo vazio', catalog: [], config: [] },
+    { name: 'catálogo sem ajuste', catalog: CATALOG, config: [] },
+    { name: 'a grade inteira (técnico S com ajuste N, ajuste null, legenda e máscara)', catalog: CATALOG, config: ADJUST },
+    { name: 'ajuste fora do catálogo não entra', catalog: CATALOG.slice(0, 2),
+      config: [{ fieldName: 'fantasma', fieldCaption: 'X', required: 'S', mask: '#' }, ...ADJUST] },
+    { name: 'ajuste repetido do mesmo campo: vale o último', catalog: CATALOG,
+      config: [{ fieldName: 'name', fieldCaption: 'A', required: 'S', mask: null }, { fieldName: 'name', fieldCaption: 'B', required: 'N', mask: '##' }] },
+    { name: 'técnico S com ajuste de legenda e required null', catalog: CATALOG,
+      config: [{ fieldName: 'id', fieldCaption: 'Código', required: null, mask: '###' }] },
+    { name: 'a ordem é a do catálogo', catalog: [...CATALOG].reverse(), config: [...ADJUST].reverse() },
+  ]
+  it.each(cases)('$name', async ({ catalog, config }) => {
+    const { id } = newScreen(catalog, config)
+    const got = await getResolvedFields(institution.schemaName, institution.institutionId, id as number)
+    expect(got).toEqual(oracleResolve(catalog, config))
+  })
+})
+
+describe('CAMPO.E10.P1 · T2 — assertClientRequired responde igual ao oráculo (a grade do salvar)', () => {
+  it('caminhos × valores × onlyFields: o mesmo desfecho (ok, ou 400 com a mesma mensagem, `fields[]` e código)', async () => {
+    let compared = 0
+    let refusedCount = 0
+    for (const paths of PATHS) {
+      for (const { label, values } of payloadsFor(paths)) {
+        for (const only of ONLY) {
+          const { key, id } = newScreen(CATALOG, ADJUST)
+          const got = await outcome(() => assertClientRequired(institution, key, values, paths, only))
+          const want = await outcome(() => oracleAssert(id, () => oracleResolve(CATALOG, ADJUST), values, paths, only))
+          expect({ paths, label, only, got }).toEqual({ paths, label, only, got: want })
+          compared += 1
+          if (want !== 'ok') refusedCount += 1
+        }
+      }
+    }
+    expect(compared).toBe(PATHS.length * (SAMPLES.length + 5) * ONLY.length)
+    expect(refusedCount).toBeGreaterThan(0)                    // a grade exercita a recusa, não só o "ok"
+    expect(refusedCount).toBeLessThan(compared)
+  })
+
+  it('tela sem catálogo: nada a conferir, e o catálogo nem é lido', async () => {
+    const { key, id } = newScreen(CATALOG, ADJUST, false)
+    expect(await outcome(() => assertClientRequired(institution, key, {}))).toBe('ok')
+    expect(await outcome(() => oracleAssert(id, () => oracleResolve(CATALOG, ADJUST), {}))).toBe('ok')
+    expect(mockCatalog).not.toHaveBeenCalled()
+  })
+
+  it('fieldNameToCamel responde igual ao oráculo', () => {
+    for (const f of ['tb_country_id', 'name', 'aliq_iss', 'a_1b', 'x__y', '_lead', 'trail_', 'ABC_def', 'a_b_c', 'tb_x_ibscbs', ''])
+      expect([f, fieldNameToCamel(f)]).toEqual([f, oracleFieldNameToCamel(f)])
+  })
+})
+
+// ── S4 (aceita em 2026-12-02): nome herdado de Object.prototype ─────────────────────────────────────────────────────────────────────
+// Hoje: `value_of` → `valueOf` acha a função herdada e conta como PREENCHIDO; `payloadPaths['constructor']` devolve a função `Object` e o
+// `split` quebra (TypeError). Na biblioteca: só propriedade PRÓPRIA — o herdado é AUSENTE (400 com o campo). Nenhum catálogo real tem esses
+// nomes (S-D da ficha). O ADAPTADOR responde como `S4_SERVICE` diz; o oráculo segue a regra de hoje.
+const S4_SERVICE: 'today' | 'library' = 'today'
+const REQUIRED_400 = (field: string): Outcome => ({
+  status: 400, message: 'Campos obrigatórios não preenchidos', code: 'REQUIRED_FIELDS',
+  fields: [{ field, message: 'Campo obrigatório (configuração do cliente)' }],
+})
+const S4_CASES: Array<{ name: string; column: string; today: Outcome; library: Outcome }> = [
+  { name: 'coluna value_of (valueOf herdado)',  column: 'value_of',    today: 'ok', library: REQUIRED_400('valueOf') },
+  { name: 'coluna to_string (toString herdado)', column: 'to_string',   today: 'ok', library: REQUIRED_400('toString') },
+  { name: 'coluna constructor (payloadPaths herdado)', column: 'constructor', today: { thrown: 'TypeError' }, library: REQUIRED_400('constructor') },
+]
+
+describe(`CAMPO.E10.P1 · S4 — nome herdado de Object.prototype (o adaptador responde como "${S4_SERVICE}")`, () => {
+  it.each(S4_CASES)('$name', async ({ column, today, library }) => {
+    const catalog: OCatalog[] = [{ fieldName: column, tableName: 'tb_x', kind: 'String', required: 'N' }]
+    const config: OConfig[] = [{ fieldName: column, fieldCaption: null, required: 'S', mask: null }]
+    const { key, id } = newScreen(catalog, config)
+    expect(await outcome(() => oracleAssert(id, () => oracleResolve(catalog, config), {}))).toEqual(today)
+    expect(await outcome(() => assertClientRequired(institution, key, {}))).toEqual(S4_SERVICE === 'today' ? today : library)
+  })
+})
