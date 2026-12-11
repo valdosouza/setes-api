@@ -1,14 +1,16 @@
 import { InstitutionPayload } from '@shared/types/express'
-import { HttpError, FieldError } from '@shared/errors/http-error'
+import { HttpError } from '@shared/errors/http-error'
+import { resolveFields, missingClientRequired } from 'fiscal-api/fields'
 import {
   listCatalogFields, listFieldConfig, findInterfaceIdByKey,
 } from './field-config.repository'
 import { ResolvedField } from './field-config.types'
 
 /**
- * Config RESOLVIDA de campos por interface (decisão 7: custom → catálogo)
- * com cache TTL em memória (molde do flag.service) — consultada na montagem
- * de TODA tela e na validação de obrigatoriedade comercial (decisão 2).
+ * ADAPTADOR FINO do motor de campos (CAMPO.E10.P1 — D-CF6, D-CF10, PM-17): a regra PURA (catálogo × ajuste do cliente, decisão 7, e a
+ * obrigatoriedade comercial no salvar, decisões 1 e 2) é a biblioteca `fiscal-api/fields`; aqui ficam só a leitura (repositório), o cache
+ * TTL em memória das telas resolvidas e da busca da tela pela chave (molde do flag.service) e o erro HTTP 400 `REQUIRED_FIELDS`. Na A2
+ * (`auth-api:AUTH.E2.P4`) a peça passa a `auth-api/fields` sem mudar a forma e este adaptador troca só o import (D-CF10).
  */
 
 const TTL_MS = Number(process.env.FIELD_CONFIG_CACHE_TTL_MS ?? 60_000)
@@ -23,7 +25,7 @@ function cacheKey(institutionId: number, interfaceId: number): string {
   return `${institutionId}:${interfaceId}`
 }
 
-/** Merge catálogo × especialização (regra da decisão 2: cliente só aperta). */
+/** Catálogo × especialização do cliente (regra da decisão 2: cliente só aperta) — a regra é a da biblioteca; aqui, leitura e cache. */
 export async function getResolvedFields(
   schemaName: string, institutionId: number, interfaceId: number
 ): Promise<ResolvedField[]> {
@@ -35,22 +37,7 @@ export async function getResolvedFields(
     listCatalogFields(interfaceId),
     listFieldConfig(schemaName, institutionId, interfaceId),
   ])
-  const configByField = new Map(config.map(c => [c.fieldName, c]))
-
-  const resolved: ResolvedField[] = catalog.map(cat => {
-    const custom = configByField.get(cat.fieldName)
-    return {
-      fieldName:    cat.fieldName,
-      tableName:    cat.tableName,
-      kind:         cat.kind,
-      requiredTech: cat.required,
-      // técnico 'S' é inegociável; no resto vale o aperto do cliente
-      required:     cat.required === 'S' ? 'S' : (custom?.required ?? 'N'),
-      caption:      custom?.fieldCaption ?? null,
-      mask:         custom?.mask ?? null,
-      customized:   custom ? 'S' : 'N',
-    }
-  })
+  const resolved = resolveFields(catalog, config)
 
   cache.set(key, { expires: Date.now() + TTL_MS, data: resolved })
   return resolved
@@ -61,10 +48,8 @@ export function invalidateFieldConfig(institutionId: number, interfaceId: number
   cache.delete(cacheKey(institutionId, interfaceId))
 }
 
-/** snake_case da coluna → camelCase do payload (contrato JSON da casa). */
-export function fieldNameToCamel(fieldName: string): string {
-  return fieldName.replace(/_([a-z0-9])/g, (_, c: string) => c.toUpperCase())
-}
+/** snake_case da coluna → camelCase do payload (contrato JSON da casa) — a da biblioteca. */
+export { fieldNameToCamel } from 'fiscal-api/fields'
 
 async function findInterfaceIdByKeyCached(moduleKey: string): Promise<number | null> {
   const hit = interfaceKeyCache.get(moduleKey)
@@ -74,19 +59,13 @@ async function findInterfaceIdByKeyCached(moduleKey: string): Promise<number | n
   return id
 }
 
-/** Valor no payload por caminho com ponto ('ibscbs.classificationCode'). */
-function valueAtPath(values: Record<string, unknown>, path: string): unknown {
-  return path.split('.').reduce<unknown>(
-    (acc, key) => (acc !== null && typeof acc === 'object'
-      ? (acc as Record<string, unknown>)[key] : undefined),
-    values)
-}
-
 /**
  * Obrigatoriedade COMERCIAL no salvar (decisões 1 e 2): valida apenas os
  * campos que o CLIENTE apertou (requiredTech='N' e required efetivo='S') —
  * o baseline técnico já é coberto pelo DTO Zod do módulo. Erro por campo
- * em camelCase (decisão 20). Módulo sem catálogo: nada a validar.
+ * em camelCase (decisão 20). Módulo sem catálogo: nada a validar. A regra é
+ * `missingClientRequired` da biblioteca (só propriedade PRÓPRIA do payload —
+ * S4 da ficha do fiscal-api:CAMPOS.E1.P1); aqui, a tela pela chave e o 400.
  *
  * `payloadPaths`: o nome da coluna do catálogo nem sempre é a chave do DTO
  * (`tb_financial_plans_id` × `financialPlansId`; peça 1:1 aninhada
@@ -112,19 +91,7 @@ export async function assertClientRequired(
   const fields = await getResolvedFields(
     institution.schemaName, institution.institutionId, interfaceId
   )
-  const missing: FieldError[] = []
-  for (const field of fields) {
-    if (field.requiredTech === 'S' || field.required !== 'S') continue
-    if (onlyFields && !onlyFields.includes(field.fieldName)) continue
-    const path = payloadPaths[field.fieldName] ?? fieldNameToCamel(field.fieldName)
-    const value = valueAtPath(values, path)
-    if (value === undefined || value === null || String(value).trim() === '') {
-      missing.push({
-        field:   path,
-        message: 'Campo obrigatório (configuração do cliente)',
-      })
-    }
-  }
+  const missing = missingClientRequired(fields, values, payloadPaths, onlyFields)
   if (missing.length > 0) {
     throw new HttpError(400, 'Campos obrigatórios não preenchidos', missing,
       'REQUIRED_FIELDS')

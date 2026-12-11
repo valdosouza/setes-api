@@ -125,6 +125,9 @@ src/
 │   │                        # (PROD.E11.P1 — ERP-DESKTOP-SINCRONIZADOR#8, D-PR79/D-PR80). Lista, guardas e o predicado
 │   │                        # SQL merchandiseKindSql() saem do MESMO array; CHECK binário ck_product_kind (migration 087)
 │   │                        # conferido no boot (assertProductKindChecks). Peça pura (não importa outra peça)
+│   ├── field-config/        # adaptador FINO do motor de campos (CAMPO.E10.P1 — D-CF6/D-CF10): a regra pura (catálogo × ajuste do
+│   │                        # cliente e a conferência do salvar) é a biblioteca `fiscal-api/fields`; aqui só a leitura, o cache
+│   │                        # TTL e o 400 REQUIRED_FIELDS. Na A2 vira `auth-api/fields` (troca só o import)
 │   ├── errors/http-error.ts # Custom HTTP error class
 │   ├── http/controller-utils.ts # handleError + parseId (todo controller usa)
 │   ├── logger/logger.ts     # Simple console logger with timestamps

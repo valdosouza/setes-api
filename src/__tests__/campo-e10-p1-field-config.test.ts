@@ -13,8 +13,17 @@ import {
 } from '../shared/field-config/field-config.service'
 import { HttpError } from '../shared/errors/http-error'
 import { InstitutionPayload } from '../shared/types/express'
+import * as barrel from '../shared/field-config'
+import * as fieldsLib from 'fiscal-api/fields'
+import fs from 'fs'
+import path from 'path'
 
 jest.mock('../shared/field-config/field-config.repository')
+// T1: a biblioteca real, com espiões que repassam (a grade da T2 segue comparando o comportamento real)
+jest.mock('fiscal-api/fields', () => {
+  const actual = jest.requireActual('fiscal-api/fields')
+  return { ...actual, resolveFields: jest.fn(actual.resolveFields), missingClientRequired: jest.fn(actual.missingClientRequired) }
+})
 
 const mockCatalog   = repo.listCatalogFields    as jest.Mock
 const mockConfig    = repo.listFieldConfig      as jest.Mock
@@ -238,7 +247,7 @@ describe('CAMPO.E10.P1 · T2 — assertClientRequired responde igual ao oráculo
 // Hoje: `value_of` → `valueOf` acha a função herdada e conta como PREENCHIDO; `payloadPaths['constructor']` devolve a função `Object` e o
 // `split` quebra (TypeError). Na biblioteca: só propriedade PRÓPRIA — o herdado é AUSENTE (400 com o campo). Nenhum catálogo real tem esses
 // nomes (S-D da ficha). O ADAPTADOR responde como `S4_SERVICE` diz; o oráculo segue a regra de hoje.
-const S4_SERVICE: 'today' | 'library' = 'today'
+const S4_SERVICE = 'library' as 'today' | 'library'   // mudança 3: a biblioteca (era 'today' na mudança 2)
 const REQUIRED_400 = (field: string): Outcome => ({
   status: 400, message: 'Campos obrigatórios não preenchidos', code: 'REQUIRED_FIELDS',
   fields: [{ field, message: 'Campo obrigatório (configuração do cliente)' }],
@@ -256,5 +265,44 @@ describe(`CAMPO.E10.P1 · S4 — nome herdado de Object.prototype (o adaptador r
     const { key, id } = newScreen(catalog, config)
     expect(await outcome(() => oracleAssert(id, () => oracleResolve(catalog, config), {}))).toEqual(today)
     expect(await outcome(() => assertClientRequired(institution, key, {}))).toEqual(S4_SERVICE === 'today' ? today : library)
+  })
+})
+
+// ── T1 — o adaptador DELEGA à biblioteca `fiscal-api/fields` (mudança 3 da ficha) ───────────────────────────────────────────────────────
+describe('CAMPO.E10.P1 · T1 — `@shared/field-config` é adaptador fino sobre `fiscal-api/fields`', () => {
+  const servicePath = path.join(__dirname, '..', 'shared', 'field-config', 'field-config.service.ts')
+  const typesPath = path.join(__dirname, '..', 'shared', 'field-config', 'field-config.types.ts')
+
+  it('(a) o fonte importa a regra da biblioteca e não guarda cópia dela (nem dos tipos)', () => {
+    const src = fs.readFileSync(servicePath, 'utf8')
+    expect(src).toContain("import { resolveFields, missingClientRequired } from 'fiscal-api/fields'")
+    expect(src).toContain("export { fieldNameToCamel } from 'fiscal-api/fields'")
+    for (const copy of ['configByField', 'function valueAtPath', 'String(value).trim()', '.replace(/_([a-z0-9])/g', "'Campo obrigatório (configuração do cliente)'"])
+      expect([copy, src.includes(copy)]).toEqual([copy, false])
+    const types = fs.readFileSync(typesPath, 'utf8')
+    expect(types).toContain("export type { CatalogFieldRow, FieldConfigRow, ResolvedField } from 'fiscal-api/fields'")
+    expect(types).not.toMatch(/\binterface\s+\w+/)
+  })
+
+  it('(b) getResolvedFields chama resolveFields com as linhas lidas; assertClientRequired chama missingClientRequired com os quatro argumentos', async () => {
+    const resolveSpy = fieldsLib.resolveFields as jest.Mock
+    const missingSpy = fieldsLib.missingClientRequired as jest.Mock
+    resolveSpy.mockClear()
+    missingSpy.mockClear()
+    const { key } = newScreen(CATALOG, ADJUST)
+    const values = { name: 'Fulano', ibscbs: {} }
+    const paths = { classification_code: 'ibscbs.classificationCode' }
+    const only = ['name', 'classification_code']
+    const got = await outcome(() => assertClientRequired(institution, key, values, paths, only))
+    expect(resolveSpy).toHaveBeenCalledTimes(1)
+    expect(resolveSpy).toHaveBeenCalledWith(CATALOG, ADJUST)
+    expect(missingSpy).toHaveBeenCalledTimes(1)
+    expect(missingSpy).toHaveBeenCalledWith(resolveSpy.mock.results[0].value, values, paths, only)
+    expect(got).toEqual(REQUIRED_400('ibscbs.classificationCode'))
+  })
+
+  it('(c) fieldNameToCamel do barrel é a função da biblioteca; a mensagem por campo é CLIENT_REQUIRED_MESSAGE', () => {
+    expect(barrel.fieldNameToCamel).toBe(fieldsLib.fieldNameToCamel)
+    expect(fieldsLib.CLIENT_REQUIRED_MESSAGE).toBe('Campo obrigatório (configuração do cliente)')
   })
 })
