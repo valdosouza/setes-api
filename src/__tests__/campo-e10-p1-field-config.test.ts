@@ -3,10 +3,11 @@
 // projetos/setes-api/SUBJECT/ENTIDADE_UNICA/ficha-campo-e10-p1-motor-de-campos-biblioteca.md).
 //
 // T2 — o salvar confere IGUAL antes e depois da extração: um ORÁCULO com a regra de hoje (cópia LITERAL de
-// `src/shared/field-config/field-config.service.ts` no `main` bdb1186, linhas :38-53, :65-67, :77-83 e :109-131) contra o adaptador
-// `@shared/field-config`, numa grade de casos. A única diferença aceita é a S4 da ficha do fiscal-api:CAMPOS.E1.P1 (aceita pelo Valdo em
-// 2026-12-02): nome herdado de `Object.prototype` conta como AUSENTE — fica na tabela própria do fim, com o comportamento de hoje e o da
-// biblioteca escritos lado a lado.
+// `src/shared/field-config/field-config.service.ts` no `main` bdb1186, linhas :38-53, :65-67, :77-83 e :109-131 — fora os nomes, só as
+// duas LEITURAS do `assertClientRequired` viraram parâmetros: `findInterfaceIdByKeyCached` → `interfaceId` e `getResolvedFields` →
+// `resolvedOf()`, e por isso o oráculo é síncrono) contra o adaptador `@shared/field-config`, numa grade de casos. A única diferença
+// aceita é a S4 da ficha do fiscal-api:CAMPOS.E1.P1 (aceita pelo Valdo em 2026-12-02): membro HERDADO (de `Object.prototype` ou de outro
+// protótipo) conta como AUSENTE — fica na tabela própria do fim, com o comportamento de hoje e o da biblioteca escritos lado a lado.
 import * as repo from '../shared/field-config/field-config.repository'
 import {
   getResolvedFields, invalidateFieldConfig, assertClientRequired, fieldNameToCamel,
@@ -31,7 +32,7 @@ const mockFindByKey = repo.findInterfaceIdByKey as jest.Mock
 
 const institution: InstitutionPayload = { institutionId: 7, userId: 1, role: 'admin', schemaName: 'setes_acme' }
 
-// ── ORÁCULO: a regra de hoje, cópia literal (só os nomes ganharam o prefixo `oracle`; tipos locais) ────────────────────────────────────
+// ── ORÁCULO: a regra de hoje, cópia literal (nomes com prefixo `oracle`, tipos locais, as duas leituras como parâmetro) ────────────────────────────────────
 interface OCatalog { fieldName: string; tableName: string | null; kind: string; required: 'S' | 'N' }
 interface OConfig { fieldName: string; fieldCaption: string | null; required: 'S' | 'N' | null; mask: string | null }
 interface OResolved {
@@ -158,6 +159,7 @@ const PATHS: ReadonlyArray<Readonly<Record<string, string>>> = [
   { tb_financial_plans_id: 'financialPlansId' },
   { classification_code: 'ibscbs.classificationCode' },
   { tb_financial_plans_id: 'financialPlansId', classification_code: 'ibscbs.classificationCode', name: 'name' },
+  { name: '' },                                              // caminho '' é caminho (lê a chave ''), não "sem caminho": `??`, não `||`
 ]
 const SAMPLES: readonly unknown[] = [undefined, null, '', '  ', '\t\n', 0, false, NaN, {}, [], 'x', ' a ', 1, -1, true]
 const ONLY: ReadonlyArray<readonly string[] | undefined> = [
@@ -201,6 +203,8 @@ describe('CAMPO.E10.P1 · T2 — getResolvedFields responde igual ao oráculo (c
     { name: 'técnico S com ajuste de legenda e required null', catalog: CATALOG,
       config: [{ fieldName: 'id', fieldCaption: 'Código', required: null, mask: '###' }] },
     { name: 'a ordem é a do catálogo', catalog: [...CATALOG].reverse(), config: [...ADJUST].reverse() },
+    { name: "legenda e máscara '' ficam '' (`??`, não `||`)", catalog: CATALOG,
+      config: [{ fieldName: 'name', fieldCaption: '', required: 'S', mask: '' }, { fieldName: 'note', fieldCaption: '', required: null, mask: '' }] },
   ]
   it.each(cases)('$name', async ({ catalog, config }) => {
     const { id } = newScreen(catalog, config)
@@ -221,13 +225,13 @@ describe('CAMPO.E10.P1 · T2 — assertClientRequired responde igual ao oráculo
           const want = await outcome(() => oracleAssert(id, () => oracleResolve(CATALOG, ADJUST), values, paths, only))
           expect({ paths, label, only, got }).toEqual({ paths, label, only, got: want })
           compared += 1
-          if (want !== 'ok') refusedCount += 1
+          if (want !== 'ok' && 'status' in want && want.status === 400) refusedCount += 1
         }
       }
     }
     expect(compared).toBe(PATHS.length * (SAMPLES.length + 5) * ONLY.length)
     expect(refusedCount).toBeGreaterThan(0)                    // a grade exercita a recusa, não só o "ok"
-    expect(refusedCount).toBeLessThan(compared)
+    expect(refusedCount).toBeLessThan(compared)                // e o aceite
   })
 
   it('tela sem catálogo: nada a conferir, e o catálogo nem é lido', async () => {
@@ -243,28 +247,35 @@ describe('CAMPO.E10.P1 · T2 — assertClientRequired responde igual ao oráculo
   })
 })
 
-// ── S4 (aceita em 2026-12-02): nome herdado de Object.prototype ─────────────────────────────────────────────────────────────────────
+// ── S4 (aceita em 2026-12-02): membro HERDADO conta como ausente ─────────────────────────────────────────────────────────────────────
 // Hoje: `value_of` → `valueOf` acha a função herdada e conta como PREENCHIDO; `payloadPaths['constructor']` devolve a função `Object` e o
-// `split` quebra (TypeError). Na biblioteca: só propriedade PRÓPRIA — o herdado é AUSENTE (400 com o campo). Nenhum catálogo real tem esses
-// nomes (S-D da ficha). O ADAPTADOR responde como `S4_SERVICE` diz; o oráculo segue a regra de hoje.
+// `split` quebra (TypeError); um payload cujo valor vem de PROTÓTIPO (objeto criado sobre outro, getter de classe) conta como preenchido.
+// Na biblioteca: só propriedade PRÓPRIA, em `payloadPaths` e em cada degrau do caminho — o herdado é AUSENTE (400 com o campo). Nenhum
+// catálogo real tem nome herdado de `Object.prototype` (S-D da ficha) e todo chamador real passa a saída do Zod (só propriedades
+// próprias). O ADAPTADOR responde como `S4_SERVICE` diz; o oráculo segue a regra de hoje.
 const S4_SERVICE = 'library' as 'today' | 'library'   // mudança 3: a biblioteca (era 'today' na mudança 2)
 const REQUIRED_400 = (field: string): Outcome => ({
   status: 400, message: 'Campos obrigatórios não preenchidos', code: 'REQUIRED_FIELDS',
   fields: [{ field, message: 'Campo obrigatório (configuração do cliente)' }],
 })
-const S4_CASES: Array<{ name: string; column: string; today: Outcome; library: Outcome }> = [
+class WithGetter { get name(): string { return 'x' } }
+const S4_CASES: Array<{ name: string; column: string; values?: () => Record<string, unknown>; today: Outcome; library: Outcome }> = [
   { name: 'coluna value_of (valueOf herdado)',  column: 'value_of',    today: 'ok', library: REQUIRED_400('valueOf') },
   { name: 'coluna to_string (toString herdado)', column: 'to_string',   today: 'ok', library: REQUIRED_400('toString') },
   { name: 'coluna constructor (payloadPaths herdado)', column: 'constructor', today: { thrown: 'TypeError' }, library: REQUIRED_400('constructor') },
+  { name: 'payload sobre outro protótipo (name herdado)', column: 'name', values: () => Object.create({ name: 'x' }) as Record<string, unknown>,
+    today: 'ok', library: REQUIRED_400('name') },
+  { name: 'payload com getter de classe (name herdado)', column: 'name',
+    values: () => new WithGetter() as unknown as Record<string, unknown>, today: 'ok', library: REQUIRED_400('name') },
 ]
 
-describe(`CAMPO.E10.P1 · S4 — nome herdado de Object.prototype (o adaptador responde como "${S4_SERVICE}")`, () => {
-  it.each(S4_CASES)('$name', async ({ column, today, library }) => {
+describe(`CAMPO.E10.P1 · S4 — membro herdado conta como ausente (o adaptador responde como "${S4_SERVICE}")`, () => {
+  it.each(S4_CASES)('$name', async ({ column, values, today, library }) => {
     const catalog: OCatalog[] = [{ fieldName: column, tableName: 'tb_x', kind: 'String', required: 'N' }]
     const config: OConfig[] = [{ fieldName: column, fieldCaption: null, required: 'S', mask: null }]
     const { key, id } = newScreen(catalog, config)
-    expect(await outcome(() => oracleAssert(id, () => oracleResolve(catalog, config), {}))).toEqual(today)
-    expect(await outcome(() => assertClientRequired(institution, key, {}))).toEqual(S4_SERVICE === 'today' ? today : library)
+    expect(await outcome(() => oracleAssert(id, () => oracleResolve(catalog, config), values?.() ?? {}))).toEqual(today)
+    expect(await outcome(() => assertClientRequired(institution, key, values?.() ?? {}))).toEqual(S4_SERVICE === 'today' ? today : library)
   })
 })
 
