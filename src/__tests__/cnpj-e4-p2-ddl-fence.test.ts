@@ -6,6 +6,8 @@
 import fs from 'fs'
 import path from 'path'
 import { splitStatements } from '../migrations/runner'
+import { CK_COMPANY_CNPJ_FORM, COMPANY_CNPJ_FORM_CLAUSE } from '../shared/fiscal/company-cnpj-form'
+import { CK_INVOICE_CANCEL_WAIVER_ACCESS_KEY, CANCEL_WAIVER_ACCESS_KEY_CLAUSE } from '../shared/invoice/invoice-cancel-waiver-check'
 
 const SQL_DIR = path.resolve(process.env.SQL_DIR ?? path.join(__dirname, '../../../sql'))
 const SCRIPT_85 = path.join(SQL_DIR, '85_company_cnpj_form_ddl.sql')
@@ -21,6 +23,15 @@ const COMPANY_FORM = "`cnpj` COLLATE utf8mb4_bin REGEXP '^[0-9A-Z]{12}[0-9]{2}$'
  * reexecuta nos schemas que a têm; mudar = migration NOVA. */
 const CK_WAIVER = 'ck_invoice_cancel_waiver_access_key'
 const WAIVER_FORM = "CHAR_LENGTH(`access_key`) IN (44, 50) AND `access_key` COLLATE utf8mb4_bin REGEXP '^[0-9A-Z]{44}([0-9A-Z]{6})?$'"
+
+describe('o que o boot confere é o que o DDL grava (nome e corpo)', () => {
+  it('as constantes das peças são os textos que o 85 e a 089 escrevem', () => {
+    expect(CK_COMPANY_CNPJ_FORM).toBe(CK_COMPANY)
+    expect(COMPANY_CNPJ_FORM_CLAUSE).toBe(COMPANY_FORM)
+    expect(CK_INVOICE_CANCEL_WAIVER_ACCESS_KEY).toBe(CK_WAIVER)
+    expect(CANCEL_WAIVER_ACCESS_KEY_CLAUSE).toBe(WAIVER_FORM)
+  })
+})
 
 const read = (file: string) => fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n')
 /** Os comandos como o servidor os recebe (sem comentário, um por `;` de fim de linha), com os espaços normalizados. */

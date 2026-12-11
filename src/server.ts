@@ -10,6 +10,8 @@ import { assertIbscbsSimplesChecks } from '@shared/ibscbs-simples-rate'
 import { assertIbscbsRegularChecks } from '@shared/ibscbs-regular'
 import { assertProductKindChecks } from '@shared/product-kind'
 import { assertInvoiceSequenceControlChecks } from '@shared/invoice-sequence-control'
+import { assertCompanyCnpjFormCheck } from '@shared/fiscal/company-cnpj-form'
+import { assertCancelWaiverAccessKeyChecks } from '@shared/invoice/invoice-cancel-waiver-check'
 import { ibscbsRateAlerts, loadIbscbsAliqTable } from '@shared/ibscbs-rate'
 import { todayIn, DEFAULT_TIME_ZONE } from '@shared/time-zone'
 import { assertJwtKeys } from '@shared/auth/product-token'
@@ -48,6 +50,8 @@ async function bootstrap() {
     logger.info(`Convite no vínculo (script 75): ${await assertInviteSchema()}`)                // D-UC14/D-UC15 · A-UC8
     logger.info(`Papel de quem definiu a senha (script 76): ${await assertPasswordAuthorSchema()}`)   // D-UC19
     logger.info(`Nomes únicos do catálogo (script 77): ${await assertCatalogUniqueNames()}`)          // D-PV43/D-PV63
+    // D-CJ4/D-CJ31 (CNPJ.E4.P2): a forma canônica do CNPJ tem a guarda BINÁRIA do banco central (script 85) — faltando, NÃO sobe
+    logger.info(`Forma do CNPJ (script 85): ${await assertCompanyCnpjFormCheck(pool)}`)
   logger.info(`Política de senha: lista de senhas comuns com ${assertPasswordPolicyReady()} entradas`)   // D-EA5/A-EA9
     // Costura A1 da auth-api (D-AU3/D-UC9): as views centrais do veredito (script 70) — sem elas NENHUMA rota autentica
     logger.info(`Veredito de acesso (script 70): ${await assertAccessViews(SETES_INSTITUTION_ID, DELEGABLE_SUPER_INTERFACES)}`)
@@ -81,6 +85,9 @@ async function bootstrap() {
     logger.info(`Tipo do produto (migration 087): ${await assertProductKindChecks(pool)}`)
     // NFE.E1.P6 (D-NE300/D-NE301): os domínios da tabela de controle de sequência de notas (migration 088) têm as guardas do banco em cada schema
     logger.info(`Controle de sequência de notas (migration 088): ${await assertInvoiceSequenceControlChecks(pool)}`)
+    // D-CJ4 + D-CJ36 (CNPJ.E4.P2): a chave do "manter a nota" com tamanho e forma binária (migration 089) em cada schema — o NOME é o da
+    // 067, por isso a conferência é do corpo
+    logger.info(`Chave do "manter a nota" (migration 089): ${await assertCancelWaiverAccessKeyChecks(pool)}`)
     // IBS.E9.P4 (A-IB143f): AVISA — sem derrubar, o dado é do Valdo — quando falta alíquota vigente hoje ou a CBS some nos próximos 45 dias
     for (const alert of ibscbsRateAlerts(await loadIbscbsAliqTable(), todayIn(DEFAULT_TIME_ZONE))) {
       logger.warn(`[IBS.E9.P4] alíquotas do IBS/CBS (tabela central de alíquotas): ${alert}`)
