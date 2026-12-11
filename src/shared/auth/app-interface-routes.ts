@@ -10,7 +10,7 @@
 export const APP_INTERFACE_ROUTE_KEYS: readonly string[] = Object.freeze([
   'bank-accounts', 'bank-charge-agreements', 'bank-slips', 'banks', 'carriers', 'cashier', 'categories', 'cfop', 'checks', 'cities',
   'collaborators', 'contracts', 'countries', 'customers', 'establishment', 'financial-plans', 'institution-interfaces', 'institutions',
-  'interface-configs', 'interface-fields', 'interfaces', 'merchandise', 'modules', 'order-returns', 'orders', 'payment-types', 'price-lists', 'privileges',
-  'providers', 'salesmen', 'service-list', 'service-orders', 'service-tax-rules', 'services', 'settlement-rules', 'settlements', 'states',
-  'tax-rules', 'users',
+  'interface-configs', 'interface-fields', 'interfaces', 'invoice-sequence-control', 'merchandise', 'modules', 'order-returns', 'orders',
+  'payment-types', 'price-lists', 'privileges', 'providers', 'salesmen', 'service-list', 'service-orders', 'service-tax-rules', 'services',
+  'settlement-rules', 'settlements', 'states', 'tax-rules', 'users',
 ])
