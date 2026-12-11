@@ -23,9 +23,10 @@ describe('seed 82 — interface invoice-sequence-control', () => {
     const rows = listGatedRoutes().filter(r => r.moduleKey === KEY)
     expect(rows.map(r => [r.method, r.path, r.privilegeId, r.interfaces.join('|')])).toEqual([['GET', '/', PRIVILEGE_VISUALIZAR, KEY]])
     expect(PRIVILEGE_VISUALIZAR).toBe(6)
-    // nada à mão: a guarda por roteador se lê sozinha; e a chave só entra nas rotas do app quando o app tiver a tela (setes-app:NFE.E1.P3)
+    // nada à mão: a guarda por roteador se lê sozinha; e a chave está nas rotas do app, que ganhou a tela no setes-app:NFE.E1.P3
+    // (D-PV42; setes-api:NFE.E1.P12) — a guarda do catálogo a congela como tela
     expect(CONSUMED_PRIVILEGES.filter(c => c.interface === KEY)).toEqual([])
-    expect((APP_INTERFACE_ROUTE_KEYS as readonly string[]).includes(KEY)).toBe(false)
+    expect((APP_INTERFACE_ROUTE_KEYS as readonly string[]).includes(KEY)).toBe(true)
   })
 
   it('cria a interface no setes_central: chave, grupo Vendas, descrição, kind T, sem posição, id MAX+1 — idempotente por NOT EXISTS', () => {
