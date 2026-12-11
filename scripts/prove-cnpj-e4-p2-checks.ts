@@ -2,7 +2,8 @@
  * PROVA do passo setes-api:CNPJ.E4.P2 (D-CJ4, D-CJ31, D-CJ36) em BANCOS DESCARTÁVEIS (prefixo `zz_tmp_cj4_`): o script central 85
  * (`ck_company_cnpj_form` e a saída do DEFAULT '0'), o espelho no `sql/01` e a migration 089 (a chave do "manter a nota" com tamanho e
  * forma binária). O 85 é lido do repositório `sql` (SQL_DIR) e aplicado comando a comando pelo MESMO quebrador do executor
- * (`splitStatements`), trocando SÓ o comando `USE setes_central` pelo banco descartável; do `01` sai por regex só o bloco
+ * (`splitStatements`) E, como o `apply-seed.ts` o manda, INTEIRO numa chamada (`multipleStatements`), trocando SÓ o comando
+ * `USE setes_central` pelo banco descartável; do `01` sai por regex só o bloco
  * `CREATE TABLE tb_company` (o 01 inteiro tem `CREATE DATABASE`/`USE setes_central` e views do central — nunca rodá-lo aqui). A 089 é lida
  * do arquivo e a tabela de partida é o `CREATE TABLE` da própria 067 (arquivo imutável), menos a FK. As conferências são as MESMAS funções
  * do boot (`companyCnpjFormProblem`, `cancelWaiverAccessKeyCheckProblem`).
@@ -15,7 +16,7 @@
  *     estrito = 1364, não estrito = '' recusado pelo CHECK; reexecutar = mesmo estado.
  *  B. homônimos de outra forma (`[0-9a-z]`, sem COLLATE como o da 067, e o rascunho com o sentinela da D-CJ5): o boot acusa e o 85 TROCA.
  *  C. o 85 para ANTES do ALTER pelo nome da causa, com DEFAULT e CHECK intactos: linha '0', linha minúscula, coluna de outra forma;
- *     corrigida a linha, completa.
+ *     corrigida a linha, completa. E o ALTER sozinho (sem a pré-conferência) sobre uma linha '0' falha INTEIRO: o DEFAULT fica.
  *  D. o bloco do `01` da worktree (o espelho) cria a `tb_company` já na forma do 85.
  *  E. a 089 sobre a tabela da 067: antes, minúscula e chave + quebra de linha ENTRAM (os defeitos) e o boot acusa; depois, recusadas pelo
  *     nome, 44 e 50 maiúsculas entram, o boot aceita; reexecuta; a sonda para antes do DDL com uma linha minúscula, nada mudado.
@@ -27,8 +28,10 @@
  */
 import fs from 'fs'
 import path from 'path'
+import mysql from 'mysql2/promise'
 import pool from '@shared/db/connection'
 import { splitStatements } from '../src/migrations/runner'
+import { checkClauseForm } from '../src/shared/db/check-clause'
 import { CK_COMPANY_CNPJ_FORM, companyCnpjFormProblem } from '../src/shared/fiscal/company-cnpj-form'
 import { CK_INVOICE_CANCEL_WAIVER_ACCESS_KEY, cancelWaiverAccessKeyCheckProblem } from '../src/shared/invoice/invoice-cancel-waiver-check'
 
@@ -75,6 +78,9 @@ async function main() {
   let ok = true
   const created: string[] = []
   const conn = await pool.getConnection()
+  // o caminho do operador: o `apply-seed.ts` abre conexão própria com multipleStatements e manda o arquivo inteiro
+  const batch = await mysql.createConnection({ host: process.env.DB_HOST, port: Number(process.env.DB_PORT), user: process.env.DB_USER,
+    password: process.env.DB_PASSWORD, multipleStatements: true, charset: 'utf8mb4' })
   const check = (label: string, cond: boolean, got?: unknown) => {
     console.log(`${cond ? 'OK  ' : 'FALHA'} ${label}${cond || got === undefined ? '' : `  (obtido: ${JSON.stringify(got)})`}`)
     ok &&= cond
@@ -88,7 +94,9 @@ async function main() {
       return `${e.errno}:${name ?? e.message.slice(0, 90)}`
     }
   }
-  const s85 = splitStatements(read(S85))
+  const text85 = read(S85)
+  const s85 = splitStatements(text85)
+  if (text85.split('USE `setes_central`;').length !== 2) throw new Error('o 85 tem de ter UMA linha `USE `setes_central`;`')
   const s089 = splitStatements(read(MIG('089_cancel_waiver_access_key_binary.sql')))
   const useAt = s85.findIndex(st => st.trim() === 'USE `setes_central`')
   if (useAt < 0 || s85.filter(st => /setes_central/.test(st)).length !== 1) throw new Error('o 85 tem de nomear o central UMA vez, no USE')
@@ -106,7 +114,9 @@ async function main() {
     await conn.query('INSERT INTO tb_entity (id) SELECT seq FROM seq_1_to_99')
     await conn.query(companyDdl)
   }
-  const apply85 = async (db: string) => {
+  /** 'comando' = um por vez (como a cerca o lê); 'lote' = o arquivo inteiro numa chamada, como o `apply-seed.ts` o manda. */
+  const apply85 = async (db: string, via: 'comando' | 'lote' = 'comando') => {
+    if (via === 'lote') { await batch.query(text85.replace('USE `setes_central`;', `USE \`${db}\`;`)); return }
     for (const [i, st] of s85.entries()) await conn.query(i === useAt ? `USE \`${db}\`` : st)
   }
   const company = (id: number, cnpj: string | null, deleted = 'N') => cnpj === null
@@ -139,6 +149,7 @@ async function main() {
     const wantW = `4025:${CK_INVOICE_CANCEL_WAIVER_ACCESS_KEY}`
     for (const mode of ['sem estrito', 'estrito'] as const) {
       await conn.query('SET SESSION sql_mode = ?', [MODES[mode].join(',')])
+      await batch.query('SET SESSION sql_mode = ?', [MODES[mode].join(',')])
       const [[m]] = await conn.query<any[]>('SELECT @@SESSION.sql_mode AS m') as any
       const strict = /STRICT_(TRANS|ALL)_TABLES/.test(String(m.m))
       console.log(`\n=== modo ${mode}: sql_mode = '${m.m}' ===`)
@@ -156,13 +167,19 @@ async function main() {
         zeroBefore === 'ACEITOU' && (await companyCnpjFormProblem(conn, A)) === `${A}.tb_company sem o CHECK ${CK_COMPANY_CNPJ_FORM}`,
         zeroBefore)
       const before = await companyData(A)
-      const run1 = await errOf(() => apply85(A))
-      check(`[${mode}] A. o 85 aplica sobre numérico vivo, numérico excluído e alfanumérico, sem mudar linha`,
+      const run1 = await errOf(() => apply85(A, 'lote'))
+      check(`[${mode}] A. o 85, INTEIRO numa chamada (o caminho do apply-seed), aplica sobre numérico vivo, numérico excluído e alfanumérico, sem mudar linha`,
         run1 === 'ACEITOU' && (await companyData(A)) === before, run1)
       const ckA = await checksOf(A, 'tb_company')
       check(`[${mode}] A. depois: o boot aceita (companyCnpjFormProblem = null), um CHECK só, a coluna sem DEFAULT`,
         (await companyCnpjFormProblem(conn, A)) === null && Object.keys(ckA).length === 1 && (await cnpjDefault(A)) === null,
         [ckA, await cnpjDefault(A)])
+      // conhecimento negativo: em SQL o CHECK_CLAUSE (utf8_general_ci) iguala o corpo com [0-9a-z]; a forma do TS não
+      const lowered = String(ckA[CK_COMPANY_CNPJ_FORM]).replace('[0-9A-Z]', '[0-9a-z]')
+      const [[sqlEq]] = await conn.query<any[]>(`SELECT CHECK_CLAUSE = ? AS eq FROM information_schema.CHECK_CONSTRAINTS
+        WHERE CONSTRAINT_SCHEMA = ? AND CONSTRAINT_NAME = ?`, [lowered, A, CK_COMPANY_CNPJ_FORM]) as any
+      check(`[${mode}] A. comparar o corpo em SQL aceitaria [0-9a-z] (eq = 1); a checkClauseForm o distingue`,
+        Number(sqlEq?.eq) === 1 && checkClauseForm(lowered) !== checkClauseForm(String(ckA[CK_COMPANY_CNPJ_FORM])), [sqlEq?.eq, lowered])
       const acc = [await errOf(() => company(10, '11444777000161')), await errOf(() => company(11, 'ZZ9ZZ9ZZ9ZZ901'))]
       check(`[${mode}] A. aceita numérico e alfanumérico canônico`, acc.every(r => r === 'ACEITOU'), acc)
       const refused: Array<[string, string | null]> = [['0', '0'], ['vazio', ''], ['minúscula', 'ab12cd34ef5601'],
@@ -217,21 +234,36 @@ async function main() {
       ]
       for (const [i, [label, bad, cause]] of stops.entries()) {
         const C = db(`c${i}`)
+        const via = i === 0 ? 'lote' : 'comando'
         await central(C)
         await company(1, '07742094000113'); await company(2, bad, 'S')
-        const r = await errOf(() => apply85(C))
+        const r = await errOf(() => apply85(C, via))
         const intact = (await cnpjDefault(C)) === "'0'" && Object.keys(await checksOf(C, 'tb_company')).length === 0
         await conn.query(`UPDATE \`${C}\`.tb_company SET cnpj = '11222333000181' WHERE id = 2`)   // dado DESCARTÁVEL corrigido
         const r2 = await errOf(() => apply85(C))
-        check(`[${mode}] C. ${label} (excluída): o 85 para com 1146 ${cause}, DEFAULT e CHECK intactos; corrigida a linha, completa`,
+        check(`[${mode}] C. ${label} (excluída), por ${via}: o 85 para com 1146 ${cause}, DEFAULT e CHECK intactos; corrigida a linha, completa`,
           r === `1146:${cause}` && intact && r2 === 'ACEITOU' && (await companyCnpjFormProblem(conn, C)) === null, [r, intact, r2])
       }
       const C2 = db('c2')
       await central(C2, LIVE_COMPANY.replace('cnpj char(14) NOT NULL', 'cnpj varchar(14) NOT NULL'))
-      const rc = await errOf(() => apply85(C2))
-      check(`[${mode}] C. coluna de outra forma (varchar): o 85 para pela causa, sem CHECK`,
+      const rc = await errOf(() => apply85(C2, 'lote'))
+      check(`[${mode}] C. coluna de outra forma (varchar), por lote: o 85 para pela causa, sem CHECK`,
         rc === '1146:SQL85_FALHOU_coluna_cnpj_nao_e_char14_general_ci_not_null'
           && Object.keys(await checksOf(C2, 'tb_company')).length === 0, rc)
+      const C3 = db('c3')
+      await central(C3, LIVE_COMPANY.replace('cnpj char(14) NOT NULL DEFAULT', 'cnpj char(14) CHARACTER SET latin1 NOT NULL DEFAULT'))
+      const rLatin = await errOf(() => apply85(C3, 'lote'))
+      check(`[${mode}] C. coluna noutro conjunto de caracteres (latin1): o 85 para pela causa da COLUNA, antes do relatório binário`,
+        rLatin === '1146:SQL85_FALHOU_coluna_cnpj_nao_e_char14_general_ci_not_null', rLatin)
+      // o ALTER sozinho, sem a pré-conferência, sobre uma linha '0': tudo ou nada — falha pelo CHECK e o DROP DEFAULT do mesmo ALTER não fica
+      const C4 = db('c4')
+      await central(C4)
+      await company(1, '07742094000113'); await company(2, null, 'S')
+      const alterOnly = s85.find(st => /^\s*ALTER TABLE `tb_company`/.test(st))!
+      const rAlter = await errOf(() => conn.query(alterOnly))
+      check(`[${mode}] C. o ALTER do 85 sozinho sobre uma linha '0' falha pelo CHECK e nada fica: DEFAULT '0', sem CHECK`,
+        rAlter === wantC && (await cnpjDefault(C4)) === "'0'" && Object.keys(await checksOf(C4, 'tb_company')).length === 0,
+        [rAlter, await cnpjDefault(C4)])
 
       // D. o espelho no 01
       const D = db('d')
@@ -281,6 +313,7 @@ async function main() {
     check('fim: setes_central.tb_company igual antes e depois (estrutura, contagem, último updated_at)',
       (await centralSnapshot()) === centralBefore)
     conn.release()
+    await batch.end()
     await pool.end()
   }
   console.log(ok ? '\nTUDO OK' : '\nHÁ FALHAS')

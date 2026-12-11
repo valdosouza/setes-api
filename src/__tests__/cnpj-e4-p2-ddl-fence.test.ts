@@ -34,7 +34,8 @@ describe('o que o boot confere é o que o DDL grava (nome e corpo)', () => {
 })
 
 const read = (file: string) => fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n')
-/** Os comandos como o servidor os recebe (sem comentário, um por `;` de fim de linha), com os espaços normalizados. */
+/** Os comandos como o executor de migrations os manda (sem comentário, um por `;` de fim de linha), com os espaços normalizados. O 85 vai
+ * INTEIRO numa chamada pelo `apply-seed.ts` — a prova viva (scripts/prove-cnpj-e4-p2-checks.ts) roda os dois caminhos. */
 const statementsOf = (file: string) => splitStatements(read(file)).map(s => s.replace(/\s+/g, ' ').trim())
 
 // Com SQL_DIR informado o repositório é OBRIGATÓRIO; sem ele, vale o caminho padrão do repositório irmão e o teste só é pulado quando esse
@@ -85,10 +86,14 @@ withSql('script central 85 — CHECK binário de forma em setes_central.tb_compa
     expect(col).toContain("c.`IS_NULLABLE` = 'NO'")
   })
 
-  it('o relatório das linhas fora da forma vem antes da pré-conferência (o operador lê o que a fez parar)', () => {
+  it('a ordem: a coluna conferida PRIMEIRO, depois o relatório e por fim a contagem das linhas (o operador lê o que a fez parar)', () => {
     const report = statements.findIndex(s => s.startsWith('SELECT `id`, `cnpj`, HEX(`cnpj`)'))
-    expect(report).toBeGreaterThan(3)
-    expect(report).toBeLessThan(statements.findIndex(s => /SQL85_FALHOU_/.test(s)))
+    const colFail = statements.findIndex(s => /SQL85_FALHOU_coluna_/.test(s))
+    const rowsFail = statements.findIndex(s => /SQL85_FALHOU_cnpj_fora_da_forma_/.test(s))
+    // o relatório e a contagem comparam em BINÁRIO: com a coluna noutro conjunto de caracteres parariam por erro genérico, não pela causa
+    expect(colFail).toBeGreaterThan(3)
+    expect(report).toBeGreaterThan(colFail)
+    expect(report).toBeLessThan(rowsFail)
   })
 
   it('o script não troca dado nenhum (nenhum UPDATE/DELETE/INSERT) e nunca desliga o CHECK da sessão', () => {

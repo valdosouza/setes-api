@@ -29,6 +29,14 @@ describe('checkClauseForm — a forma do corpo, com os literais intactos', () =>
     expect(checkClauseForm("x = 'it''s AB' AND Y")).toBe("x='it''s AB'andy")
   })
 
+  it("a aspa como o MariaDB a reimprime (\\') não fecha o literal: a caixa depois dela segue contando", () => {
+    // `k` <> 'it''s' no DDL volta do information_schema como `k` <> 'it\'s' (lido em banco descartável em 2026-12-11)
+    expect(checkClauseForm("`k` <> 'it\\'s AB'")).toBe("k<>'it\\'s AB'")
+    expect(checkClauseForm("`k` collate utf8mb4_bin regexp 'x\\'[A-Z]{2}'"))
+      .not.toBe(checkClauseForm("`k` collate utf8mb4_bin regexp 'x\\'[a-z]{2}'"))
+    expect(checkClauseForm("`k` <> 'x\\\\' AND Y")).toBe("k<>'x\\\\'andy")
+  })
+
   it('sem o COLLATE binário a forma é outra (o corpo da 067 não passa por igual)', () => {
     expect(checkClauseForm("`cnpj` regexp '^[0-9A-Z]{12}[0-9]{2}$'")).not.toBe(checkClauseForm(STORED))
   })
