@@ -66,8 +66,10 @@ describe('as listas da peça (D-PR52 catálogo de base · D-PR51 o que o ERP Des
     ])
   })
 
-  it('DESKTOP_OWNED_TABLES = catálogo de base + plano de contas + contas bancárias (D-PR51); tb_service_ibscbs e tb_service_tax_rule NUNCA entram (D-PR45: enquadramento é da web)', () => {
-    expect([...DESKTOP_OWNED_TABLES]).toEqual([...BASE_CATALOG_TABLES, 'tb_financial_plans', 'tb_bank_account'])
+  it('DESKTOP_OWNED_TABLES = catálogo de base + plano de contas + contas bancárias (D-PR51) + registro da reforma e diferimento (A-CLS9, IBS.E10.P2); tb_service_ibscbs e tb_service_tax_rule NUNCA entram (D-PR45: enquadramento é da web)', () => {
+    expect([...DESKTOP_OWNED_TABLES]).toEqual([
+      ...BASE_CATALOG_TABLES, 'tb_financial_plans', 'tb_bank_account', 'tb_taxes_ibscbs', 'tb_taxes_ibscbs_deferral',
+    ])
     expect(DESKTOP_OWNED_TABLES as readonly string[]).not.toContain('tb_service_ibscbs')
     expect(DESKTOP_OWNED_TABLES as readonly string[]).not.toContain('tb_service_tax_rule')
     expect(DESKTOP_OWNED_TABLES as readonly string[]).not.toContain('tb_bank_account_channel')
@@ -75,13 +77,13 @@ describe('as listas da peça (D-PR52 catálogo de base · D-PR51 o que o ERP Des
 })
 
 describe('montagem no gateway (cerca, D-PR77 + D-PV2): NENHUM cadastro monta guarda do dono do catálogo — só a guarda por roteador', () => {
-  const MODULES = ['merchandise', 'services', 'price-lists', 'categories', 'financial-plans', 'bank-accounts']
+  const MODULES = ['merchandise', 'services', 'price-lists', 'categories', 'financial-plans', 'bank-accounts', 'taxes-ibscbs']
   const isGuardLayer = (l: any) => !l.handle?.stack && /catalogOwner|catalog_owner/i.test(String(l.handle?.name ?? ''))
   const layersOf = (router: any, m: string) =>
     router.stack.filter((l: any) => l.regexp.test(`/${m}`) && !l.regexp.test('/service-tax-rules') && !l.regexp.test('/bank-charge-agreements'))
   const gated = (m: string) => listGatedRoutes().filter(r => r.moduleKey === m)
 
-  it('nenhuma camada do roteador é a guarda do dono; cada um dos 6 cadastros é UM roteador sob `gatedModule` (a guarda por roteador + o roteador do módulo)', async () => {
+  it('nenhuma camada do roteador é a guarda do dono; cada um dos 7 cadastros (o 7º é o registro da reforma, IBS.E10.P2) é UM roteador sob `gatedModule` (a guarda por roteador + o roteador do módulo)', async () => {
     const router = (await import('../gateway/router')).default as any
     expect(router.stack.filter(isGuardLayer)).toEqual([])
     for (const m of MODULES) {

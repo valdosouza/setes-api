@@ -76,6 +76,9 @@ src/
 │   ├── institutions/  # cadeia de entidade fiscal (skill cadastro-entidade-fiscal.md):
 │   │                  # cascade em transação única; POST absorveu o onboarding
 │   │                  # (cadeia → runMigrationsForSchema → active='S')
+│   ├── taxes-ibscbs/  # Registro da reforma tributária do estabelecimento (IBS.E10.P2, migration 090): tb_taxes_ibscbs +
+│   │                  # diferimento por tributo (tb_taxes_ibscbs_deferral); a regra aponta por tb_tax_rule.tb_taxes_ibscbs_id
+│   │                  # (só registro vivo do mesmo estabelecimento — 422); com regra viva ligada não exclui (409)
 │   ├── admin/         # Admin operations (POST /institutions APOSENTADO 2026-07-11 —
 │   │                  # onboarding vive no módulo institutions; GET/interfaces/flags ficam)
 │   ├── core/          # Tenant info & setup (GET /api/core/menus lê tb_interface)
@@ -107,6 +110,8 @@ src/
 │   │                        # (peça `ibscbs` em tax-rule, tb_tax_rule_ibscbs, só o cClassTrib) e o
 │   │                        # faturamento a grava por item (tb_order_item_ibscbs, migration 083) — sem
 │   │                        # valor. Mercadoria com regra sem classificação vigente NÃO fatura (422)
+│   │                        # IBS.E10.P2: o elo da regra com o registro da reforma é tb_tax_rule.tb_taxes_ibscbs_id (migration
+│   │                        # 090, campo selector.taxesIbscbsId); a peça `ibscbs` segue até o IBS.E10.P3/P5
 │   │                        # IBS.E9.P5 (D-IB138 a D-IB141): o Simples no DAS de 2027 em diante — `ibscbs-simples-rate`
 │   │                        # (percentual do mês por estabelecimento, tb_establishment_simples_rate), `ibscbs-simples-activity`
 │   │                        # (cAtivSN: padrão em tb_entity_tax, exceção em tb_merchandise) e `ibscbs-simples-das` (quando vale
@@ -122,6 +127,9 @@ src/
 │   │                        # GRUPO.E7.P2 (PM-30): chave (id, institution) na regra e nas peças, migration 086 — matriz e
 │   │                        # filial no mesmo schema com o mesmo id (TRB_CODIGO pelo setes-sync); toda leitura e escrita de
 │   │                        # peça leva o par, e o id novo do cadastro nasce por institution
+│   ├── taxes-ibscbs/        # peça do registro da reforma (IBS.E10.P2): os CHECK conferidos no boot, deferralRateText (o
+│   │                        # percentual de diferimento pelo motor), a leitura travante do registro vivo (o elo da regra) e a
+│   │                        # contagem das regras ligadas (409 na exclusão). Só lê e trava; o escritor é o módulo taxes-ibscbs
 │   ├── product-kind/        # tipo do produto (tb_product.kind): P, M, C (uso e consumo) e S; mercadoria = P/M/C
 │   │                        # (PROD.E11.P1 — ERP-DESKTOP-SINCRONIZADOR#8, D-PR79/D-PR80). Lista, guardas e o predicado
 │   │                        # SQL merchandiseKindSql() saem do MESMO array; CHECK binário ck_product_kind (migration 087)

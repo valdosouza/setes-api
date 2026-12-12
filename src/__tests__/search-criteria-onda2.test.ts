@@ -34,6 +34,7 @@ import { fetchUserSearchCriteria, fetchInstitutionLookup, userSearchCriteriaFor 
 import { USER_KINDS } from '../modules/users/users.dto'
 import { PAYMENT_TYPE_KINDS } from '../shared/payment-types'
 import { TAX_RULE_SEARCH_CRITERIA, listTaxRules } from '../modules/tax-rules/tax-rules.repository'
+import { TAXES_IBSCBS_SEARCH_CRITERIA, listTaxesIbscbs } from '../modules/taxes-ibscbs/taxes-ibscbs.repository'
 import {
   SERVICE_TAX_RULE_SEARCH_CRITERIA, listServiceTaxRules,
 } from '../modules/service-tax-rules/service-tax-rules.repository'
@@ -107,6 +108,9 @@ const TARGETS: Target[] = [
   // --- Bloco 2 (alias '' = tabela base sem alias nos catálogos pequenos)
   { module: 'tax-rules', defs: TAX_RULE_SEARCH_CRITERIA, alias: 'r', name: 'productName',
     run: q => listTaxRules(SCHEMA, INST, q) },
+  // IBS.E10.P2: o registro da reforma tributária (a descrição é o critério de nome — D-BA21)
+  { module: 'taxes-ibscbs', defs: TAXES_IBSCBS_SEARCH_CRITERIA, alias: 't', name: 'description',
+    run: q => listTaxesIbscbs(q, SCHEMA, INST) },
   { module: 'service-tax-rules', defs: SERVICE_TAX_RULE_SEARCH_CRITERIA, alias: 'r', name: 'serviceListName',
     run: q => listServiceTaxRules(q, SCHEMA, INST) },
   { module: 'cfop', defs: CFOP_SEARCH_CRITERIA, alias: 'c', name: 'description', run: q => listCfop(q) },

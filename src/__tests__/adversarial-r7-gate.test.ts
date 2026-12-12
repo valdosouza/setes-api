@@ -26,7 +26,7 @@ const FILES = walk(SRC)
 const read = (p: string) => fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n')
 
 describe('cerca por varredura — quem ESCREVE nas tabelas que o ERP Desktop alimenta (DESKTOP_OWNED_TABLES) e em tb_service_ibscbs', () => {
-  it('[RESISTIU] só os 6 módulos desses cadastros e as peças deles escrevem; nenhuma rota, controller, service de outro módulo ou script do src', () => {
+  it('[RESISTIU] só os 7 módulos desses cadastros (o 7º é o registro da reforma — IBS.E10.P2, A-CLS9) e as peças deles escrevem; nenhuma rota, controller, service de outro módulo ou script do src', () => {
     const T = '(' + [...DESKTOP_OWNED_TABLES, 'tb_service_ibscbs'].join('|') + ')'
     const direct = new RegExp('(INSERT\\s+(?:IGNORE\\s+)?INTO|UPDATE|DELETE\\s+FROM|REPLACE\\s+INTO)\\s+[^\\s(]*\\b' + T + '\\b', 'gi')
     // ADV-R7-07: formas que a `direct` não vê — UPDATE multi-tabela (`UPDATE tb_x a JOIN tb_y b … SET b.…`), `DELETE b FROM tb_y b`,
@@ -67,6 +67,8 @@ describe('cerca por varredura — quem ESCREVE nas tabelas que o ERP Desktop ali
       'modules/merchandise/merchandise.repository.ts':         ['tb_merchandise', 'tb_merchandise_trade_unit', 'tb_product'],
       'modules/price-lists/price-lists.repository.ts':         ['tb_price_list'],
       'modules/services/services.repository.ts':               ['tb_product', 'tb_service', 'tb_service_ibscbs'],
+      // IBS.E10.P2 (A-CLS9): o ÚNICO escritor do registro e do diferimento; a peça @shared/taxes-ibscbs só lê e trava
+      'modules/taxes-ibscbs/taxes-ibscbs.repository.ts':       ['tb_taxes_ibscbs', 'tb_taxes_ibscbs_deferral'],
       'shared/category-kind/index.ts':                         ['tb_category'],
       'shared/price/index.ts':                                 ['tb_price'],
     })

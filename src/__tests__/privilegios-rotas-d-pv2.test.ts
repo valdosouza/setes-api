@@ -22,12 +22,12 @@ const at = (m: string, method: string, path: string) => {
 }
 
 describe('módulos sob a guarda por roteador', () => {
-  it('as 27 telas do cliente (a 26ª é a merchandise, a 27ª a invoice-sequence-control — NFE.E1.P6) + a tela do Super delegável (D-PV11) — e só elas', () => {
+  it('as 28 telas do cliente (a 26ª é a merchandise, a 27ª a invoice-sequence-control — NFE.E1.P6, a 28ª a taxes-ibscbs — IBS.E10.P2) + a tela do Super delegável (D-PV11) — e só elas', () => {
     expect([...listGatedModules()].sort()).toEqual([
       'bank-accounts', 'bank-charge-agreements', 'bank-slips', 'carriers', 'cashier', 'categories', 'checks', 'collaborators',
       'contracts', 'customers', 'financial-plans', 'institution-interfaces', 'interface-configs', 'interface-fields', 'invoice-sequence-control', 'merchandise', 'order-returns', 'orders',
       'payment-types', 'price-lists', 'providers', 'salesmen', 'service-orders', 'service-tax-rules', 'services',
-      'settlement-rules', 'settlements', 'tax-rules',
+      'settlement-rules', 'settlements', 'tax-rules', 'taxes-ibscbs',
     ])
   })
   it('fora da guarda por NOME: core, erp, admin, entities, billing, geográficos, Super, perfil admin, modules, state-tax-rates', () => {
@@ -143,7 +143,7 @@ describe('cerca: POST sem marcador = CRIAÇÃO (INSERIR pelo verbo) — rota nov
       'bank-accounts /', 'bank-charge-agreements /', 'bank-slips /', 'carriers /', 'cashier /open', 'categories /',
       'collaborators /', 'contracts /', 'customers /', 'financial-plans /', 'merchandise /', 'order-returns /', 'orders /',
       'payment-types /', 'price-lists /', 'providers /', 'salesmen /', 'service-orders /',
-      'service-tax-rules /', 'services /', 'settlement-rules /', 'settlements /', 'tax-rules /',
+      'service-tax-rules /', 'services /', 'settlement-rules /', 'settlements /', 'tax-rules /', 'taxes-ibscbs /',
     ])
   })
   it('D-PR33: as criações na central da mercadoria são ATO — CATALOGAR (10) na interface merchandise, não INSERIR pelo verbo — e só elas', () => {

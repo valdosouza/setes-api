@@ -59,13 +59,16 @@ export const BASE_CATALOG_TABLES = [
 
 /**
  * O que o ERP Desktop envia e a web cunha por MAX+1 no MESMO espaço de id: o catálogo de base (D-PR52) + plano de contas e contas
- * bancárias (D-PR51). Deixou de ser a lista de uma guarda (D-PR77); segue como a lista da cerca de ESCRITORES (`adversarial-r7-gate`:
- * só o módulo de cada cadastro e as peças dele escrevem nestas tabelas). Tabela nova que o ERP Desktop alimentar entra aqui.
+ * bancárias (D-PR51) + o registro da reforma tributária e o diferimento dele (A-CLS9, IBS.E10.P2: o risco de colisão de id que a
+ * D-PR77 aceitou estende-se ao registro). Deixou de ser a lista de uma guarda (D-PR77); segue como a lista da cerca de ESCRITORES
+ * (`adversarial-r7-gate`: só o módulo de cada cadastro e as peças dele escrevem nestas tabelas). Tabela nova que o ERP Desktop
+ * alimentar entra aqui.
  */
 export const DESKTOP_OWNED_TABLES = [
   ...BASE_CATALOG_TABLES,
   'tb_financial_plans',                                      // plano de contas (D-PR51)
   'tb_bank_account',                                         // contas bancárias (D-PR51)
+  'tb_taxes_ibscbs', 'tb_taxes_ibscbs_deferral',            // registro da reforma tributária e diferimento (A-CLS9)
 ] as const
 
 /**
