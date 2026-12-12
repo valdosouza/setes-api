@@ -101,7 +101,8 @@ src/
 │   │                        # regular por fora/por dentro, Simples no DAS, totais). Centavos inteiros e
 │   │                        # milionésimos; sem banco/relógio/import de outra peça (cerca
 │   │                        # ibscbs-calculation-fence); vetores neutros em __tests__/vectors/ibscbs.
-│   │                        # Chamam: ibscbs-simples-das/-rate (Simples), ibscbs-rate e ibscbs-regular (regular)
+│   │                        # Chamam: ibscbs-simples-das/-rate (Simples), ibscbs-rate e ibscbs-regular (regular) e taxes-ibscbs
+│   │                        # (o cadastro do registro da reforma converte o percentual de diferimento — IBS.E10.P2, Q-CLS14)
 │   │                        # IBS.E9.P3 (D-IB133 a D-IB136): a regra de tributação traz a classificação
 │   │                        # (peça `ibscbs` em tax-rule, tb_tax_rule_ibscbs, só o cClassTrib) e o
 │   │                        # faturamento a grava por item (tb_order_item_ibscbs, migration 083) — sem
