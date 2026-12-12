@@ -91,9 +91,10 @@ describe('cerca @shared/ibscbs-calculation', () => {
   })
 
   // IBS.E9.P5 (D-IB138 a D-IB142): o Simples no DAS liga o motor (base e valores) por duas peças; IBS.E9.P4 (D-IB143 a D-IB145): o regime
-  // regular o liga por mais duas (a das alíquotas, que dá a tabela ao motor, e a que declara o item). Chamador novo fora desta lista é uma
-  // ligação a mais: este teste falha e diz onde.
-  it('só as peças do Simples no DAS e do regime regular chamam o motor', () => {
+  // regular o liga por mais duas (a das alíquotas, que dá a tabela ao motor, e a que declara o item). IBS.E10.P2 (Q-CLS14 (b), decisão do
+  // Valdo de 2026-12-12): o cadastro do registro da reforma tributária (`shared/taxes-ibscbs`) converte o percentual de diferimento pelo
+  // `ibscbsPpmFromPercent` do motor. Chamador novo fora desta lista é uma ligação a mais: este teste falha e diz onde.
+  it('só as peças do Simples no DAS, do regime regular e o cadastro do registro da reforma chamam o motor', () => {
     const src = join(__dirname, '..')
     const users: string[] = []
     const walk = (dir: string): void => {
@@ -111,6 +112,6 @@ describe('cerca @shared/ibscbs-calculation', () => {
     const rel = users.map(u => u.slice(src.length + 1).split('\\').join('/')).sort()
     expect(rel).toEqual([
       'shared/ibscbs-rate/index.ts', 'shared/ibscbs-regular/index.ts',
-      'shared/ibscbs-simples-das/index.ts', 'shared/ibscbs-simples-rate/index.ts'])
+      'shared/ibscbs-simples-das/index.ts', 'shared/ibscbs-simples-rate/index.ts', 'shared/taxes-ibscbs/index.ts'])
   })
 })

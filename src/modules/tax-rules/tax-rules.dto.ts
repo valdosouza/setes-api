@@ -31,7 +31,10 @@ const selectorDto = z.object({
   cfopId:    z.string().max(10).nullish(),
   stateId:   z.number().int().positive().nullish(),   // null = coringa interestadual
   observationId: z.number().int().positive().nullish(),
-  taxesId:   z.number().int().positive().nullish(),
+  // IBS.E10.P2 (Q-CLS13, A-CLS1): o elo com o registro da reforma tributária do estabelecimento (`tb_taxes_ibscbs`). Na edição, a chave
+  // AUSENTE não mexe no elo gravado; só `null` explícito desliga (como a D-IB137). O seletor não é estrito: o `taxesId` antigo que o app
+  // ainda manda é descartado aqui e vale como ausente.
+  taxesIbscbsId: z.number().int().positive().nullish(),
 })
 
 const icmsDto = z.object({

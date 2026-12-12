@@ -5,6 +5,8 @@ import { TAX_RULE_ORIGINS, TAX_RULE_PURPOSES } from './tax-rules.dto'
 import { assertSchema } from '@shared/db/schema'
 import { merchandiseKindSql } from '@shared/product-kind'
 import { savePieces, loadPieces, TaxRulePieces, TaxRuleSelector } from '@shared/tax-rule'
+import { lockLiveTaxesIbscbs } from '@shared/taxes-ibscbs'
+import { ErrorCodes } from '@shared/errors/error-codes'
 import { TaxRuleListRow, TaxRuleDetail, TaxRuleCatalogs, LookupRow } from './tax-rules.interface'
 import { TaxRuleBodyDto } from './tax-rules.dto'
 
@@ -130,9 +132,23 @@ export async function getTaxRule(
     finalConsumer: r.final_consumer, simples: r.simples, st: r.st,
     purpose: r.purpose, direction: r.direction, cfopId: r.tb_cfop_id,
     stateId: r.tb_state_id, observationId: r.tb_observation_id,
-    taxesId: r.tb_taxes_id,
+    taxesIbscbsId: r.tb_taxes_ibscbs_id,
   }
   return { selector, pieces: await loadPieces(s, institutionId, id) }
+}
+
+/**
+ * IBS.E10.P2 (A-CLS2): o elo só aponta para registro da reforma VIVO do MESMO estabelecimento. A leitura travante (`LOCK IN SHARE MODE`)
+ * vem ANTES de gravar o elo e segura o registro até o COMMIT: a exclusão concorrente espera e, depois, conta esta regra (PADROES §9
+ * regra 14). Inexistente, excluído ou de outro estabelecimento = 422 (a FK composta só garantiria a existência, e com 500).
+ */
+async function assertLiveTaxesIbscbs(conn: any, s: string, institutionId: number, id: number | null | undefined): Promise<void> {
+  if (id === null || id === undefined) return
+  if (!(await lockLiveTaxesIbscbs(conn, s, institutionId, id))) {
+    throw new HttpError(422, 'Registro da reforma tributária inexistente ou excluído',
+      [{ field: 'selector.taxesIbscbsId', message: `Registro da reforma ${id} não existe neste estabelecimento ou foi excluído` }],
+      ErrorCodes.TAXES_IBSCBS_NOT_FOUND)
+  }
 }
 
 function toPieces(input: TaxRuleBodyDto): TaxRulePieces {
@@ -161,17 +177,18 @@ export async function insertTaxRuleCascade(
     ) as any[]
     const id: number = rows[0].nextId
     const sel = input.selector
+    await assertLiveTaxesIbscbs(conn, s, institutionId, sel.taxesIbscbsId)
     await conn.query(
       `INSERT INTO \`${s}\`.tb_tax_rule
          (id, tb_institution_id, tb_product_id, tb_entity_id, ncm, origin,
           final_consumer, simples, st, purpose, direction, tb_cfop_id,
-          tb_state_id, tb_observation_id, tb_taxes_id,
+          tb_state_id, tb_observation_id, tb_taxes_ibscbs_id,
           created_at, updated_at, deleted)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), 'N')`,
       [id, institutionId, sel.productId ?? null, sel.entityId ?? null,
        sel.ncm ?? null, sel.origin, sel.finalConsumer, sel.simples, sel.st,
        sel.purpose, sel.direction, sel.cfopId ?? null,
-       sel.stateId ?? null, sel.observationId ?? null, sel.taxesId ?? null]
+       sel.stateId ?? null, sel.observationId ?? null, sel.taxesIbscbsId ?? null]
     )
     await savePieces(conn, s, institutionId, id, toPieces(input))
     await conn.commit()
@@ -197,17 +214,20 @@ export async function updateTaxRuleCascade(
   try {
     await conn.beginTransaction()
     const sel = input.selector
+    // A-CLS1: a chave do elo AUSENTE não toca a coluna; presente (número ou null) é gravada — o número só depois da leitura travante
+    const touchesLink = sel.taxesIbscbsId !== undefined
+    await assertLiveTaxesIbscbs(conn, s, institutionId, sel.taxesIbscbsId)
     const [result] = await conn.query(
       `UPDATE \`${s}\`.tb_tax_rule
           SET tb_product_id = ?, tb_entity_id = ?, ncm = ?, origin = ?,
               final_consumer = ?, simples = ?, st = ?, purpose = ?,
               direction = ?, tb_cfop_id = ?, tb_state_id = ?,
-              tb_observation_id = ?, tb_taxes_id = ?, updated_at = NOW()
+              tb_observation_id = ?,${touchesLink ? ' tb_taxes_ibscbs_id = ?,' : ''} updated_at = NOW()
         WHERE id = ? AND tb_institution_id = ? AND deleted = 'N'`,
       [sel.productId ?? null, sel.entityId ?? null, sel.ncm ?? null,
        sel.origin, sel.finalConsumer, sel.simples, sel.st, sel.purpose,
        sel.direction, sel.cfopId ?? null, sel.stateId ?? null,
-       sel.observationId ?? null, sel.taxesId ?? null, id, institutionId]
+       sel.observationId ?? null, ...(touchesLink ? [sel.taxesIbscbsId ?? null] : []), id, institutionId]
     ) as any[]
     if (Number(result?.affectedRows ?? 0) === 0) {
       throw new HttpError(404, `Regra de tributação ${id} não encontrada`)

@@ -24,7 +24,7 @@ export interface TaxRuleSelector {
   cfopId: string | null         // natureza (participa do match só no ajuste)
   stateId: number | null        // UF do destinatário; NULL = coringa interestadual
   observationId: number | null
-  taxesId: number | null        // elo da reforma IBS/CBS (tb_taxes)
+  taxesIbscbsId: number | null  // elo do registro da reforma tributária do estabelecimento (tb_taxes_ibscbs, migration 090)
 }
 
 export interface IcmsPiece {

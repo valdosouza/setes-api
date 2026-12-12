@@ -184,7 +184,7 @@ router.get('/:id', controller.getById)
  *             type: object
  *             required: [selector]
  *             properties:
- *               selector: { type: object, description: "direction (E/S) obrigatório — decisão 35; ncm null (coringa) ou EXATAMENTE 8 dígitos — D-PR13" }
+ *               selector: { type: object, description: "direction (E/S) obrigatório — decisão 35; ncm null (coringa) ou EXATAMENTE 8 dígitos — D-PR13; taxesIbscbsId = id do registro da reforma tributária do estabelecimento (tb_taxes_ibscbs — IBS.E10.P2): no PUT a chave AUSENTE não mexe no elo gravado, null desliga (A-CLS1); 422 TAXES_IBSCBS_NOT_FOUND quando o registro não existe, foi excluído ou é de outro estabelecimento" }
  *               icms: { type: object }
  *               icmsSt: { type: object }
  *               ipi: { type: object }

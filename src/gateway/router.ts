@@ -20,6 +20,7 @@ import salesmenRoutes from '@modules/salesmen/salesmen.routes'
 import carriersRoutes from '@modules/carriers/carriers.routes'
 import providersRoutes from '@modules/providers/providers.routes'
 import taxRulesRoutes from '@modules/tax-rules/tax-rules.routes'
+import taxesIbscbsRoutes from '@modules/taxes-ibscbs/taxes-ibscbs.routes'
 import stateTaxRatesRoutes from '@modules/state-tax-rates/state-tax-rates.routes'
 import billingRoutes from '@modules/billing/billing.routes'
 import categoriesRoutes from '@modules/categories/categories.routes'
@@ -151,6 +152,10 @@ router.use('/providers', ...gatedModule('providers', providersRoutes))
 // 1/23/28): cadastro de CLIENTE — seletor + peças por tributo (presença =
 // incidência); o MATCH vive em @shared/tax-rule. Flag 'tax-rules'.
 router.use('/tax-rules', ...gatedModule('tax-rules', taxRulesRoutes))
+
+// Registro da reforma tributária (IBS.E10.P2, migration 090): cadastro de CLIENTE — descrição, cClassTrib e o diferimento por
+// tributo; a regra de tributação aponta para ele (tb_tax_rule.tb_taxes_ibscbs_id). Interface 'taxes-ibscbs' (seed 86).
+router.use('/taxes-ibscbs', ...gatedModule('taxes-ibscbs', taxesIbscbsRoutes))
 
 // Catálogo MVA/FCP por UF×NCM (W2 Onda 2, Rodada 3 do prompt de fase): dado
 // FISCAL INTERPRETÁVEL do CLIENTE (decisão Q22 — sem compartilhamento entre

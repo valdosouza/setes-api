@@ -12,6 +12,7 @@ import { assertProductKindChecks } from '@shared/product-kind'
 import { assertInvoiceSequenceControlChecks } from '@shared/invoice-sequence-control'
 import { assertCompanyCnpjFormCheck } from '@shared/fiscal/company-cnpj-form'
 import { assertCancelWaiverAccessKeyChecks } from '@shared/invoice/invoice-cancel-waiver-check'
+import { assertTaxesIbscbsChecks } from '@shared/taxes-ibscbs'
 import { ibscbsRateAlerts, loadIbscbsAliqTable } from '@shared/ibscbs-rate'
 import { todayIn, DEFAULT_TIME_ZONE } from '@shared/time-zone'
 import { assertJwtKeys } from '@shared/auth/product-token'
@@ -88,6 +89,9 @@ async function bootstrap() {
     // D-CJ4 + D-CJ36 (CNPJ.E4.P2): a chave do "manter a nota" com tamanho e forma binária (migration 089) em cada schema — o NOME é o da
     // 067, por isso a conferência é do corpo
     logger.info(`Chave do "manter a nota" (migration 089): ${await assertCancelWaiverAccessKeyChecks(pool)}`)
+    // IBS.E10.P2: o registro da reforma tributária (migration 090) tem as guardas do banco (código, tributo U/M/C binário, percentual
+    // acima de 0 e até 100) com o NOME e o CORPO da migration em cada schema
+    logger.info(`Registro da reforma (migration 090): ${await assertTaxesIbscbsChecks(pool)}`)
     // IBS.E9.P4 (A-IB143f): AVISA — sem derrubar, o dado é do Valdo — quando falta alíquota vigente hoje ou a CBS some nos próximos 45 dias
     for (const alert of ibscbsRateAlerts(await loadIbscbsAliqTable(), todayIn(DEFAULT_TIME_ZONE))) {
       logger.warn(`[IBS.E9.P4] alíquotas do IBS/CBS (tabela central de alíquotas): ${alert}`)
