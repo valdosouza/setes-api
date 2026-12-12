@@ -33,7 +33,7 @@ const sel = (over: Partial<TaxRuleSelector>): TaxRuleSelector => ({
   id: 1, institutionId: 1, productId: null, entityId: null, ncm: null,
   origin: '0', finalConsumer: 'N', simples: 'N', st: 'N', purpose: '1',
   direction: 'S', cfopId: null, stateId: null, observationId: null,
-  taxesId: null, ...over,
+  taxesIbscbsId: null, ...over,
 })
 
 beforeEach(() => jest.clearAllMocks())
@@ -91,10 +91,11 @@ describe('tax-rule match engine (paridade com o legado)', () => {
       tb_product_id: null, tb_entity_id: null, ncm: null, origin: '0',
       final_consumer: 'N', simples: 'N', st: 'N', purpose: '1',
       direction: null, tb_cfop_id: null, tb_state_id: null,
-      tb_observation_id: null, tb_taxes_id: null }]])
+      tb_observation_id: null, tb_taxes_ibscbs_id: 3 }]])
     const rule = await findTaxRule('setes_setes',
       { ...baseCriteria, directRuleId: 77 })
     expect(rule?.id).toBe(77)
+    expect(rule?.taxesIbscbsId).toBe(3)   // IBS.E10.P2: o seletor lê o elo do registro da reforma
     expect(mockQuery.mock.calls[0][0]).toContain('WHERE id = ?')
     expect(mockQuery.mock.calls[0][0]).not.toContain('origin')
   })
@@ -476,5 +477,137 @@ describe('tax-rules repository', () => {
     expect(countSql).toContain("r.deleted = 'N' AND r.tb_institution_id = ?")
     expect(mockQuery.mock.calls[1][1]).toEqual(
       [1, '%8471%', '%8471%', '%8471%'])
+  })
+})
+
+// ---------------------------------------------------------------------
+// IBS.E10.P2 — o elo da regra com o registro da reforma tributária (tb_taxes_ibscbs, migration 090): só para registro VIVO do
+// MESMO estabelecimento (A-CLS2), lido com trava ANTES de gravar; na edição, a chave ausente não mexe (A-CLS1). Banco simulado: o
+// caso afirma o SQL emitido.
+// ---------------------------------------------------------------------
+
+describe('IBS.E10.P2 — o elo com o registro da reforma tributária', () => {
+  const mockGetConnection = (pool as any).getConnection as jest.Mock
+  const selector = { origin: '0', direction: 'S', finalConsumer: 'N', simples: 'N', st: 'N', purpose: '0' }
+  const sqlOf = (call: any[]): string => String(call[0]).replace(/\s+/g, ' ')
+  const LOCK = "SELECT id, classification_code FROM `setes_setes`.tb_taxes_ibscbs WHERE id = ? AND tb_institution_id = ? AND deleted = 'N' LOCK IN SHARE MODE"
+
+  /** Conexão da cascata: MAX+1, a leitura travante do registro (vivo ou não) e as gravações. */
+  function conn(registerAlive: boolean) {
+    const c = {
+      beginTransaction: jest.fn(), commit: jest.fn(), rollback: jest.fn(), release: jest.fn(),
+      query: jest.fn().mockImplementation(async (sql: string) => {
+        if (/MAX\(/i.test(sql)) return [[{ nextId: 12 }]]
+        if (/FROM `setes_setes`\.tb_taxes_ibscbs/.test(sql)) return [registerAlive ? [{ id: 4, classification_code: '000001' }] : []]
+        return [{ affectedRows: 1 }]
+      }),
+    }
+    mockGetConnection.mockResolvedValue(c)
+    return c
+  }
+  const body = (sel: object) => taxRuleBodyDto.parse({ selector: { ...selector, ...sel }, ipi: { cst: '50', aliq: 0 } })
+  const ruleInsert = (c: any) => c.query.mock.calls.find((x: any[]) => sqlOf(x).startsWith('INSERT INTO `setes_setes`.tb_tax_rule ('))
+  const ruleUpdate = (c: any) => c.query.mock.calls.find((x: any[]) => sqlOf(x).startsWith('UPDATE `setes_setes`.tb_tax_rule SET'))
+  const lockAt = (c: any) => c.query.mock.calls.findIndex((x: any[]) => sqlOf(x) === LOCK)
+
+  it('criar com registro vivo: a leitura travante (registro, institution) vem ANTES do INSERT, que grava tb_taxes_ibscbs_id', async () => {
+    const c = conn(true)
+    await repo.insertTaxRuleCascade('setes_setes', 98, body({ taxesIbscbsId: 4 }))
+    const lock = lockAt(c)
+    expect(lock).toBeGreaterThan(-1)
+    expect(c.query.mock.calls[lock][1]).toEqual([4, 98])
+    const insert = ruleInsert(c)
+    expect(c.query.mock.calls.indexOf(insert)).toBeGreaterThan(lock)
+    expect(sqlOf(insert)).toContain('tb_state_id, tb_observation_id, tb_taxes_ibscbs_id, created_at')
+    expect(sqlOf(insert)).not.toContain('tb_taxes_id')
+    expect(insert[1][14]).toBe(4)
+    expect(c.commit).toHaveBeenCalled()
+  })
+
+  it('criar com registro inexistente, excluído ou de outro estabelecimento (a leitura filtra pela institution do token): '
+    + '422 TAXES_IBSCBS_NOT_FOUND no campo do elo, nada gravado', async () => {
+    const c = conn(false)
+    await expect(repo.insertTaxRuleCascade('setes_setes', 98, body({ taxesIbscbsId: 4 }))).rejects.toMatchObject({
+      statusCode: 422, code: 'TAXES_IBSCBS_NOT_FOUND',
+      fields: [{ field: 'selector.taxesIbscbsId', message: 'Registro da reforma 4 não existe neste estabelecimento ou foi excluído' }],
+    })
+    expect(ruleInsert(c)).toBeUndefined()
+    expect(c.query.mock.calls.some((x: any[]) => /INSERT INTO `setes_setes`\.tb_tax_rule_/.test(sqlOf(x)))).toBe(false)
+    expect(c.rollback).toHaveBeenCalled()
+    expect(c.commit).not.toHaveBeenCalled()
+  })
+
+  it('criar sem o elo (ou com null): não lê o registro e grava NULL', async () => {
+    for (const sel of [{}, { taxesIbscbsId: null }]) {
+      const c = conn(true)
+      await repo.insertTaxRuleCascade('setes_setes', 98, body(sel))
+      expect(lockAt(c)).toBe(-1)
+      expect(ruleInsert(c)[1][14]).toBeNull()
+    }
+  })
+
+  it('editar com registro vivo: trava antes do UPDATE, que grava o elo', async () => {
+    const c = conn(true)
+    await repo.updateTaxRuleCascade('setes_setes', 98, 42, body({ taxesIbscbsId: 4 }))
+    const update = ruleUpdate(c)
+    expect(lockAt(c)).toBeGreaterThan(-1)
+    expect(c.query.mock.calls.indexOf(update)).toBeGreaterThan(lockAt(c))
+    expect(sqlOf(update)).toContain('tb_observation_id = ?, tb_taxes_ibscbs_id = ?, updated_at = NOW()')
+    expect(update[1].slice(-3)).toEqual([4, 42, 98])
+  })
+
+  it('editar com registro morto ou de outro estabelecimento: 422 e nenhum UPDATE', async () => {
+    const c = conn(false)
+    await expect(repo.updateTaxRuleCascade('setes_setes', 98, 42, body({ taxesIbscbsId: 4 }))).rejects.toMatchObject({
+      statusCode: 422, code: 'TAXES_IBSCBS_NOT_FOUND',
+    })
+    expect(ruleUpdate(c)).toBeUndefined()
+    expect(c.rollback).toHaveBeenCalled()
+  })
+
+  it('A-CLS1 — editar SEM a chave: o UPDATE não cita a coluna e não lê o registro (o elo gravado fica)', async () => {
+    const c = conn(true)
+    const withoutKey = body({})
+    expect('taxesIbscbsId' in withoutKey.selector).toBe(false)
+    await repo.updateTaxRuleCascade('setes_setes', 98, 42, withoutKey)
+    expect(sqlOf(ruleUpdate(c))).not.toContain('tb_taxes_ibscbs_id')
+    expect(sqlOf(ruleUpdate(c))).toContain('tb_observation_id = ?, updated_at = NOW()')
+    expect(ruleUpdate(c)[1].slice(-2)).toEqual([42, 98])
+    expect(lockAt(c)).toBe(-1)
+  })
+
+  it('A-CLS1 — editar com null: grava NULL (desliga) sem ler o registro', async () => {
+    const c = conn(true)
+    await repo.updateTaxRuleCascade('setes_setes', 98, 42, body({ taxesIbscbsId: null }))
+    expect(sqlOf(ruleUpdate(c))).toContain('tb_taxes_ibscbs_id = ?')
+    expect(ruleUpdate(c)[1].slice(-3)).toEqual([null, 42, 98])
+    expect(lockAt(c)).toBe(-1)
+  })
+
+  it('o taxesId antigo que o app ainda manda é descartado pelo DTO e vale como ausente (não mexe no elo)', async () => {
+    const parsed = body({ taxesId: 7 })
+    expect('taxesId' in parsed.selector).toBe(false)
+    expect((parsed.selector as any).taxesIbscbsId).toBeUndefined()
+    const c = conn(true)
+    await repo.updateTaxRuleCascade('setes_setes', 98, 42, parsed)
+    expect(sqlOf(ruleUpdate(c))).not.toContain('tb_taxes')
+  })
+
+  it('o DTO recusa elo que não é id positivo', () => {
+    for (const bad of [0, -1, 1.5, '4']) {
+      expect(taxRuleBodyDto.safeParse({ selector: { ...selector, taxesIbscbsId: bad }, ipi: { cst: '50', aliq: 0 } }).success)
+        .toBe(false)
+    }
+  })
+
+  it('o detalhe devolve o elo em selector.taxesIbscbsId', async () => {
+    mockQuery.mockReset()
+    mockQuery
+      .mockResolvedValueOnce([[{ id: 42, tb_institution_id: 98, origin: '0', direction: 'S', final_consumer: 'N', simples: 'N',
+        st: 'N', purpose: '0', tb_taxes_ibscbs_id: 4 }]])
+      .mockResolvedValue([[]])
+    const detail = await repo.getTaxRule('setes_setes', 98, 42)
+    expect(detail!.selector.taxesIbscbsId).toBe(4)
+    expect('taxesId' in detail!.selector).toBe(false)
   })
 })

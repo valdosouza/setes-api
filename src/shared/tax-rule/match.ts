@@ -38,7 +38,7 @@ function toSelector(row: any): TaxRuleSelector {
     cfopId:        row.tb_cfop_id,
     stateId:       row.tb_state_id,
     observationId: row.tb_observation_id,
-    taxesId:       row.tb_taxes_id,
+    taxesIbscbsId: row.tb_taxes_ibscbs_id,
   }
 }
 
