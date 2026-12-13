@@ -15,14 +15,14 @@ import {
 import { HttpError } from '../shared/errors/http-error'
 import { InstitutionPayload } from '../shared/types/express'
 import * as barrel from '../shared/field-config'
-import * as fieldsLib from 'fiscal-api/fields'
+import * as fieldsLib from 'auth-api/fields'
 import fs from 'fs'
 import path from 'path'
 
 jest.mock('../shared/field-config/field-config.repository')
 // T1: a biblioteca real, com espiões que repassam (a grade da T2 segue comparando o comportamento real)
-jest.mock('fiscal-api/fields', () => {
-  const actual = jest.requireActual('fiscal-api/fields')
+jest.mock('auth-api/fields', () => {
+  const actual = jest.requireActual('auth-api/fields')
   return { ...actual, resolveFields: jest.fn(actual.resolveFields), missingClientRequired: jest.fn(actual.missingClientRequired) }
 })
 
@@ -279,19 +279,19 @@ describe(`CAMPO.E10.P1 · S4 — membro herdado conta como ausente (o adaptador 
   })
 })
 
-// ── T1 — o adaptador DELEGA à biblioteca `fiscal-api/fields` (mudança 3 da ficha) ───────────────────────────────────────────────────────
-describe('CAMPO.E10.P1 · T1 — `@shared/field-config` é adaptador fino sobre `fiscal-api/fields`', () => {
+// ── T1 — o adaptador DELEGA à biblioteca `auth-api/fields` (desde o AUTH.E7.P1) ───────────────────────────────────────────────────────
+describe('CAMPO.E10.P1 · T1 — `@shared/field-config` é adaptador fino sobre `auth-api/fields` (AUTH.E7.P1)', () => {
   const servicePath = path.join(__dirname, '..', 'shared', 'field-config', 'field-config.service.ts')
   const typesPath = path.join(__dirname, '..', 'shared', 'field-config', 'field-config.types.ts')
 
   it('(a) o fonte importa a regra da biblioteca e não guarda cópia dela (nem dos tipos)', () => {
     const src = fs.readFileSync(servicePath, 'utf8')
-    expect(src).toContain("import { resolveFields, missingClientRequired } from 'fiscal-api/fields'")
-    expect(src).toContain("export { fieldNameToCamel } from 'fiscal-api/fields'")
+    expect(src).toContain("import { resolveFields, missingClientRequired } from 'auth-api/fields'")
+    expect(src).toContain("export { fieldNameToCamel } from 'auth-api/fields'")
     for (const copy of ['configByField', 'function valueAtPath', 'String(value).trim()', '.replace(/_([a-z0-9])/g', "'Campo obrigatório (configuração do cliente)'"])
       expect([copy, src.includes(copy)]).toEqual([copy, false])
     const types = fs.readFileSync(typesPath, 'utf8')
-    expect(types).toContain("export type { CatalogFieldRow, FieldConfigRow, ResolvedField } from 'fiscal-api/fields'")
+    expect(types).toContain("export type { CatalogFieldRow, FieldConfigRow, ResolvedField } from 'auth-api/fields'")
     expect(types).not.toMatch(/\binterface\s+\w+/)
   })
 

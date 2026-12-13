@@ -23,9 +23,12 @@ function walk(dir: string): string[] {
 // sem I/O) com a fórmula oficial do vNF, lida pelo ERP (que cunha o total do ramo de mercadoria) e pela nfe-api (que confere).
 // CAMPO.E10.P1 (D-CF6 e D-CF10; S3 da ficha do fiscal-api:CAMPOS.E1.P1): `fiscal-api/fields` — a regra PURA do motor de campos (catálogo ×
 // ajuste do cliente e a conferência do salvar; sem banco, sem HTTP, sem tipo de token), aceita em qualquer arquivo como as outras peças
-// puras; o adaptador `@shared/field-config` guarda a leitura, o cache e o 400. Na A2 vira `auth-api/fields` (D-CF10).
-const ALLOWED = new Set(['fiscal-api/reading', 'fiscal-api/federal-id', 'fiscal-api/ibscbs-assessment', 'fiscal-api/merchandise-total',
-  'fiscal-api/fields'])
+// puras; o adaptador `@shared/field-config` guarda a leitura, o cache e o 400.
+// AUTH.E7.P1 (D-CF10, D-AU25 — a A2): o motor passou a `auth-api/fields`; `fiscal-api/fields` SAI do aceito (recusado em qualquer arquivo)
+// e a cerca olha também o pacote da auth-api, onde só `auth-api/fields` é aceito. Os outros subpaths publicados pela v0.4.0
+// (`auth-api/access-views`, `auth-api/registry-declaration.json`) ficam recusados até o `setes-api:AUTH.E7.P2` os usar (T6, T7).
+const ALLOWED = new Set(['fiscal-api/reading', 'fiscal-api/federal-id', 'fiscal-api/ibscbs-assessment', 'fiscal-api/merchandise-total'])
+const AUTH_API_ALLOWED = new Set(['auth-api/fields'])
 // Costura A1 da auth-api (D-AU6, Valdo 2026-10-31): o 3º subpath é o LEITOR do veredito de acesso `fiscal-api/access` (a pilha de views
 // publicada — nada de escrita). Só o ADAPTADOR o importa (`@shared/access` — um leitor no setes-api) e a prova das views em banco descartável.
 const ALLOWED_ONLY_IN: Readonly<Record<string, readonly string[]>> = {
@@ -59,31 +62,33 @@ function moduleSpecs(fileName: string, code: string): string[] {
 
 /** O predicado da cerca: `rel` é o caminho do arquivo a partir da raiz do setes-api, com barras. */
 function refused(rel: string, spec: string): boolean {
+  if (/^auth-api(?:\/|$)/.test(spec)) return !AUTH_API_ALLOWED.has(spec)
   if (!/^fiscal-api(?:\/|$)/.test(spec) || ALLOWED.has(spec)) return false
   const onlyIn = ALLOWED_ONLY_IN[spec]
   return !(onlyIn && onlyIn.includes(rel))
 }
 
-describe('cerca F2a — o setes-api só importa `fiscal-api/reading`, `fiscal-api/federal-id`, `fiscal-api/ibscbs-assessment`, `fiscal-api/merchandise-total`, `fiscal-api/fields` e (só no adaptador) `fiscal-api/access`', () => {
-  it('nenhum import/require/import() de `fiscal-api` (raiz) ou de outro subpath dele', () => {
+describe('cerca F2a — o setes-api só importa `fiscal-api/reading`, `fiscal-api/federal-id`, `fiscal-api/ibscbs-assessment`, `fiscal-api/merchandise-total`, (só no adaptador) `fiscal-api/access` e, da auth-api, só `auth-api/fields`', () => {
+  it('nenhum import/require/import() de `fiscal-api` (raiz) ou de outro subpath dele, nem de `auth-api` fora do `auth-api/fields`', () => {
     const bad: string[] = []
     for (const f of ROOTS.flatMap(walk)) {
       if (f === __filename) continue
       const code = fs.readFileSync(f, 'utf8')
-      if (!code.includes('fiscal-api')) continue
+      if (!code.includes('fiscal-api') && !code.includes('auth-api')) continue
       const rel = path.relative(path.join(__dirname, '..', '..'), f).replace(/\\/g, '/')
       for (const spec of moduleSpecs(f, code)) if (refused(rel, spec)) bad.push(`${rel}: ${spec}`)
     }
     expect(bad).toEqual([])
   })
-  it('o leitor da cerca, com fontes sintéticos: vê aspas e crases, `import x = require()` e `typeof import()`; `fiscal-api/fields` em qualquer arquivo, `fiscal-api/access` só no adaptador (CAMPO.E10.P1)', () => {
+  it('o leitor da cerca, com fontes sintéticos: vê aspas e crases, `import x = require()` e `typeof import()`; `auth-api/fields` em qualquer arquivo e `fiscal-api/fields` em nenhum (AUTH.E7.P1), `fiscal-api/access` só no adaptador', () => {
     const refusedIn = (rel: string, code: string): string[] => moduleSpecs('sintetico.ts', code).filter(s => refused(rel, s))
     const anyFile = 'src/modules/x/x.service.ts'
     // aceitos em qualquer arquivo
-    expect(refusedIn(anyFile, "import { resolveFields } from 'fiscal-api/fields'")).toEqual([])
-    expect(refusedIn(anyFile, "export { fieldNameToCamel } from 'fiscal-api/fields'")).toEqual([])
-    expect(refusedIn(anyFile, "export type { ResolvedField } from 'fiscal-api/fields'")).toEqual([])
-    expect(refusedIn(anyFile, 'const f = require(`fiscal-api/fields`)')).toEqual([])
+    expect(refusedIn(anyFile, "import { resolveFields } from 'auth-api/fields'")).toEqual([])
+    expect(refusedIn(anyFile, "export { fieldNameToCamel } from 'auth-api/fields'")).toEqual([])
+    expect(refusedIn(anyFile, "export type { ResolvedField } from 'auth-api/fields'")).toEqual([])
+    expect(refusedIn(anyFile, 'const f = require(`auth-api/fields`)')).toEqual([])
+    expect(refusedIn('src/shared/field-config/field-config.service.ts', "import { resolveFields } from 'auth-api/fields'")).toEqual([])
     expect(refusedIn(anyFile, "import { readInvoice } from 'fiscal-api/reading'")).toEqual([])
     // recusados: a raiz por toda forma de importar, e caminho que não é o subpath publicado
     expect(refusedIn(anyFile, "import x = require('fiscal-api')")).toEqual(['fiscal-api'])
@@ -94,6 +99,21 @@ describe('cerca F2a — o setes-api só importa `fiscal-api/reading`, `fiscal-ap
     expect(refusedIn(anyFile, "import { x } from 'fiscal-api/fields/fields'")).toEqual(['fiscal-api/fields/fields'])
     expect(refusedIn(anyFile, "import { x } from 'fiscal-api/dist/fields'")).toEqual(['fiscal-api/dist/fields'])
     expect(refusedIn(anyFile, "import { x } from 'fiscal-api/fieldsx'")).toEqual(['fiscal-api/fieldsx'])
+    // AUTH.E7.P1: o motor de campos do núcleo saiu — `fiscal-api/fields` recusado em todo arquivo, por toda forma de importar
+    expect(refusedIn(anyFile, "import { resolveFields } from 'fiscal-api/fields'")).toEqual(['fiscal-api/fields'])
+    expect(refusedIn('src/shared/field-config/field-config.service.ts', "export { fieldNameToCamel } from 'fiscal-api/fields'")).toEqual(['fiscal-api/fields'])
+    expect(refusedIn(anyFile, "export type { ResolvedField } from 'fiscal-api/fields'")).toEqual(['fiscal-api/fields'])
+    expect(refusedIn(anyFile, 'const f = require(`fiscal-api/fields`)')).toEqual(['fiscal-api/fields'])
+    // auth-api: a raiz, caminho interno e os subpaths que o AUTH.E7.P2 ainda vai liberar
+    expect(refusedIn(anyFile, "import x = require('auth-api')")).toEqual(['auth-api'])
+    expect(refusedIn(anyFile, "type T = typeof import('auth-api')")).toEqual(['auth-api'])
+    expect(refusedIn(anyFile, 'const n = import(`auth-api`)')).toEqual(['auth-api'])
+    expect(refusedIn(anyFile, "import { x } from 'auth-api/fields/fields'")).toEqual(['auth-api/fields/fields'])
+    expect(refusedIn(anyFile, "import { x } from 'auth-api/dist/fields'")).toEqual(['auth-api/dist/fields'])
+    expect(refusedIn(anyFile, "import { x } from 'auth-api/fieldsx'")).toEqual(['auth-api/fieldsx'])
+    expect(refusedIn(anyFile, "import { v } from 'auth-api/access-views'")).toEqual(['auth-api/access-views'])
+    expect(refusedIn(anyFile, "import d from 'auth-api/registry-declaration.json'")).toEqual(['auth-api/registry-declaration.json'])
+    expect(refusedIn(anyFile, "import p from 'auth-api/package.json'")).toEqual(['auth-api/package.json'])
     // o leitor do veredito de acesso: só no adaptador
     expect(refusedIn('src/shared/access/index.ts', "import { a } from 'fiscal-api/access'")).toEqual([])
     expect(refusedIn(anyFile, "import { a } from 'fiscal-api/access'")).toEqual(['fiscal-api/access'])

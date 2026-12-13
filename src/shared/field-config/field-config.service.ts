@@ -1,6 +1,6 @@
 import { InstitutionPayload } from '@shared/types/express'
 import { HttpError } from '@shared/errors/http-error'
-import { resolveFields, missingClientRequired } from 'fiscal-api/fields'
+import { resolveFields, missingClientRequired } from 'auth-api/fields'
 import {
   listCatalogFields, listFieldConfig, findInterfaceIdByKey,
 } from './field-config.repository'
@@ -8,9 +8,9 @@ import { ResolvedField } from './field-config.types'
 
 /**
  * ADAPTADOR FINO do motor de campos (CAMPO.E10.P1 — D-CF6, D-CF10, PM-17): a regra PURA (catálogo × ajuste do cliente, decisão 7, e a
- * obrigatoriedade comercial no salvar, decisões 1 e 2) é a biblioteca `fiscal-api/fields`; aqui ficam só a leitura (repositório), o cache
- * TTL em memória das telas resolvidas e da busca da tela pela chave (molde do flag.service) e o erro HTTP 400 `REQUIRED_FIELDS`. Na A2
- * (`auth-api:AUTH.E2.P4`) a peça passa a `auth-api/fields` sem mudar a forma e este adaptador troca só o import (D-CF10).
+ * obrigatoriedade comercial no salvar, decisões 1 e 2) é a biblioteca `auth-api/fields`; aqui ficam só a leitura (repositório), o cache
+ * TTL em memória das telas resolvidas e da busca da tela pela chave (molde do flag.service) e o erro HTTP 400 `REQUIRED_FIELDS`. Até a A2
+ * a biblioteca morava no núcleo fiscal; no `setes-api:AUTH.E7.P1` passou à auth-api sem mudar a forma — só o import (D-CF10).
  */
 
 const TTL_MS = Number(process.env.FIELD_CONFIG_CACHE_TTL_MS ?? 60_000)
@@ -49,7 +49,7 @@ export function invalidateFieldConfig(institutionId: number, interfaceId: number
 }
 
 /** snake_case da coluna → camelCase do payload (contrato JSON da casa) — a da biblioteca. */
-export { fieldNameToCamel } from 'fiscal-api/fields'
+export { fieldNameToCamel } from 'auth-api/fields'
 
 async function findInterfaceIdByKeyCached(moduleKey: string): Promise<number | null> {
   const hit = interfaceKeyCache.get(moduleKey)
