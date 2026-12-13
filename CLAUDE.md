@@ -135,8 +135,8 @@ src/
 │   │                        # SQL merchandiseKindSql() saem do MESMO array; CHECK binário ck_product_kind (migration 087)
 │   │                        # conferido no boot (assertProductKindChecks). Peça pura (não importa outra peça)
 │   ├── field-config/        # adaptador FINO do motor de campos (CAMPO.E10.P1 — D-CF6/D-CF10): a regra pura (catálogo × ajuste do
-│   │                        # cliente e a conferência do salvar) é a biblioteca `fiscal-api/fields`; aqui só a leitura, o cache
-│   │                        # TTL e o 400 REQUIRED_FIELDS. Na A2 vira `auth-api/fields` (troca os imports: adaptador, teste e cerca F2a)
+│   │                        # cliente e a conferência do salvar) é a biblioteca `auth-api/fields` (pacote `vendor/auth-api-X.Y.Z.tgz`,
+│   │                        # cerca auth-api-package-fence; desde o AUTH.E7.P1); aqui só a leitura, o cache TTL e o 400 REQUIRED_FIELDS
 │   ├── errors/http-error.ts # Custom HTTP error class
 │   ├── http/controller-utils.ts # handleError + parseId (todo controller usa)
 │   ├── logger/logger.ts     # Simple console logger with timestamps
