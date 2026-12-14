@@ -1,7 +1,8 @@
 import fs     from 'fs'
 import path   from 'path'
-import pool   from '@shared/db/connection'
 import logger from '@shared/logger/logger'
+import { migrationPool } from './migration-pool'
+import { assertAppAccountExists, tenantGrantStatement } from './tenant-grant'
 import { getAppliedMigrationRows, recordMigration } from './repository'
 import { F2A_PASSIVO_NAME, F2A_TOMBSTONE_NAME } from './f2a-names'
 
@@ -100,11 +101,19 @@ export function splitStatements(sql: string): string[] {
   return statements.filter(s => s.length > 0)
 }
 
-export async function runMigrationsForSchema(schemaName: string): Promise<void> {
-  const conn = await pool.getConnection()
+/**
+ * As migrations pendentes de um schema de cliente, pela conta de MIGRAÇÃO (AUTH.E7.P2.T3 — nunca a do app). `grantApp` (o onboarding e a
+ * reativação pela edição): logo depois do `CREATE SCHEMA`, o GRANT do schema à conta do app (`tenant-grant.ts`); o boot não o pede.
+ */
+export async function runMigrationsForSchema(schemaName: string, opts: { grantApp?: boolean } = {}): Promise<void> {
+  const conn = await migrationPool().getConnection()
 
   try {
     await conn.query(`CREATE SCHEMA IF NOT EXISTS \`${schemaName}\``)
+    if (opts.grantApp) {
+      await assertAppAccountExists(conn)
+      await conn.query(tenantGrantStatement(schemaName))
+    }
     await conn.query(`USE \`${schemaName}\``)
 
     // Garante que a tabela de controle de migrations existe antes de qualquer coisa
@@ -151,7 +160,7 @@ export async function runMigrationsForSchema(schemaName: string): Promise<void> 
 }
 
 export async function runMigrationsForAllInstitutions(): Promise<void> {
-  const [institutions] = await pool.query<any[]>(
+  const [institutions] = await migrationPool().query<any[]>(
     "SELECT schema_name FROM setes_central.tb_institution WHERE active = 'S' AND deleted = 'N'"
   )
 

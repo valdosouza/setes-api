@@ -25,6 +25,7 @@ import path from 'path'
 import mysql from 'mysql2/promise'
 import dotenv from 'dotenv'
 import { todayIn, DEFAULT_TIME_ZONE } from '../src/shared/time-zone'
+import { migrationAccount } from '../src/migrations/migration-pool'
 dotenv.config()
 
 const DEFAULT_SCHEMA = 'setes_central'
@@ -67,11 +68,13 @@ function mapKind(dataType: string, columnType: string): string {
 async function main() {
   const { interfaceId, tables, out, apply } = parseArgs(process.argv.slice(2))
 
+  // AUTH.E7.P2.T3: pela conta de MIGRAÇÃO — o `--apply` grava no `tb_interface_has_field`, que a conta do app só lê (`ops/grants.sql`)
+  const { user, password } = migrationAccount()
   const conn = await mysql.createConnection({
     host: process.env.DB_HOST,
     port: Number(process.env.DB_PORT),
-    user: process.env.DB_USER,
-    password: process.env.DB_PASSWORD,
+    user,
+    password,
     charset: 'utf8mb4',
   })
 

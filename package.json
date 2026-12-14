@@ -6,12 +6,15 @@
     "start:dev": "npm run dev",
     "db:bootstrap": "tsx --require tsconfig-paths/register scripts/bootstrap-db.ts",
     "db:migrate": "tsx --require tsconfig-paths/register scripts/run-migrations.ts",
+    "grants:tenants": "tsx --require tsconfig-paths/register scripts/grant-tenant-schemas.ts",
     "fields:gen": "tsx scripts/gerar-interface-fields.ts",
     "errors:gen": "tsx scripts/gerar-error-catalog.ts",
     "check:privileges": "tsx --require tsconfig-paths/register scripts/check-privilege-catalog.ts",
     "build": "tsc",
     "start": "node scripts/start-production.js",
-    "test": "jest --runInBand --forceExit"
+    "test": "jest --runInBand --forceExit",
+    "test:live": "jest --runInBand --forceExit -c jest.live.config.js",
+    "test:grants": "jest --runInBand --forceExit -c jest.live.config.js src/__tests__/auth-e7-p2-grants.live.test.ts"
   },
   "dependencies": {
     "@xmldom/xmldom": "^0.8.15",
@@ -48,6 +51,10 @@
   "jest": {
     "preset": "ts-jest",
     "testEnvironment": "node",
+    "testPathIgnorePatterns": [
+      "/node_modules/",
+      "\\.live\\.test\\.ts$"
+    ],
     "moduleNameMapper": {
       "^@gateway/(.*)$": "<rootDir>/src/gateway/$1",
       "^@modules/(.*)$": "<rootDir>/src/modules/$1",

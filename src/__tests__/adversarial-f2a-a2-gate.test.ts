@@ -20,6 +20,10 @@ import { accessAnswer, ModelProfile } from '../test-setup/access-model'
 jest.mock('../shared/db/connection', () => ({
   __esModule: true, default: { query: jest.fn(), getConnection: jest.fn(), on: jest.fn(), end: jest.fn() },
 }))
+// setes-api:AUTH.E7.P2.T3: o runner usa a conta de MIGRAÇÃO — aqui, o MESMO dublê do pool (o pool real é recusado em teste de unidade)
+jest.mock('../migrations/migration-pool', () => ({
+  __esModule: true, migrationPool: () => jest.requireMock('../shared/db/connection').default,
+}))
 jest.mock('../shared/logger/logger', () => ({ __esModule: true, default: { error: jest.fn(), warn: jest.fn(), info: jest.fn() } }))
 jest.mock('../shared/errors/crash.repository', () => ({
   __esModule: true, newCrashRef: jest.fn(() => 'REFADVA2'), recordCrash: jest.fn().mockResolvedValue(undefined),

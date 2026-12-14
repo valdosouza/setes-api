@@ -8,6 +8,7 @@ import fs from 'fs'
 import path from 'path'
 import mysql from 'mysql2/promise'
 import dotenv from 'dotenv'
+import { migrationAccount } from '../src/migrations/migration-pool'
 dotenv.config()
 
 const SQL_DIR = process.env.SQL_DIR ?? path.resolve(__dirname, '..', '..', 'sql')
@@ -18,11 +19,13 @@ async function main() {
   const file = path.isAbsolute(arg) ? arg : path.join(SQL_DIR, arg)
   if (!fs.existsSync(file)) throw new Error(`Arquivo não encontrado: ${file}`)
 
+  // AUTH.E7.P2.T3: DDL e seed pela conta de MIGRAÇÃO (DB_MIGRATION_USER) — sem ela, falha alto (nunca DB_USER)
+  const { user, password } = migrationAccount()
   const conn = await mysql.createConnection({
     host: process.env.DB_HOST,
     port: Number(process.env.DB_PORT),
-    user: process.env.DB_USER,
-    password: process.env.DB_PASSWORD,
+    user,
+    password,
     multipleStatements: true,
     charset: 'utf8mb4',
   })

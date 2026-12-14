@@ -70,7 +70,7 @@ export async function createInstitution(
   await insertDefaultFlags(id)
 
   try {
-    await runMigrationsForSchema(schemaName)
+    await runMigrationsForSchema(schemaName, { grantApp: true })   // AUTH.E7.P2.T3: o GRANT do schema novo à conta do app
   } catch (err) {
     logger.error('Provisionamento do schema falhou — institution permanece inativa', {
       id, schemaName, err,
@@ -105,7 +105,7 @@ export async function editInstitution(
     if (state && state.active !== 'S') {
       await assertActivationHasAdmin(id)
       try {
-        await runMigrationsForSchema(state.schemaName)
+        await runMigrationsForSchema(state.schemaName, { grantApp: true })   // AUTH.E7.P2.T3: o mesmo provisionamento (GRANT idempotente)
       } catch (err) {
         logger.error('Provisionamento na reativação falhou — institution permanece inativa', { id, schemaName: state.schemaName, err })
         throw new HttpError(500,

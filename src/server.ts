@@ -24,6 +24,7 @@ import { awaitingFamiliesBootNote } from '@shared/invoice/invoice-fiscal-effect'
 import { assertInstitutionSourceKindSchema } from '@shared/catalog-owner'
 import pool from '@shared/db/connection'
 import { runMigrationsForAllInstitutions } from './migrations/runner'
+import { migrationPool, assertMigrationAccount } from './migrations/migration-pool'
 import { assertF2aFreezeTriggers } from './migrations/f2a-freeze-triggers'
 import { assertPrivilegeCatalog } from '@shared/auth/assert-privilege-catalog'
 import { assertCatalogUniqueNames } from '@shared/auth/catalog-unique'
@@ -70,10 +71,13 @@ async function bootstrap() {
     // NFE-API#9 (setes-api:NFE.E1.P8, S8): a leitura das faixas inutilizadas que o fisco ACEITOU (copiadas para a tabela de controle de
     // sequência ao abrir a consulta — D-NE309). Sem a view 003 da nfe-api ou sem o GRANT ao setes_api, o setes-api NÃO sobe.
     logger.info(`Faixas inutilizadas aceitas (view): ${await assertVoidedRangesReadable(pool)}`)
+    // AUTH.E7.P2.T3 (P-1/P-10): a conta de MIGRAÇÃO (DDL, gatilhos, GRANT) — sem ela o setes-api NÃO sobe (nunca cai para DB_USER)
+    logger.info(`Conta de migração: ${await assertMigrationAccount()}`)
     logger.info('Iniciando migrations...')
     await runMigrationsForAllInstitutions()
-    // D-F135 (F2a): os gatilhos de TRAVA da f2a_fiscal_passivo conferidos pelo NOME em cada schema — faltando, o setes-api NÃO sobe
-    logger.info(`Gatilhos de TRAVA da F2a: ${await assertF2aFreezeTriggers()}`)
+    // D-F135 (F2a): os gatilhos de TRAVA da f2a_fiscal_passivo conferidos pelo NOME em cada schema — faltando, o setes-api NÃO sobe.
+    // AUTH.E7.P2.T3: pela conta de migração (o information_schema.TRIGGERS só mostra o gatilho a quem tem TRIGGER — D-F132)
+    logger.info(`Gatilhos de TRAVA da F2a: ${await assertF2aFreezeTriggers(migrationPool())}`)
     logger.info(`Origem dos cadastros W/D (072 + 081, D-PR47, D-OI10): ${await assertInstitutionSourceKindSchema()}`)
     // D-IB100 (D-IB26): o domínio da opção de apuração do IBS/CBS tem a guarda BINÁRIA do banco em cada schema — faltando, NÃO sobe
     logger.info(`Opção de apuração IBS/CBS (migration 077): ${await assertIbscbsAssessmentChecks()}`)

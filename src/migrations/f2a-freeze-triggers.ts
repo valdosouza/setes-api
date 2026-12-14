@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import pool from '@shared/db/connection'
+import { migrationPool } from './migration-pool'
 import { assertSchema } from '@shared/db/schema'
 import { splitStatements } from './runner'
 
@@ -127,7 +127,7 @@ export async function f2aFreezeTriggersMissingIn(q: Q, s: string, specs = f2aFre
 }
 
 /** Conferência do BOOT (D-F135): todo schema ATIVO (os mesmos do runner) com os gatilhos da migration; senão o boot falha alto. */
-export async function assertF2aFreezeTriggers(q: Q = pool): Promise<string> {
+export async function assertF2aFreezeTriggers(q: Q = migrationPool()): Promise<string> {   // AUTH.E7.P2.T3: pela conta de migração
   const specs = f2aFreezeTriggerSpecs()
   if (!specs.length) return 'sem a migration f2a_fiscal_passivo nesta árvore (antes da F2a)'
   const [institutions] = await q.query("SELECT schema_name FROM setes_central.tb_institution WHERE active = 'S' AND deleted = 'N'")

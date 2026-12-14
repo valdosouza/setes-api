@@ -33,7 +33,7 @@ describe('editInstitution — a volta a ATIVO provisiona o schema', () => {
   it("N → S: roda as migrations do schema ANTES de gravar", async () => {
     mockActivation.mockResolvedValue({ schemaName: 'setes_cliente', active: 'N' })
     await editInstitution(7, { ...base, active: 'S' }, 1)
-    expect(mockMigrations).toHaveBeenCalledWith('setes_cliente')
+    expect(mockMigrations).toHaveBeenCalledWith('setes_cliente', { grantApp: true })   // AUTH.E7.P2.T3: o mesmo provisionamento
     expect(mockMigrations.mock.invocationCallOrder[0]).toBeLessThan(mockUpdate.mock.invocationCallOrder[0])
     expect(mockUpdate).toHaveBeenCalledWith(7, { ...base, active: 'S' }, 1)
   })

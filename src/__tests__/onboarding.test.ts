@@ -54,7 +54,7 @@ describe('createInstitution (POST /api/institutions absorve o onboarding)', () =
     // 3º arg = updatedBy (rastro do last-write-wins — Fase 3, decisão 1)
     expect(mockInsertCascade).toHaveBeenCalledWith(input, 'setes_alpha', null)
     expect(mockInsertDefaultFlags).toHaveBeenCalledWith(2)
-    expect(mockRunMigrations).toHaveBeenCalledWith('setes_alpha')
+    expect(mockRunMigrations).toHaveBeenCalledWith('setes_alpha', { grantApp: true })   // AUTH.E7.P2.T3: o GRANT do schema novo
     expect(mockHasAdmin).not.toHaveBeenCalled()
     expect(mockUpdateCascade).not.toHaveBeenCalled()                 // nada liga o estabelecimento no POST
   })
@@ -113,7 +113,7 @@ describe('editInstitution — a passagem N → S pede o admin (AUTH.E7.P2)', () 
     await editInstitution(2, { ...input, active: 'S' }, 501)
 
     expect(order).toEqual(['migrations', 'grava'])
-    expect(mockRunMigrations).toHaveBeenCalledWith('setes_alpha')
+    expect(mockRunMigrations).toHaveBeenCalledWith('setes_alpha', { grantApp: true })   // AUTH.E7.P2.T3: o GRANT do schema novo
     expect(mockUpdateCascade).toHaveBeenCalledWith(2, { ...input, active: 'S' }, 501)
   })
 
