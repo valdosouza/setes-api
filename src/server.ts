@@ -25,6 +25,7 @@ import { assertInstitutionSourceKindSchema } from '@shared/catalog-owner'
 import pool from '@shared/db/connection'
 import { runMigrationsForAllInstitutions } from './migrations/runner'
 import { migrationPool, assertMigrationAccount } from './migrations/migration-pool'
+import { assertAccessFreezeTriggers } from './migrations/access-freeze-triggers'
 import { assertF2aFreezeTriggers } from './migrations/f2a-freeze-triggers'
 import { assertPrivilegeCatalog } from '@shared/auth/assert-privilege-catalog'
 import { assertCatalogUniqueNames } from '@shared/auth/catalog-unique'
@@ -78,6 +79,9 @@ async function bootstrap() {
     // D-F135 (F2a): os gatilhos de TRAVA da f2a_fiscal_passivo conferidos pelo NOME em cada schema — faltando, o setes-api NÃO sobe.
     // AUTH.E7.P2.T3: pela conta de migração (o information_schema.TRIGGERS só mostra o gatilho a quem tem TRIGGER — D-F132)
     logger.info(`Gatilhos de TRAVA da F2a: ${await assertF2aFreezeTriggers(migrationPool())}`)
+    // AUTH.E7.P2.T3 (D-AU27, P-2/P-7): os gatilhos de LISTA POSITIVA da licença e da concessão (091) em cada schema, pelo CORPO — faltando
+    // ou diferentes, o setes-api NÃO sobe (a escrita de acesso do schema ficaria aberta à conta do app)
+    logger.info(`Gatilhos da escrita de ACESSO: ${await assertAccessFreezeTriggers(migrationPool())}`)
     logger.info(`Origem dos cadastros W/D (072 + 081, D-PR47, D-OI10): ${await assertInstitutionSourceKindSchema()}`)
     // D-IB100 (D-IB26): o domínio da opção de apuração do IBS/CBS tem a guarda BINÁRIA do banco em cada schema — faltando, NÃO sobe
     logger.info(`Opção de apuração IBS/CBS (migration 077): ${await assertIbscbsAssessmentChecks()}`)
