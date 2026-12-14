@@ -410,7 +410,11 @@ export function privilegeCatalogProblems(
   consumed: readonly ConsumedPrivilege[] = consumedPrivileges(),
   reserved: readonly ReservedPrivilege[] = RESERVED_PRIVILEGES,
 ): PrivilegeCatalogProblems {
-  const present = new Set(facts.catalog.map(r => pairKey(canonicalKey(r.interfaceKey), Number(r.privilegeId))))
+  const registered = new Set(facts.catalog.map(r => pairKey(canonicalKey(r.interfaceKey), Number(r.privilegeId))))
+  // D-AU29 (setes-api:AUTH.E7.P2): o CONFIGURAR de interface com config ou campo vivo é DERIVADO (`vw_interface_privilege`) — conta como
+  // presente sem linha no registro; o registrado segue valendo (o par exigido pelo código, e os guardados por config até a janela)
+  const derivedConfigure = facts.configurable.map(k => pairKey(canonicalKey(k), PRIVILEGE_ID[CONFIGURE_PRIVILEGE]))
+  const present = new Set([...registered, ...derivedConfigure])
   const rows = facts.privileges.map(p => ({ id: Number(p.id), description: p.description == null ? null : String(p.description) }))
   const byId = new Map(rows.map(p => [p.id, p.description]))
   const out: PrivilegeCatalogProblems = {

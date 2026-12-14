@@ -169,11 +169,11 @@ export async function removeInterfaceConfig(id: number, name: string): Promise<{
   if (!(await interfaceConfigExists(id, name))) {
     throw new HttpError(404, 'Configuração não encontrada no catálogo desta interface')
   }
-  // D-PV65: a última config leva o CONFIGURAR junto — salvo se ele segue EXIGIDO sem config (código, `general-configs`, reserva): a MESMA
-  // peça que diz o que o catálogo não pode perder (`requiredPairsOf`, sem a regra "tem config")
+  // D-PV65 como consequência da D-AU29 (setes-api:AUTH.E7.P2): o CONFIGURAR é derivado — sai com a última config/campo, salvo se segue
+  // EXIGIDO sem config (código, `general-configs`, reserva — `requiredPairsOf`, sem a regra "tem config"). Nada se grava no registro.
   const stillRequired = requiredPairsOf(row.i18nKey, { screen: false, configurable: false })
     .some(r => r.privilege === CONFIGURE_PRIVILEGE)
-  const result = await softDeleteInterfaceConfig(id, name, !stillRequired)
+  const { derivedConfigureGone } = await softDeleteInterfaceConfig(id, name)
   invalidateInterfaceConfigCatalog(id)
-  return result
+  return { retiredConfigure: derivedConfigureGone && !stillRequired }
 }

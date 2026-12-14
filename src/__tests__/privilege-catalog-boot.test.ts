@@ -113,10 +113,10 @@ describe('D-PV51 — conferência do catálogo, igualdade por interface (pura)',
       .map(m => `${m.interface}|${m.privilege}`)).toEqual(['partnerships|VISUALIZAR'])
   })
 
-  it('REGRA do CONFIGURAR: interface com config/campo (inclusive recurso) e general-configs sem o par gritam UMA vez', () => {
+  it('REGRA do CONFIGURAR: com config/campo o par é DERIVADO (D-AU29 — sem linha no registro, sem alarme); general-configs sem o par grita', () => {
     const cut = without(without(without(expectedCatalog(), 'billing', 11), 'general-configs', 11), 'customers', 11)
     const p = privilegeCatalogProblems(facts(cut))
-    expect(p.configureMissing).toEqual(['billing', 'customers', 'general-configs'])
+    expect(p.configureMissing).toEqual(['general-configs'])
     expect({ ...p, configureMissing: [] }).toEqual(EMPTY)
     // general-configs só é exigida se existir (a regra fala das interfaces vivas)
     const noGeneral = privilegeCatalogProblems(facts(without(expectedCatalog(), 'general-configs', 11),

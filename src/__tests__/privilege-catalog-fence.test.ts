@@ -105,13 +105,6 @@ const ALLOWED_LOOSE: Record<string, string> = {
     'ALTERAR/CANCELAR) — trocar o mapa exige trocar o registro',
   'src/modules/users/users.service.ts: if (ids.length > 0 && !ids.includes(PRIVILEGE_VISUALIZAR) && catalog.has(PRIVILEGE_VISUALIZAR)) ids.push(PRIVILEGE_VISUALIZAR) ×3':
     'regra da CONCESSÃO (D-PV58): todo verbo escolhido leva o VISUALIZAR da mesma interface — escreve a concessão, não decide ato',
-  "src/modules/interfaces/interfaces.repository.ts: `SELECT 1 FROM setes_central.tb_privilege WHERE id = ? AND deleted = 'N' AND BINARY description = 'CONFIGURAR'`, [PRIVILEGE_CONFIGURAR])":
-    'escritor do CATÁLOGO (D-PV25 regra 5, gate socrático da costura A1): a config que o Super grava leva o par CONFIGURAR da ' +
-    'interface na MESMA transação — confere o verbo vivo; escreve o registro, não decide ato',
-  'src/modules/interfaces/interfaces.repository.ts: [interfaceId, PRIVILEGE_CONFIGURAR])':
-    'escritor do CATÁLOGO (D-PV25 regra 5): o INSERT/revive do par (interface × CONFIGURAR) junto da config — não decide ato',
-  'src/modules/interfaces/interfaces.repository.ts: [interfaceId, PRIVILEGE_CONFIGURAR, interfaceId, interfaceId])':
-    'escritor do CATÁLOGO (D-PV65): a ÚLTIMA config excluída retira o par (interface × CONFIGURAR) na mesma transação — não decide ato',
 }
 
 /**
