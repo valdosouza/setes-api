@@ -31,9 +31,10 @@ function passwordWriters(): Array<{ file: string; sql: string }> {
 describe('CONV.E2.P7 — cerca dos escritores da senha (D-UC19)', () => {
   it('a cerca acha os escritores conhecidos (cerca que não acha nada não cerca)', () => {
     const where = passwordWriters().map(w => w.file.split(path.sep).join('/'))
-    expect(where).toEqual(expect.arrayContaining([
-      'modules/auth/auth.repository.ts', 'modules/users/users.repository.ts', 'shared/user/index.ts',
-    ]))
+    // setes-api:AUTH.E7.P2 (D-AU25/D-AU5): o cadastro de usuário não grava mais a senha (a 1ª senha da A-PV23 saiu do PUT); o ator nasce
+    // com a senha NULA (`shared/user` — a credencial é da auth-api); o `/auth/*` daqui segue até a janela (auth-api:AUTH.E2.P7.T4).
+    expect(where).toEqual(expect.arrayContaining(['modules/auth/auth.repository.ts', 'shared/user/index.ts']))
+    expect(where).not.toContain('modules/users/users.repository.ts')
   })
   it('todo comando que grava a senha grava o papel no MESMO comando — menos o rehash (a mesma senha)', () => {
     const offenders = passwordWriters()

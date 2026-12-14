@@ -1,12 +1,14 @@
 // Onda 3 do endurecer — POLÍTICA DE SENHA (D-EA5, D-EA13, D-EA16, A-EA9, D-EA36; `Infra-IA/prompts/prompt_endurecer_autenticacao.md`
 // §P.5 item 2: PP1–PP6). A peça `@shared/auth/password-policy` contra o VETOR compartilhado com o espelho Dart, as portas que a usam e o
-// arquivo da lista.
+// arquivo da lista. setes-api:AUTH.E7.P2 (D-AU25/D-AU5, 2026-12-14): o cadastro de usuário e o admin do onboarding deixaram de ser portas
+// de senha (a credencial é da auth-api); a peça Zod é provada por um objeto de prova no molde do antigo DTO.
 import fs from 'fs'
+import { z } from 'zod'
 import path from 'path'
 import { createHash } from 'crypto'
 import {
   passwordProblems, foldForComparison, emailLocalPart, PASSWORD_PROBLEM_MESSAGES, PASSWORD_RULE_HINT, PasswordProblem,
-  parseCommonPasswords, commonPasswords, assertPasswordPolicyReady, COMMON_PASSWORDS_FILE, newPasswordSchema,
+  parseCommonPasswords, commonPasswords, assertPasswordPolicyReady, COMMON_PASSWORDS_FILE, newPasswordSchema, refinePassword,
 } from '../shared/auth/password-policy'
 import { userCreateDto, userUpdateDto } from '../modules/users/users.dto'
 import { institutionCreateDto } from '../modules/institutions/institutions.dto'
@@ -129,6 +131,8 @@ describe('A-EA9/D-EA36 — a lista de senhas comuns', () => {
 
 describe('PP1 — as portas usam a MESMA peça e ancoram no campo da senha', () => {
   const base = { nameCompany: 'Fulano', nickTrade: 'Fulano', email: 'valdo@setes.com.br' }
+  /** A peça Zod da política como uma porta a monta (o molde do antigo DTO de usuários — AUTH.E7.P2 tirou a senha dele). */
+  const probeDto = z.object({ email: z.string().email(), password: newPasswordSchema }).superRefine(refinePassword('password', 'email'))
   const firstMessage = (r: { success: boolean, error?: { issues: { path: (string | number)[], message: string }[] } }) =>
     r.success ? null : { path: r.error!.issues[0].path.join('.'), message: r.error!.issues[0].message }
 
@@ -137,26 +141,24 @@ describe('PP1 — as portas usam a MESMA peça e ancoram no campo da senha', () 
     ['        ', PASSWORD_PROBLEM_MESSAGES['blank']],
     ['senha123', PASSWORD_PROBLEM_MESSAGES['common']],
     ['xvaldo99', PASSWORD_PROBLEM_MESSAGES['contains-email']],
-  ])('users POST/PUT com %j → %s', (password, message) => {
-    expect(firstMessage(userCreateDto.safeParse({ ...base, password }) as never)).toEqual({ path: 'password', message })
-    expect(firstMessage(userUpdateDto.safeParse({ ...base, password }) as never)).toEqual({ path: 'password', message })
+  ])('a peça Zod (newPasswordSchema + refinePassword) com %j → %s, no campo password', (password, message) => {
+    expect(firstMessage(probeDto.safeParse({ email: base.email, password }) as never)).toEqual({ path: 'password', message })
   })
 
-  it('users PUT sem senha (null/ausente) não julga nada; senha boa passa', () => {
-    expect(userUpdateDto.safeParse({ ...base, password: null }).success).toBe(true)
-    expect(userUpdateDto.safeParse({ ...base }).success).toBe(true)
-    expect(userCreateDto.safeParse({ ...base, password: 'kq7#mv2x' }).success).toBe(true)
+  it('senha boa passa pela peça Zod', () => {
+    expect(probeDto.safeParse({ email: base.email, password: 'kq7#mv2x' }).success).toBe(true)
   })
 
-  it('admin do onboarding (institutions) recusa pelas mesmas regras, ancorado em admin.password', () => {
-    const admin = (password: string) => ({ ...base, password })
-    for (const [password, message] of [['abc12', PASSWORD_PROBLEM_MESSAGES['too-short']], ['12345678', PASSWORD_PROBLEM_MESSAGES['common']],
-      ['valdo2026', PASSWORD_PROBLEM_MESSAGES['contains-email']]]) {
-      const r = institutionCreateDto.safeParse({ admin: admin(password) })
-      expect(r.success).toBe(false)
-      const issue = r.error!.issues.find(i => i.path.join('.') === 'admin.password')
-      expect(issue?.message).toBe(message)
+  it('AUTH.E7.P2: o cadastro de usuário e o onboarding não são mais portas de senha — users recusa QUALQUER senha (é da auth-api), institutions não lê admin', () => {
+    for (const password of ['kq7#mv2x', 'senha123', null]) {
+      for (const dto of [userCreateDto, userUpdateDto]) {
+        const r = dto.safeParse({ ...base, password })
+        expect(r.success).toBe(false)
+        expect(firstMessage(r as never)).toEqual({ path: 'password', message: 'Gravado pela auth-api (AUTH.E7.P2) — não se envia ao setes-api' })
+      }
     }
+    const r = institutionCreateDto.safeParse({ admin: { ...base, password: 'abc12' } })
+    expect((r.success ? [] : r.error.issues).filter(i => i.path[0] === 'admin')).toEqual([])
   })
 
   it('newPasswordSchema sozinho (sem e-mail) só julga a forma — a lista vem pelo refine do objeto', () => {

@@ -1,12 +1,10 @@
 /// <reference types="jest" />
 // GATE ADVERSARIAL da D-RS7/D-RS13 (2026-11-01 — branch `super-reset`): ataca o `scripts/reset-super-password.ts` INTEIRO (rodado no
 // processo do jest, com dublê do banco e o MAILER REAL sobre um nodemailer dublado — nenhum e-mail sai, nenhuma linha do `.env` entra)
-// e a peça `@modules/auth/super-password-reset`. Parte 3 = prova AO VIVO em SCHEMA DESCARTÁVEL (molde da Parte 2 do
-// super-password-reset-d-pv46.test.ts): o alvo deixa de ser Super DURANTE o ato. `setes_central` só é LIDA (impressão digital).
+// e a peça `@modules/auth/super-password-reset`. (A Parte 3 — a corrida ao vivo com o escritor do vínculo — saiu no AUTH.E7.P2.)
 // Os `it.failing` são ACHADOS CONFIRMADOS (vermelhos de propósito): quando o autor corrigir, o jest acusa e o `.failing` vira `it`.
 // Achados: ADV-RS13-01 (CORRIGIDO pela D-EA21 — mascarar na mailer), ADV-RS13-02, ADV-RS16-01, ADV-RS7-01 (CORRIGIDOS pelo autor na mesma
 // sessão — viraram `it`) e ADV-RS16-02 (semântica fixada — questão ao Valdo, Q-EA22).
-import fs from 'fs'
 import path from 'path'
 
 // ---- dublês (o prefixo `mock` deixa o jest.mock içado referenciar — o MESMO objeto vale dentro do isolateModules) ------------------
@@ -408,150 +406,10 @@ describe('ADV D-RS16 — o ensaio promete o que o ato recusa', () => {
 })
 
 // ======================================================================================================================
-// Parte 3 — AO VIVO em schema descartável: o alvo deixa de ser Super DURANTE o ato (entre a trava e o COMMIT)
+// Parte 3 (saiu em setes-api:AUTH.E7.P2 — D-AU25, 2026-12-14): a prova ao vivo do ADV-RS16-02 corria o ato contra o `setInstitutionLinks`
+// do setes-api (o `PUT /api/users/:id/institutions` do Super). O vínculo passou a ser escrito só pela auth-api; o escritor e a rota saíram
+// daqui, e com eles a corrida. A semântica fixada (Q-EA22) segue registrada no histórico deste arquivo.
 // ======================================================================================================================
-const hasEnv = fs.existsSync(path.join(REPO, '.env'))
-;(hasEnv ? describe : describe.skip)('ADV — vínculo mudando DURANTE o ato (MariaDB do dev, schema descartável; setes_central só lida)', () => {
-  const mysql = jest.requireActual('mysql2/promise') as typeof import('mysql2/promise')
-  const dotenv = jest.requireActual('dotenv') as typeof import('dotenv')
-  const env = dotenv.parse(fs.readFileSync(path.join(REPO, '.env')))
-  const cfg = () => ({ host: env.DB_HOST, port: Number(env.DB_PORT), user: env.DB_USER, password: env.DB_PASSWORD, timezone: 'Z' as const })
-  const PROBE = `setes_rs7adv_probe_${Date.now().toString(36)}`
-  let admin: import('mysql2/promise').Connection
-  let before = ''
-  const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
-
-  /** Conexão real com `setes_central.` trocado pelo descartável no TEXTO do SQL; `release` = fechar; [afterLink] roda depois da leitura do vínculo. */
-  const probeConn = (c: import('mysql2/promise').Connection, afterLink?: () => Promise<void>): any => new Proxy(c, {
-    get(target, prop, receiver) {
-      if (prop === 'query') {
-        return async (sql: string, params?: unknown[]) => {
-          const r = await target.query(sql.replace(/setes_central\./g, `\`${PROBE}\`.`), params as any)
-          if (afterLink && /tb_institution_has_user/.test(sql) && /kind = 'super'/.test(sql)) await afterLink()
-          return r
-        }
-      }
-      if (prop === 'release') return () => { void target.end() }
-      const v = Reflect.get(target, prop, receiver)
-      return typeof v === 'function' ? v.bind(target) : v
-    },
-  })
-  const fingerprint = async () => {
-    const [u] = await admin.query<any[]>(
-      `SELECT COUNT(*) AS n, MD5(GROUP_CONCAT(CONCAT(id, ':', COALESCE(password, ''), ':', COALESCE(updated_at, '')) ORDER BY id)) AS h FROM setes_central.tb_user`)
-    const [l] = await admin.query<any[]>(
-      `SELECT COUNT(*) AS n, MD5(GROUP_CONCAT(CONCAT(tb_institution_id, ':', tb_user_id, ':', kind, ':', active, ':', COALESCE(updated_at, ''))
-         ORDER BY tb_institution_id, tb_user_id)) AS h FROM setes_central.tb_institution_has_user`)
-    return `${u[0].n}:${u[0].h}|${l[0].n}:${l[0].h}`
-  }
-  const state = async (id: number) => {
-    const [[u]] = await admin.query<any[]>(`SELECT password FROM \`${PROBE}\`.tb_user WHERE id = ?`, [id]) as any
-    const [[l]] = await admin.query<any[]>(`SELECT kind, active FROM \`${PROBE}\`.tb_institution_has_user WHERE tb_user_id = ? AND tb_institution_id = 1`, [id]) as any
-    return { password: u.password, kind: l.kind, active: l.active }
-  }
-
-  /** O ato real (`resetSuperPasswordTx`) com um `setInstitutionLinks` REAL disparado logo depois da leitura do vínculo. */
-  async function raceResetAgainstLinks(userId: number, links: Array<{ institutionId: number; kind: string }>) {
-    const { resetSuperPasswordTx, hashInitialPassword, generateInitialPassword } =
-      require('../modules/auth/super-password-reset') as typeof import('../modules/auth/super-password-reset')
-    const { setInstitutionLinks } = require('../modules/users/users.repository') as typeof import('../modules/users/users.repository')
-    const c1 = await mysql.createConnection(cfg())
-    const c2 = await mysql.createConnection(cfg())
-    await c2.query('SET SESSION innodb_lock_wait_timeout = 20')
-    mockPool.getConnection.mockReset().mockImplementationOnce(async () => probeConn(c2))
-    const hash = await hashInitialPassword(generateInitialPassword())
-    let concurrent: Promise<unknown> | undefined
-    let finishedWhileOpen = false
-    try {
-      await c1.beginTransaction()
-      const verdict = await resetSuperPasswordTx(probeConn(c1, async () => {
-        let done = false
-        concurrent = setInstitutionLinks(userId, links as any, null).finally(() => { done = true })
-        await sleep(800)
-        finishedWhileOpen = done                                              // o Super concorrente gravou com o ato ainda aberto?
-      }), userId, hash)
-      if (verdict.status === 'reset') await c1.commit(); else await c1.rollback()
-      await concurrent
-      return { verdict, hash, finishedWhileOpen, after: await state(userId) }
-    } finally {
-      await c1.end().catch(() => undefined)
-    }
-  }
-
-  beforeAll(async () => {
-    admin = await mysql.createConnection(cfg())
-    before = await fingerprint()
-    await admin.query(`CREATE SCHEMA \`${PROBE}\` DEFAULT CHARACTER SET utf8mb4`)
-    // D-EA20: o ato confere o e-mail de login SOB a trava — a cópia leva as tabelas de e-mail (sem FK, sem dado de setes_central)
-    for (const t of ['tb_user', 'tb_institution_has_user', 'tb_mailing', 'tb_entity_has_mailing']) {
-      await admin.query(`CREATE TABLE \`${PROBE}\`.\`${t}\` LIKE setes_central.\`${t}\``)
-    }
-    await admin.query(`ALTER TABLE \`${PROBE}\`.tb_user ADD COLUMN IF NOT EXISTS password_set_at DATETIME NULL DEFAULT NULL AFTER password,
-      ADD COLUMN IF NOT EXISTS password_author_role CHAR(1) NULL DEFAULT NULL AFTER password_set_at`)
-    // CONV.E2.P2: o `setInstitutionLinks` lê e grava as colunas do convite (script central 75) — a cópia as recebe como o 75 as cria
-    await admin.query(`ALTER TABLE \`${PROBE}\`.tb_institution_has_user
-                         ADD COLUMN IF NOT EXISTS tb_user_inviter_id int(11) NULL DEFAULT NULL,
-                         ADD COLUMN IF NOT EXISTS invited_at datetime NULL DEFAULT NULL,
-                         ADD COLUMN IF NOT EXISTS accepted_at datetime NULL DEFAULT NULL,
-                         ADD COLUMN IF NOT EXISTS invite_withdrawn_at datetime NULL DEFAULT NULL`)
-    // a FK REAL de setes_central (fk_ihu_to_user) — o CREATE TABLE … LIKE não a copia, e é ELA que serializa o INSERT do vínculo
-    await admin.query(`ALTER TABLE \`${PROBE}\`.tb_institution_has_user
-                         ADD CONSTRAINT fk_probe_ihu_user FOREIGN KEY (tb_user_id) REFERENCES \`${PROBE}\`.tb_user (id)`)
-    const now = new Date()
-    await admin.query(`INSERT INTO \`${PROBE}\`.tb_user (id, password, active, activation_key, created_at, updated_at, deleted) VALUES ?`, [[
-      [900201, 'HASH1', 'S', null, now, now, 'N'], [900202, 'HASH2', 'S', null, now, now, 'N'],
-    ]])
-    await admin.query(`INSERT INTO \`${PROBE}\`.tb_institution_has_user (tb_institution_id, tb_user_id, kind, active, created_at, updated_at, deleted) VALUES ?`, [[
-      [1, 900201, 'super', 'S', now, now, 'N'], [1, 900202, 'super', 'S', now, now, 'N'],
-    ]])
-    await admin.query(`INSERT INTO \`${PROBE}\`.tb_mailing (id, email, created_at, updated_at, deleted) VALUES ?`, [[
-      [900201, 'super1@probe.test', now, now, 'N'], [900202, 'super2@probe.test', now, now, 'N'],
-    ]])
-    await admin.query(`INSERT INTO \`${PROBE}\`.tb_entity_has_mailing (tb_entity_id, tb_mailing_id, tb_mailing_group_id, created_at, updated_at, deleted) VALUES ?`, [[
-      [900201, 900201, 2, now, now, 'N'], [900202, 900202, 2, now, now, 'N'],
-    ]])
-  }, 30000)
-
-  afterAll(async () => {
-    try {
-      await admin.query(`DROP SCHEMA IF EXISTS \`${PROBE}\``)
-      expect(await fingerprint()).toBe(before)                                 // setes_central intacta
-    } finally {
-      await admin.end()
-    }
-  }, 30000)
-
-  it('a cópia tem a FK REAL do vínculo para o usuário (a prova não depende de tabela sem FK)', async () => {
-    const [fk] = await admin.query<any[]>(
-      `SELECT CONSTRAINT_NAME FROM information_schema.KEY_COLUMN_USAGE
-        WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'tb_institution_has_user' AND COLUMN_NAME = 'tb_user_id' AND REFERENCED_TABLE_NAME = 'tb_user'`,
-      [PROBE])
-    expect(fk.map((r: any) => r.CONSTRAINT_NAME)).toEqual(['fk_probe_ihu_user'])
-  })
-
-  // ADV-RS16-02 (LOW, RACE_CONDITION só de ORDEM REAL — ANTERIOR a esta entrega; nem `resetSuperPasswordTx` nem `setInstitutionLinks`
-  // mudaram): o `setInstitutionLinks` (Super, `PUT …/institutions`) muda `kind`/`active` do vínculo SEM a trava da linha do usuário.
-  // Vínculo que JÁ existe vai pelo ramo ON DUPLICATE KEY UPDATE — a duplicata é achada no índice clusterizado ANTES da inserção no índice
-  // da FK, então a FK fk_ihu_to_user NÃO consulta o pai e nada espera; `links: []` (o DTO aceita) é só UPDATE. PROVADO: o ato lê "super
-  // ativo", o Super concorrente rebaixa a admin (ou revoga tudo) e CONFIRMA com o ato aberto, e o ato grava a senha de quem, no COMMIT, já é
-  // admin. O desfecho é IGUAL à ordem serial "redefine → rebaixa" (a leitura do vínculo precede a escrita do outro: sem ciclo, serializável)
-  // — só a ordem no relógio inverte (o rebaixamento terminou antes). Estes testes FIXAM a semântica de hoje (conhecimento negativo); se o
-  // Valdo decidir a ordem estrita (o `setInstitutionLinks` toma a trava da linha do usuário como 1º statement), eles mudam: o concorrente
-  // passa a esperar o ato (`finishedWhileOpen` false) — o desfecho final fica o mesmo.
-  it('ADV-RS16-02a (semântica de hoje): rebaixar o Super a admin DURANTE o ato confirma com o ato aberto; desfecho = "redefine → rebaixa"', async () => {
-    const r = await raceResetAgainstLinks(900201, [{ institutionId: 1, kind: 'admin' }])
-    expect(r.verdict.status).toBe('reset')
-    expect(r.finishedWhileOpen).toBe(true)
-    expect(r.after).toEqual({ password: r.hash, kind: 'admin', active: 'S' })
-  }, 60000)
-
-  it('ADV-RS16-02b (semântica de hoje): revogar TODOS os vínculos (links: []) DURANTE o ato idem; desfecho = "redefine → revoga"', async () => {
-    const r = await raceResetAgainstLinks(900202, [])
-    expect(r.verdict.status).toBe('reset')
-    expect(r.finishedWhileOpen).toBe(true)
-    expect(r.after).toEqual({ password: r.hash, kind: 'super', active: 'N' })
-  }, 60000)
-})
 
 // ======================================================================================================================
 // Parte 4 — a peça pura: bordas do pickSuperTarget que o script não alcança

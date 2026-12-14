@@ -393,14 +393,12 @@ describe('A — tela do Super num schema com duas institutions', () => {
     expect(res.body.data.map((r: any) => [r.id, r.granted])).toEqual([[10, false], [20, true], [30, true]])
   })
 
-  it('PUT /api/admin/institutions/8/interfaces/30 {linked:false} revoga SÓ a linha da filial (D-PV34 — a matriz fica intacta)', async () => {
+  // setes-api:AUTH.E7.P2 (D-AU25, 2026-12-14): o PUT da marca (D-PV34) saiu de /api/admin — a licença é gravada pela auth-api.
+  it('PUT /api/admin/institutions/8/interfaces/30 saiu: 404, nenhuma escrita', async () => {
     const res = await request(app).put(`/api/admin/institutions/${FILIAL}/interfaces/30`).set('Authorization', superToken())
       .send({ linked: false })
-    expect(res.status).toBe(200)
-    const writes = conn.query.mock.calls.filter(c => /^UPDATE/.test(normalizeSql(String(c[0]))))
-    expect(writes).toHaveLength(1)
-    expect(normalizeSql(String(writes[0][0]))).toMatch(/WHERE tb_institution_id = \? AND tb_interface_id = \?$/)
-    expect(writes[0][1]).toEqual([FILIAL, 30])
+    expect(res.status).toBe(404)
+    expect(conn.query.mock.calls.filter(c => /^(INSERT|UPDATE|DELETE|REPLACE)\b/.test(normalizeSql(String(c[0]))))).toEqual([])
   })
 })
 

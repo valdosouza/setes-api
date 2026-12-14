@@ -1,7 +1,9 @@
 /// <reference types="jest" />
 // CONV.E2.P2 — passo 6 da ficha (T3): nenhuma resposta do cadastro diz ONDE o e-mail é login nem o NOME da pessoa; quem intercepta não
-// altera o nome da credencial (A-UC4, A-UC7); o PUT não ativa convite pendente (A-UC8). As consultas reais (lista, busca, GET) estão
-// provadas em setes_central descartável (scripts/prove-conv-e2-p2.ts, P14).
+// altera o nome da credencial (A-UC4, A-UC7); o admin de convite nunca aceito não edita (A-UC8). As consultas reais (lista, busca, GET)
+// foram provadas em setes_central descartável (scripts/prove-conv-e2-p2.ts, P14 — no histórico do git desde o AUTH.E7.P2).
+// setes-api:AUTH.E7.P2 (D-AU25/D-AU33, 2026-12-14): o convite, a intercepção e o "ativo" do vínculo são da auth-api — o POST com e-mail que
+// já é login volta ao 409 genérico (o app segue o convite da auth-api antes) e o PUT daqui grava só o nome.
 import * as repo from '../modules/users/users.repository'
 import { createUser, editUser } from '../modules/users/users.service'
 import { USER_SEARCH_CRITERIA } from '../modules/users/users.repository'
@@ -10,7 +12,7 @@ import { UserScope } from '../modules/users/users.interface'
 jest.mock('../modules/users/users.repository', () => ({
   ...jest.requireActual('../modules/users/users.repository'),
   getUser: jest.fn(), listActiveUserLinks: jest.fn(), updateUserCascade: jest.fn(),
-  findLoginEmailOwner: jest.fn(), inviteToInstitution: jest.fn(), findInviteNoticeData: jest.fn(),
+  findLoginEmailOwner: jest.fn(), insertUserCascade: jest.fn(),
 }))
 jest.mock('../shared/logger/logger', () => ({ __esModule: true, default: { error: jest.fn(), warn: jest.fn(), info: jest.fn() } }))
 
@@ -43,9 +45,9 @@ describe('A-UC7 — o nome é da pessoa', () => {
       statusCode: 409, code: 'USER_NAME_MANAGED_BY_SUPER' })
     expect(mockUpdate).not.toHaveBeenCalled()
   })
-  it('… mas o mesmo nome (com espaços nas pontas) passa — editar o ativo do próprio vínculo continua possível', async () => {
+  it('… mas o mesmo nome (com espaços nas pontas) passa', async () => {
     mockLinks.mockResolvedValue([link(5, true, 'accepted'), link(7, true, null)])
-    await expect(editUser(adminX, 9, { ...put, nickTrade: ' Pessoa ', active: 'N' } as any)).resolves.toBeUndefined()
+    await expect(editUser(adminX, 9, { ...put, nickTrade: ' Pessoa ' })).resolves.toBeUndefined()
   })
   it('quem INTERCEPTOU (vínculo aceito pelo login, não o de criação) nunca altera o nome — nem com o criador inativo (gate P6, X1)', async () => {
     mockLinks.mockResolvedValue([link(5, true, 'accepted', false), link(7, false, 'accepted', true)])
@@ -60,6 +62,8 @@ describe('A-UC7 — o nome é da pessoa', () => {
   })
 })
 
+// A-UC8: ativar o convite (pendente ou retirado) e reativar o vínculo aceito eram o "ativo" do PUT daqui — saíram com o vínculo
+// (AUTH.E7.P2); fica a recusa ao admin de convite nunca aceito.
 describe('A-UC8 / D-UC15 — o convite no PUT', () => {
   it('o admin cujo vínculo é convite nunca aceito não edita a credencial (pendente ou retirado): 409 INVITE_PENDING', async () => {
     for (const invite of ['pending', 'withdrawn']) {
@@ -68,30 +72,15 @@ describe('A-UC8 / D-UC15 — o convite no PUT', () => {
     }
     expect(mockUpdate).not.toHaveBeenCalled()
   })
-  it('nem o Super ativa um convite pendente pelo cadastro (só o login do titular)', async () => {
-    mockLinks.mockResolvedValue([link(7, false, 'pending')])
-    await expect(editUser(sup, 9, { ...put, active: 'S', institutionId: 7 } as any)).rejects.toMatchObject({ statusCode: 409, code: 'INVITE_PENDING' })
-    expect(mockUpdate).not.toHaveBeenCalled()
-  })
-  it('nem o Super ativa um convite RETIRADO (nunca aceito) pelo cadastro — achado da fixture do P6', async () => {
-    mockLinks.mockResolvedValue([link(7, false, 'withdrawn')])
-    await expect(editUser(sup, 9, { ...put, active: 'S', institutionId: 7 } as any)).rejects.toMatchObject({ statusCode: 409, code: 'INVITE_PENDING' })
-    expect(mockUpdate).not.toHaveBeenCalled()
-  })
-
-  it('reativar um vínculo já aceito continua direto (A-UC8)', async () => {
-    mockLinks.mockResolvedValue([link(5, false, 'accepted')])
-    await expect(editUser(adminX, 9, { ...put, active: 'S' } as any)).resolves.toBeUndefined()
-    expect(mockUpdate).toHaveBeenCalledWith(9, expect.anything(), null, 5)
-  })
 })
 
 describe('A-UC4 — nada revela onde nem o nome', () => {
-  it('o POST interceptado devolve só id, existingLogin e invite', async () => {
+  it('o POST com e-mail que já é login: 409 genérico no campo, sem id, nome nem estabelecimento; nada gravado', async () => {
     ;(repo.findLoginEmailOwner as jest.Mock).mockResolvedValue(77)
-    ;(repo.inviteToInstitution as jest.Mock).mockResolvedValue('already-pending')
-    const r = await createUser(adminX, { nameCompany: 'x', nickTrade: 'x', email: 'p@x.com', active: 'S' } as any)
-    expect(r).toEqual({ id: 77, existingLogin: true, invite: 'pending' })
+    const err = await createUser(adminX, { nameCompany: 'x', nickTrade: 'x', email: 'p@x.com' }).catch(e => e)
+    expect(err).toMatchObject({ statusCode: 409, fields: [{ field: 'email', message: 'E-mail já usado como login de outro usuário' }] })
+    expect(JSON.stringify(err)).not.toMatch(/77|Nome Da Pessoa|setes_/)
+    expect(repo.insertUserCascade).not.toHaveBeenCalled()
   })
   it('o critério "nome" da pesquisa avançada esconde o nome no foco do convite nunca aceito', () => {
     const name = USER_SEARCH_CRITERIA.find(c => c.key === 'name')!

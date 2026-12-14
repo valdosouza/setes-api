@@ -1,14 +1,13 @@
 /// <reference types="jest" />
-// Cadastro de Usuário — garantias exigidas pelo módulo auth (análise
-// 2026-07-12): email de login único no grupo 2, MD5 UPPERCASE no service
-// (mesma função do login), senha opcional no PUT (null mantém).
-// INDEPENDÊNCIA de contexto (workflow 2026-07-12): super opera qualquer
-// institution; admin do cliente tem o escopo FORÇADO à do JWT.
+// Cadastro de Usuário — e-mail de login único no grupo 2 (análise do módulo auth, 2026-07-12).
+// INDEPENDÊNCIA de contexto (workflow 2026-07-12): super opera qualquer institution; admin do cliente tem o escopo FORÇADO à do JWT.
+// setes-api:AUTH.E7.P2 (D-AU25/D-AU33, 2026-12-14): o cadastro daqui grava só a PESSOA, o ATOR sem senha e o e-mail do grupo LOGIN; a
+// senha, o "ativo", o vínculo e a concessão de privilégios são da auth-api (o DTO os recusa — auth-e7-p2-users-dto.test.ts). Ficam as
+// leituras (lista, foco, vínculos e privilégios) e as regras do PUT da pessoa.
 import { NO_CRITERIA } from '../shared/list'
 import * as repo from '../modules/users/users.repository'
 import {
-  fetchUsers, fetchUser, createUser, editUser, saveInstitutionLinks,
-  fetchUserPrivileges, saveUserPrivileges,
+  fetchUsers, fetchUser, createUser, editUser, fetchInstitutionLinks, fetchUserPrivileges,
 } from '../modules/users/users.service'
 import { UserCreateInput, UserScope } from '../modules/users/users.interface'
 
@@ -20,12 +19,9 @@ const mockInsert     = repo.insertUserCascade               as jest.Mock
 const mockUpdate     = repo.updateUserCascade               as jest.Mock
 const mockExists     = repo.userExists                      as jest.Mock
 const mockLinked     = repo.userLinkedToInstitution         as jest.Mock
-const mockSetLinks   = repo.setInstitutionLinks             as jest.Mock
+const mockLinksList  = repo.listInstitutionLinks            as jest.Mock
 const mockSchema     = repo.findInstitutionSchema           as jest.Mock
 const mockListPrivs  = repo.listUserPrivileges              as jest.Mock
-const mockSetPrivs   = repo.setUserPrivileges               as jest.Mock
-const mockCatalogIds = repo.listInterfaceCatalogPrivilegeIds as jest.Mock
-const mockIfaceKey   = repo.findInterfaceKey                 as jest.Mock
 const mockDelegable  = repo.listDelegableSuperPrivileges     as jest.Mock
 const mockLinks      = repo.listActiveUserLinks              as jest.Mock
 const mockGetUser    = repo.getUser                          as jest.Mock
@@ -39,8 +35,6 @@ const input: UserCreateInput = {
   nameCompany: 'Valdo de Souza',
   nickTrade:   'Valdo',
   email:       'valdo@setes.com.br',
-  password:    '12345',
-  active:      'S',
 }
 
 /** Query paginada padrão (paginação D3/D5) usada nos cenários de lista. */
@@ -58,43 +52,23 @@ beforeEach(() => {
 })
 
 describe('createUser', () => {
-  it('grava o hash da peça do login aplicado no service (scrypt — D-EA9; nunca na query)', async () => {
-    const result = await createUser(superScope, input)
-
-    expect(result).toEqual({ id: 9 })
-    // sem institutionId no body → sem vínculo (fluxo da tela Usuários)
-    expect(mockInsert).toHaveBeenCalledWith(input, expect.stringMatching(/^scrypt\$N=\d+,r=8,p=\d\$/), null)
-    const { checkPassword } = require('../shared/auth/password') as typeof import('../shared/auth/password')
-    expect((await checkPassword(input.password!, mockInsert.mock.calls[0][1])).ok).toBe(true)
+  it('grava a pessoa, o ator SEM senha e o e-mail de login — o corpo inteiro e nada mais (nem hash, nem vínculo); devolve o id do ator', async () => {
+    for (const scope of [superScope, adminScope]) {
+      mockInsert.mockClear()
+      expect(await createUser(scope, input)).toEqual({ id: 9 })
+      expect(mockInsert.mock.calls).toEqual([[input]])
+    }
   })
 
-  it('super com institutionId cria o vínculo junto (aba Usuários do Estabelecimento)', async () => {
-    await createUser(superScope, { ...input, institutionId: 7, kind: 'admin' })
-
-    expect(mockInsert.mock.calls[0][2]).toEqual({ institutionId: 7, kind: 'admin', inviterId: 900 })
-  })
-
-  it('admin do cliente tem o alvo FORÇADO à institution do JWT', async () => {
-    await createUser(adminScope, { ...input, institutionId: 999, kind: 'admin' })
-
-    expect(mockInsert.mock.calls[0][2]).toEqual({ institutionId: 5, kind: 'admin', inviterId: 900 })
-  })
-
-  it("admin não cria perfil 'super' (400 por campo)", async () => {
-    await expect(createUser(adminScope, { ...input, kind: 'super' }))
-      .rejects.toMatchObject({
-        statusCode: 400,
-        fields: [{ field: 'kind', message: expect.stringContaining('Setes') }],
-      })
-  })
-
-  it('CONV.E2.P2 (ponto 2 da ficha): o Super SEM estabelecimento com e-mail que já é login segue no 409 — não há vínculo a interceptar', async () => {
+  it('e-mail que já é login de outro cadastro → 409 no campo (o app segue o convite da auth-api antes); nada gravado', async () => {
     mockFindOwner.mockResolvedValue(3)
-
-    await expect(createUser(superScope, input)).rejects.toMatchObject({
-      statusCode: 409,
-      fields: [{ field: 'email', message: expect.stringContaining('login') }],
-    })
+    for (const scope of [superScope, adminScope]) {
+      await expect(createUser(scope, input)).rejects.toMatchObject({
+        statusCode: 409,
+        fields: [{ field: 'email', message: expect.stringContaining('login') }],
+      })
+    }
+    expect(mockFindOwner).toHaveBeenCalledWith(input.email)
     expect(mockInsert).not.toHaveBeenCalled()
   })
 })
@@ -115,10 +89,10 @@ describe('fetchUsers (escopo)', () => {
   })
 })
 
-describe('editUser — D-PV19 (D-UC1…D-UC3): e-mail imutável, ativo = vínculo, sem exclusão, A-PV13 morta', () => {
-  it('senha null/ausente mantém a atual (hash null no repository); o ativo vai ao vínculo do estabelecimento alvo', async () => {
-    await editUser(adminScope, 9, { ...input, password: null })
-    expect(mockUpdate).toHaveBeenCalledWith(9, expect.anything(), null, 5)
+describe('editUser — D-PV19 (D-UC1…D-UC3): e-mail imutável, sem exclusão, A-PV13 morta; AUTH.E7.P2: grava só a pessoa', () => {
+  it('o PUT grava só a pessoa: o repositório recebe o id e o corpo (sem senha, sem ativo, sem alvo de vínculo)', async () => {
+    await editUser(adminScope, 9, input)
+    expect(mockUpdate.mock.calls).toEqual([[9, input]])
   })
 
   it('o e-mail IGUAL ao de login passa (comparação sem caixa/espaços); e-mail DIFERENTE → 409 LOGIN_EMAIL_IMMUTABLE no campo, nada gravado', async () => {
@@ -127,22 +101,6 @@ describe('editUser — D-PV19 (D-UC1…D-UC3): e-mail imutável, ativo = víncul
       statusCode: 409, code: 'LOGIN_EMAIL_IMMUTABLE', fields: [{ field: 'email', message: expect.any(String) }],
     })
     expect(mockUpdate).toHaveBeenCalledTimes(1)
-  })
-
-  it('super: o alvo do "ativo" é o institutionId do corpo; sem ele com `active` presente → 400; sem `active` o PUT nem precisa de alvo', async () => {
-    await expect(editUser(superScope, 9, { ...input, institutionId: null })).rejects.toMatchObject({ statusCode: 400, code: 'VALIDATION_FAILED' })
-    mockLinks.mockResolvedValue([{ institutionId: 7, kind: 'user', alive: true }])
-    await editUser(superScope, 9, { ...input, institutionId: 7, active: 'N' })
-    expect(mockUpdate).toHaveBeenLastCalledWith(9, expect.objectContaining({ active: 'N' }), expect.anything(), 7)
-    const { active: _a, ...noActive } = input
-    void _a
-    await editUser(superScope, 9, noActive as any)
-    expect(mockUpdate).toHaveBeenLastCalledWith(9, expect.not.objectContaining({ active: expect.anything() }), expect.anything(), null)
-  })
-
-  it('ativar/inativar um estabelecimento com que o usuário NÃO tem vínculo → 400 (vincule antes)', async () => {
-    mockLinks.mockResolvedValue([{ institutionId: 1, kind: 'user', alive: true }])
-    await expect(editUser(superScope, 9, { ...input, institutionId: 7, active: 'S' })).rejects.toMatchObject({ statusCode: 400 })
   })
 
   it('admin NÃO edita usuário de outra institution (404 — sem vazar existência)', async () => {
@@ -183,8 +141,6 @@ describe('privilégios de acesso (ACL — workflow 2026-07-12)', () => {
   beforeEach(() => {
     mockSchema.mockResolvedValue('setes_cliente')
     mockListPrivs.mockResolvedValue([])
-    mockCatalogIds.mockResolvedValue([1, 2, 3, 6])
-    mockIfaceKey.mockResolvedValue({ key: 'customers', deleted: false })
   })
 
   it('super informa o institution alvo; schema resolvido na central', async () => {
@@ -213,44 +169,11 @@ describe('privilégios de acesso (ACL — workflow 2026-07-12)', () => {
     await expect(fetchUserPrivileges(adminScope, 9, null))
       .rejects.toMatchObject({ statusCode: 400 })
   })
-
-  it('PUT sincroniza somente privilégios do catálogo da interface', async () => {
-    await saveUserPrivileges(adminScope, 9, 4, [6, 1], null)
-    expect(mockSetPrivs).toHaveBeenCalledWith('setes_acme', 5, 9, 4, [6, 1])
-
-    await expect(saveUserPrivileges(adminScope, 9, 4, [5], null))
-      .rejects.toMatchObject({
-        statusCode: 400,
-        fields: [{ field: 'privilegeIds', message: expect.stringContaining('5') }],
-      })
-  })
 })
 
-describe('D-PV5 — telas do perfil admin não se concedem por privilégio', () => {
-  beforeEach(() => {
-    mockCatalogIds.mockResolvedValue([1, 2, 3, 6])
-  })
-
-  it.each(['users', 'establishment'])('PUT de privilégio na tela %s → 400 no campo privilegeIds, nada gravado', async (key) => {
-    mockIfaceKey.mockResolvedValue({ key, deleted: false })
-    await expect(saveUserPrivileges(adminScope, 9, 8, [6], null)).rejects.toMatchObject({
-      statusCode: 400,
-      fields: [{ field: 'privilegeIds', message: expect.stringContaining(key) }],
-    })
-    expect(mockSetPrivs).not.toHaveBeenCalled()
-  })
-
-  it('a tela Módulos (D-GE20) e as demais seguem concedíveis', async () => {
-    mockIfaceKey.mockResolvedValue({ key: 'modules', deleted: false })
-    await saveUserPrivileges(adminScope, 9, 26, [6, 2], null)
-    expect(mockSetPrivs).toHaveBeenCalledWith('setes_acme', 5, 9, 26, [6, 2])
-  })
-})
-
-describe('D-PV11 — tela do Super delegável: só o Super libera, e só para usuário da Setes', () => {
+describe('D-PV11 — tela do Super delegável: só o Super a vê, e só para usuário da Setes', () => {
   const setesAdmin: UserScope = { isSuper: false, institutionId: 1, schemaName: 'setes_setes', userId: 900 }
   beforeEach(() => {
-    mockCatalogIds.mockResolvedValue([2, 6])
     mockListPrivs.mockResolvedValue([{ interfaceId: 20 }])
     mockDelegable.mockResolvedValue([{ interfaceId: 41 }])
   })
@@ -269,46 +192,24 @@ describe('D-PV11 — tela do Super delegável: só o Super libera, e só para us
     expect(mockDelegable).not.toHaveBeenCalled()
   })
 
-  it('gate socrático: tela EXCLUÍDA do catálogo (o Super "desligou" a delegação) ou id inexistente → 400, nada gravado — a trava não é pulada', async () => {
-    mockIfaceKey.mockResolvedValue({ key: 'institution-interfaces', deleted: true })
-    await expect(saveUserPrivileges(setesAdmin, 2, 41, [6], null))
-      .rejects.toMatchObject({ statusCode: 400, code: 'VALIDATION_FAILED' })
-    mockIfaceKey.mockResolvedValue(null)
-    await expect(saveUserPrivileges(setesAdmin, 2, 999, [6], null))
-      .rejects.toMatchObject({ statusCode: 400 })
-    expect(mockSetPrivs).not.toHaveBeenCalled()
-  })
-
   it('a listagem do contrato NUNCA traz a tela delegável (nem para o admin, nem duplicada para o super)', async () => {
     await fetchUserPrivileges(setesAdmin, 2, null)
     expect(mockListPrivs.mock.calls[0][3]).toEqual(['users', 'establishment', 'institution-interfaces'])
   })
-
-  it('gravar a tela delegável: admin da Setes → 403 SUPER_DELEGATION_SUPER_ONLY; super para outro estabelecimento → 403; super para a Setes → grava', async () => {
-    mockIfaceKey.mockResolvedValue({ key: 'institution-interfaces', deleted: false })
-    await expect(saveUserPrivileges(setesAdmin, 2, 41, [6], null))
-      .rejects.toMatchObject({ statusCode: 403, code: 'SUPER_DELEGATION_SUPER_ONLY' })
-    mockSchema.mockResolvedValue('setes_cliente')
-    await expect(saveUserPrivileges(superScope, 30, 41, [6], 7))
-      .rejects.toMatchObject({ statusCode: 403, code: 'SUPER_DELEGATION_SUPER_ONLY' })
-    expect(mockSetPrivs).not.toHaveBeenCalled()
-    mockSchema.mockResolvedValue('setes_setes')
-    await saveUserPrivileges(superScope, 2, 41, [6, 2], 1)
-    expect(mockSetPrivs).toHaveBeenCalledWith('setes_setes', 1, 2, 41, [6, 2])
-  })
 })
 
-describe('saveInstitutionLinks (exclusivo do super)', () => {
-  it('super sincroniza vínculos com kind', async () => {
-    const links = [{ institutionId: 1, kind: 'super' }]
-    mockSetLinks.mockResolvedValue([])
-    await saveInstitutionLinks(superScope, 9, links)
-
-    expect(mockSetLinks).toHaveBeenCalledWith(9, links, 900)   // D-UC16: o Super é o convidante
+describe('fetchInstitutionLinks (exclusivo do super — a escrita do vínculo é da auth-api)', () => {
+  it('super lê os vínculos do usuário', async () => {
+    const links = [{ institutionId: 1, name: 'Setes', schemaName: 'setes_setes', kind: 'super', granted: 'S', invite: null }]
+    mockLinksList.mockResolvedValue(links)
+    expect(await fetchInstitutionLinks(superScope, 9)).toEqual(links)
+    expect(mockLinksList).toHaveBeenCalledWith(9)
   })
 
-  it('admin do cliente recebe 403 (vínculo dele é implícito no POST)', async () => {
-    await expect(saveInstitutionLinks(adminScope, 9, []))
-      .rejects.toMatchObject({ statusCode: 403 })
+  it('usuário inexistente → 404; admin do cliente → 403 (não enxerga outros estabelecimentos)', async () => {
+    mockExists.mockResolvedValue(false)
+    await expect(fetchInstitutionLinks(superScope, 9)).rejects.toMatchObject({ statusCode: 404 })
+    await expect(fetchInstitutionLinks(adminScope, 9)).rejects.toMatchObject({ statusCode: 403 })
+    expect(mockLinksList).not.toHaveBeenCalled()
   })
 })

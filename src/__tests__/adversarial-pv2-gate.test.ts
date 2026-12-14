@@ -46,10 +46,6 @@ jest.mock('../modules/users/users.repository', () => {
     __esModule: true, ...actual,
     userExists: jest.fn(async () => true),
     userLinkedToInstitution: jest.fn(async () => true),
-    // forma nova (gate socrático da D-PV11): chave + estado — o salvar recusa interface excluída
-    findInterfaceKey: jest.fn(async (id: number) => ({ key: id === 3 ? 'users' : id === 4 ? 'establishment' : 'customers', deleted: false })),
-    listInterfaceCatalogPrivilegeIds: jest.fn(async () => [1, 2, 3, 6]),
-    setUserPrivileges: jest.fn(async () => undefined),
   }
 })
 
@@ -602,20 +598,16 @@ describe('[RESISTIU] listas de apoio próprias', () => {
 })
 
 // ---------------------------------------------------------------------------------------------------------------------
-// 10. D-PV5 — users/establishment não se concedem (nem com interfaceId de grafia torta)
+// 10. D-PV5 — setes-api:AUTH.E7.P2 (D-AU25, 2026-12-14): a concessão de privilégio é escrita pela auth-api; o PUT de privilégios
+//     do cadastro de usuário SAIU do setes-api (fica a leitura). As sondas da grafia do interfaceId provavam a guarda do escritor.
 // ---------------------------------------------------------------------------------------------------------------------
 describe('[RESISTIU] D-PV5', () => {
-  it('regular não chega ao cadastro de privilégios (adminGuard) — nem para si mesmo', async () => {
-    const res = await request(app).put('/api/users/9/privileges/3').set('Authorization', USER).send({ privilegeIds: [1, 2, 3, 6] })
-    expect(res.status).toBe(403)
-    expect(usersRepo.setUserPrivileges).not.toHaveBeenCalled()
-  })
-
-  it('admin: interfaceId de users/establishment em qualquer grafia numérica → 400, nada gravado', async () => {
-    for (const iid of ['3', '03', '3.0', '0x3', '+3', '%203', '4', '0b100']) {
-      const res = await request(app).put(`/api/users/9/privileges/${iid}`).set('Authorization', ADMIN).send({ privilegeIds: [6] })
-      expect([iid, res.status]).toEqual([iid, 400])
+  it('o PUT de privilégios saiu: o regular para no adminGuard (403), o admin não acha a rota (404) — em nenhuma grafia do interfaceId', async () => {
+    for (const [who, auth, status] of [['regular', USER, 403], ['admin', ADMIN, 404]] as const) {
+      for (const iid of ['3', '03', '0x3', '4']) {
+        const res = await request(app).put(`/api/users/9/privileges/${iid}`).set('Authorization', auth).send({ privilegeIds: [6] })
+        expect([who, iid, res.status]).toEqual([who, iid, status])
+      }
     }
-    expect(usersRepo.setUserPrivileges).not.toHaveBeenCalled()
   })
 })

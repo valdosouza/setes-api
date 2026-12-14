@@ -103,8 +103,7 @@ const ALLOWED_LOOSE: Record<string, string> = {
   "src/modules/bank-slips/bank-slips.reapply-policy.ts: return kind === 'R' ? PRIVILEGE_ALTERAR : PRIVILEGE_CANCELAR ×2":
     'o mapa voz → privilégio do EFEITO do reaplicar (D-PV27): a primitiva REGISTRADA `reapplyVerdictFor` declara os dois (fixed ' +
     'ALTERAR/CANCELAR) — trocar o mapa exige trocar o registro',
-  'src/modules/users/users.service.ts: if (ids.length > 0 && !ids.includes(PRIVILEGE_VISUALIZAR) && catalog.has(PRIVILEGE_VISUALIZAR)) ids.push(PRIVILEGE_VISUALIZAR) ×3':
-    'regra da CONCESSÃO (D-PV58): todo verbo escolhido leva o VISUALIZAR da mesma interface — escreve a concessão, não decide ato',
+  // setes-api:AUTH.E7.P2 (D-AU25): a regra da CONCESSÃO da D-PV58 (todo verbo leva o VISUALIZAR) saiu com a escrita da concessão.
 }
 
 /**
@@ -112,8 +111,8 @@ const ALLOWED_LOOSE: Record<string, string> = {
  * direto não entra aqui: o veredito é a view (`@shared/access` — costura A1); o menu também lê por ela (não lê mais a concessão).
  */
 const ALLOWED_GRANT_SQL: Record<string, { count: number; reason: string }> = {
-  'src/modules/users/users.repository.ts': { count: 5, reason:
-    'cadastro de privilégios do usuário: lista e grava a concessão (D-PV57…D-PV60), não decide ato nenhum' },
+  'src/modules/users/users.repository.ts': { count: 2, reason:
+    'cadastro de privilégios do usuário: LISTA a concessão (D-PV57…D-PV60), não decide ato nenhum — a escrita saiu (AUTH.E7.P2, D-AU25)' },
 }
 
 /**
@@ -128,9 +127,7 @@ const GRANT_READERS: Record<string, Record<string, string>> = {
   listUserPrivileges: {
     'src/modules/users/users.repository.ts': 'declaração', 'src/modules/users/users.service.ts': 'tela de privilégios do usuário',
   },
-  listInterfaceCatalogPrivilegeIds: {
-    'src/modules/users/users.repository.ts': 'declaração', 'src/modules/users/users.service.ts': 'recusa conceder fora do catálogo',
-  },
+  // listInterfaceCatalogPrivilegeIds (recusa conceder fora do catálogo) saiu com a escrita da concessão (AUTH.E7.P2, D-AU25)
 }
 
 const CRUD_FILE = 'apps/web/lib/app/shared/session/crud_privileges.dart'

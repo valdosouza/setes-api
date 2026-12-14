@@ -16,7 +16,7 @@ import {
   GROUP_SCHEMA, MATRIZ, FILIAL, normalizeSql, paramOf, scopedByInstitution, joinsByInstitution,
 } from '../test-setup/two-institutions'
 import { accessAnswer, AccessModel } from '../test-setup/access-model'
-import { getInstitutionInterfaces, setInstitutionInterface } from '../modules/admin/admin.service'
+import { getInstitutionInterfaces } from '../modules/admin/admin.service'
 import { getMenus, getSessionInfo } from '../modules/core/core.service'
 import { getRuleObservationNotes } from '../modules/billing/billing.repository'
 import { setWebhookProcessor } from '../modules/bank-channel-webhook/bank-channel-webhook.routes'
@@ -217,15 +217,7 @@ describe('A3 — contrato de interfaces lido pela institution do escopo', () => 
     expect(Object.fromEntries(filial.map(g => [g.id, g.granted]))).toEqual({ 10: false, 20: true, 30: true })
   })
 
-  it('marcar uma tela na matriz grava SÓ a linha da matriz (D-PV34: uma marca por vez — a lista inteira saiu)', async () => {
-    const change = await setInstitutionInterface(MATRIZ, 20, true)
-    expect(change).toEqual({ interfaceId: 20, linked: true, changed: true })
-
-    const lock = conn.query.mock.calls.find(c => /FOR UPDATE/.test(String(c[0]))) as any[]
-    expect(lock[1]).toEqual([MATRIZ, 20])
-    const insert = conn.query.mock.calls.find(c => /INSERT INTO/.test(String(c[0]))) as any[]
-    expect(insert[1]).toEqual([MATRIZ, 20])
-  })
+  // setes-api:AUTH.E7.P2 (D-AU25, 2026-12-14): marcar a tela (a licença, D-PV34) saiu do setes-api — é gravada pela auth-api.
 
   it('menu do admin: o menu do GRUPO filtrado pelo contrato lido pela CHAVE da sessão (D-GE5/D-GE4)', async () => {
     expect(shape(await getMenus(adminOf(MATRIZ)))).toEqual([['Vendas', [10, 30]]])

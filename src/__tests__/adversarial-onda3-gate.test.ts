@@ -3,7 +3,10 @@
 // `Infra-IA/prompts/prompt_endurecer_autenticacao.md` §P.5 PP1–PP6, PA1–PA5). Skill `Infra-IA/skills-genericas/testar-adversarial.md`.
 // [ACHADO <SEV>] = `it.failing` (o teste descreve o comportamento CORRETO e hoje falha); [RESISTIU] = `it` verde.
 // Banco DUBLADO: nada aqui toca `setes_central`/`setes_setes`.
+// setes-api:AUTH.E7.P2 (D-AU25/D-AU5, 2026-12-14): o DTO de usuários recusa QUALQUER senha (a credencial é da auth-api) — as sondas da peça
+// Zod usam um objeto de prova no molde do antigo DTO (`probeDto`).
 import fs from 'fs'
+import { z } from 'zod'
 import os from 'os'
 import path from 'path'
 import { createHmac } from 'crypto'
@@ -23,7 +26,7 @@ jest.mock('../modules/auth/auth.repository', () => ({
 }))
 
 import {
-  passwordProblems, parseCommonPasswords, commonPasswords, PASSWORD_MAX_LENGTH,
+  passwordProblems, parseCommonPasswords, commonPasswords, PASSWORD_MAX_LENGTH, newPasswordSchema, refinePassword,
 } from '../shared/auth/password-policy'
 import { md5Password } from '../shared/auth/password'
 import { bodyText } from '../shared/auth/login-email'
@@ -32,6 +35,8 @@ import { judgePasswordResetCode } from '../modules/auth/auth.service'
 import * as repo from '../modules/auth/auth.repository'
 import { generateInitialPassword } from '../modules/auth/super-password-reset'
 
+/** A peça Zod da política como uma porta a monta (o molde do antigo DTO de usuários — AUTH.E7.P2 tirou a senha dele). */
+const probeDto = z.object({ email: z.string().email(), password: newPasswordSchema }).superRefine(refinePassword('password', 'email'))
 const issuesOf = (r: { success: boolean; error?: { issues: Array<{ path: Array<string | number>; message: string }> } }) =>
   r.success ? [] : r.error!.issues.map(i => [i.path.join('.'), i.message])
 
@@ -134,22 +139,23 @@ describe('Onda 3 — RESISTIU', () => {
 
   it('[RESISTIU] e-mail: caixa, acento pré-composto e espaço nas pontas da parte local não contornam; e-mail com dois @ cai no DTO', () => {
     expect(passwordProblems('xx-VALDO-xx', '  VÁLDO@setes.com.br')).toContain('contains-email')
-    const r = userCreateDto.safeParse({ nameCompany: 'a', nickTrade: 'a', email: 'a@b@c.com', password: 'kq7#mv2x' })
+    const r = userCreateDto.safeParse({ nameCompany: 'a', nickTrade: 'a', email: 'a@b@c.com' })
     expect(issuesOf(r).some(([p]) => p === 'email')).toBe(true)
   })
 
   it('[RESISTIU] tipos não-texto no DTO: número, array, objeto e booleano em password = 400 de validação (nunca 500)', () => {
     for (const password of [12345678, ['kq7#mv2x'], { a: 1 }, true]) {
-      const r = userCreateDto.safeParse({ nameCompany: 'a', nickTrade: 'a', email: 'x@y.com', password })
+      const r = probeDto.safeParse({ email: 'x@y.com', password })
       expect(issuesOf(r).some(([p]) => p === 'password')).toBe(true)
     }
   })
 
-  it('[RESISTIU] PUT sem senha (ausente/null) não julga nada; PUT com senha comum é recusado no campo password', () => {
+  it('[RESISTIU] PUT sem senha passa; com QUALQUER senha (até null) é recusado no campo password — AUTH.E7.P2: a senha é da auth-api', () => {
     const base = { nameCompany: 'a', nickTrade: 'a', email: 'x@y.com' }
     expect(userUpdateDto.safeParse(base).success).toBe(true)
-    expect(userUpdateDto.safeParse({ ...base, password: null }).success).toBe(true)
-    expect(issuesOf(userUpdateDto.safeParse({ ...base, password: '12345678' }))).toEqual([['password', expect.any(String)]])
+    for (const password of [null, '12345678', 'kq7#mv2x']) {
+      expect(issuesOf(userUpdateDto.safeParse({ ...base, password }))).toEqual([['password', 'Gravado pela auth-api (AUTH.E7.P2) — não se envia ao setes-api']])
+    }
   })
 
   it('[RESISTIU] PP6: a senha inicial do script do Super passa na política (1.000 amostras)', () => {
@@ -226,7 +232,7 @@ describe('Onda 3 — delta pós-gate', () => {
   })
 
   it('[RESISTIU] uma pendência por campo no DTO: invalid-char + comum = só a 1ª (invalid-char) no campo password', () => {
-    const r = userCreateDto.safeParse({ nameCompany: 'a', nickTrade: 'a', email: 'x@y.com', password: 'senha123\u0085' })
+    const r = probeDto.safeParse({ email: 'x@y.com', password: 'senha123\u0085' })
     const onPassword = issuesOf(r).filter(([p]) => p === 'password')
     expect(onPassword).toHaveLength(1)
     expect(onPassword[0][1]).toBe('A senha tem um caractere que não pode ser usado')

@@ -413,10 +413,14 @@ describe('H6/H10 — cercas: todo escritor pela peça; o peso num lugar só; nun
     expect(bad.map(rel)).toEqual([])
   })
 
-  it('H6 os escritores chamam hashPassword: cadastro (POST/PUT), admin do onboarding, troca pelo código, script do Super', () => {
+  // setes-api:AUTH.E7.P2 (D-AU25/D-AU5): o cadastro de usuário (POST/PUT) e o admin do onboarding não gravam mais senha — a credencial é da
+  // auth-api; ficam a troca pelo código e o script do Super (o `/auth/*` daqui segue até a janela, auth-api:AUTH.E2.P7.T4).
+  it('H6 os escritores chamam hashPassword: troca pelo código, script do Super; o cadastro e o onboarding não gravam senha', () => {
     const uses = (f: string) => /\bhashPassword\(/.test(fs.readFileSync(path.join(ROOT, f), 'utf8'))
-    for (const f of ['src/modules/users/users.service.ts', 'src/modules/institutions/institutions.service.ts',
-      'src/modules/auth/auth.service.ts', 'src/modules/auth/super-password-reset.ts']) expect([f, uses(f)]).toEqual([f, true])
+    for (const f of ['src/modules/auth/auth.service.ts', 'src/modules/auth/super-password-reset.ts']) expect([f, uses(f)]).toEqual([f, true])
+    for (const f of ['src/modules/users/users.service.ts', 'src/modules/institutions/institutions.service.ts']) {
+      expect([f, uses(f)]).toEqual([f, false])
+    }
     const sup = fs.readFileSync(path.join(SRC, 'modules', 'auth', 'super-password-reset.ts'), 'utf8')
     expect(sup).not.toMatch(/\[0-9A-F\]\{32\}/)                             // o script do Super deixou de exigir "32 hex"
   })

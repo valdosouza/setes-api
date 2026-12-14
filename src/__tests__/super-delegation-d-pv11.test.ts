@@ -1,7 +1,9 @@
 /// <reference types="jest" />
 // D-PV10/D-PV11 (Valdo 2026-10-18 — prompt_privilegios_interfaces.md): a Setes é cliente como os outros e só o SUPER tem tudo; a tela
 // "Interfaces dos clientes" (vínculo estabelecimento × interfaces) é delegável pelo Super a usuário da Setes — por usuário, só o Super
-// libera (até o admin da Setes precisa estar marcado), o liberado não mexe na própria Setes, e só essa tela é delegável.
+// libera (até o admin da Setes precisa estar marcado), o liberado não vê a própria Setes, e só essa tela é delegável.
+// setes-api:AUTH.E7.P2 (D-AU25, 2026-12-14): a tela daqui ficou só de LEITURA — a marca da licença (PUT …/interfaces/:interfaceId, o ALTERAR
+// da delegável) é gravada pela auth-api; as sondas da gravação saíram, a guarda delegada da leitura fica.
 import express, { Router } from 'express'
 import request from 'supertest'
 import { bearer } from '../test-setup/test-token'
@@ -22,10 +24,8 @@ import { accessAnswer, AccessModel, ModelProfile } from '../test-setup/access-mo
 import app from '../app'
 
 const q = (pool as any).query as jest.Mock
-const getConn = (pool as any).getConnection as jest.Mock
 let granted: Set<string>                                              // `${schema}:${userId}:${privilegeId}` na delegável
 let contractedKeys: string[]                                          // licença viva das institutions (a delegável fica FORA dela por construção)
-let saved: Array<{ institutionId: number; ids: number[] }>
 /** Vínculo vivo (`vw_user_link`): o 31 tem kind 'super' na institution 7 — fora da Setes a view dá 'user'. */
 const LINKS: Record<string, ModelProfile> = { '1:1': 'super', '2:1': 'admin', '9:1': 'user', '30:7': 'admin', '31:7': 'user' }
 const SCHEMA_OF: Record<number, string> = { 1: 'setes_setes', 7: 'setes_cliente' }
@@ -37,17 +37,8 @@ function modelFor(userId: number, institutionId: number): AccessModel | null {
   return { profile, vendor: institutionId === 1, contracted: contractedKeys, granted: { 'institution-interfaces': verbs } }
 }
 const viewReads = (view: 'access' | 'reach') => q.mock.calls.filter(c => new RegExp(`vw_user_${view}`).test(String(c[0]))).map(c => c[1])
-const conn = {
-  beginTransaction: jest.fn(), commit: jest.fn(), rollback: jest.fn(), release: jest.fn(),
-  query: jest.fn(async (sql: string, params: any[]) => {
-    if (/INSERT INTO `setes_\w+`\.tb_institution_has_interface/.test(sql)) saved.push({ institutionId: params[0], ids: [params[1]] })   // D-PV34: uma marca
-    return [[]]
-  }),
-}
-
 beforeEach(() => {
-  jest.clearAllMocks();  granted = new Set(); contractedKeys = ['customers']; saved = []
-  getConn.mockResolvedValue(conn)
+  jest.clearAllMocks();  granted = new Set(); contractedKeys = ['customers']
   q.mockImplementation(async (sql: string, params: any[] = []) => {
     const a = accessAnswer(sql, params, modelFor)                       // o veredito (costura A1): as views
     if (a) return [a, []]
@@ -72,8 +63,7 @@ describe('guarda DELEGADA da tela "Interfaces dos clientes"', () => {
   it('o super passa sempre — sem contrato nem concessão; uma leitura da vw_user_access por requisição, sem ler o motivo', async () => {
     contractedKeys = []
     expect((await request(app).get('/api/institution-interfaces').set('Authorization', SUPER)).status).toBe(200)
-    expect((await request(app).put('/api/institution-interfaces/7/interfaces/9').set('Authorization', SUPER).send({ linked: true })).status).toBe(200)
-    expect(viewReads('access')).toEqual([[1, 1, ['institution-interfaces'], 'VISUALIZAR'], [1, 1, ['institution-interfaces'], 'ALTERAR']])
+    expect(viewReads('access')).toEqual([[1, 1, ['institution-interfaces'], 'VISUALIZAR']])
     expect(viewReads('reach')).toEqual([])
   })
 
@@ -83,31 +73,22 @@ describe('guarda DELEGADA da tela "Interfaces dos clientes"', () => {
     expect([r.status, r.body.code]).toEqual([403, 'PRIVILEGE_REQUIRED'])
   })
 
-  it('com a liberação: VISUALIZAR abre a lista e o detalhe; ALTERAR é preciso para gravar (admin ou usuário comum) — sem licença', async () => {
+  it('com a liberação: VISUALIZAR abre a lista e o detalhe (admin ou usuário comum) — sem licença', async () => {
     contractedKeys = []                                                 // a licença não entra: nada contratado, só a concessão do Super
     for (const [token, userId] of [[SETES_ADMIN, 2], [SETES_USER, 9]] as const) {
       granted = new Set([`setes_setes:${userId}:6`])
       expect((await request(app).get('/api/institution-interfaces').set('Authorization', token)).status).toBe(200)
       expect((await request(app).get('/api/institution-interfaces/7').set('Authorization', token)).status).toBe(200)
-      expect((await request(app).put('/api/institution-interfaces/7/interfaces/9').set('Authorization', token).send({ linked: true })).body.code)
-        .toBe('PRIVILEGE_REQUIRED')
-      granted.add(`setes_setes:${userId}:2`)
-      expect((await request(app).put('/api/institution-interfaces/7/interfaces/9').set('Authorization', token).send({ linked: true })).status).toBe(200)
     }
-    expect(saved).toEqual([{ institutionId: 7, ids: [9] }, { institutionId: 7, ids: [9] }])   // D-PV34: uma marca por chamada
   })
 
-  it('D-PV11 (c): o usuário liberado NÃO mexe nas interfaces da PRÓPRIA Setes (só o Super) e nem a vê na lista', async () => {
+  it('D-PV11 (c)/D-PV38: o usuário liberado NÃO lê as interfaces da PRÓPRIA Setes (só o Super) e nem a vê na lista', async () => {
     granted = new Set(['setes_setes:2:6', 'setes_setes:2:2'])
-    const r = await request(app).put('/api/institution-interfaces/1/interfaces/9').set('Authorization', SETES_ADMIN).send({ linked: true })
-    expect([r.status, r.body.code]).toEqual([403, 'SETES_INTERFACES_SUPER_ONLY'])
-    // D-PV38: nem LER
     expect((await request(app).get('/api/institution-interfaces/1').set('Authorization', SETES_ADMIN)).body.code).toBe('SETES_INTERFACES_SUPER_ONLY')
-    expect(saved).toEqual([])
     await request(app).get('/api/institution-interfaces').set('Authorization', SETES_ADMIN)
     const listSql = q.mock.calls.find(c => /FROM setes_central\.tb_institution i\s+INNER JOIN/.test(String(c[0])) && /LIMIT/.test(String(c[0])))!
     expect(listSql[1].slice(0, 2)).toEqual([1, 1])                                             // exclui a institution 1
-    expect((await request(app).put('/api/institution-interfaces/1/interfaces/9').set('Authorization', SUPER).send({ linked: true })).status).toBe(200)
+    expect((await request(app).get('/api/institution-interfaces/1').set('Authorization', SUPER)).status).toBe(200)
   })
 
   it('a tela não existe para os clientes: admin de outra institution (mesmo com vínculo no schema dele e a tela no contrato) e "super" fora da Setes → 403', async () => {
@@ -117,12 +98,6 @@ describe('guarda DELEGADA da tela "Interfaces dos clientes"', () => {
       const r = await request(app).get('/api/institution-interfaces').set('Authorization', token)
       expect([r.status, r.body.code]).toEqual([403, 'INTERFACE_NOT_ALLOWED'])
     }
-  })
-
-  it('interface fora do catálogo → 400 no campo interfaceId, nada gravado (D-PV34)', async () => {
-    const r = await request(app).put('/api/institution-interfaces/7/interfaces/500').set('Authorization', SUPER).send({ linked: true })
-    expect([r.status, r.body.code, r.body.fields?.[0]?.field]).toEqual([400, 'VALIDATION_FAILED', 'interfaceId'])
-    expect(saved).toEqual([])
   })
 
   it('D-PV11 (d): montar como delegável uma tela que NÃO está na lista lança na montagem', () => {
