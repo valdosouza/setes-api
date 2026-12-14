@@ -105,47 +105,6 @@ router.get('/:id/institutions', controller.listInstitutions)
 
 /**
  * @swagger
- * /api/users/{id}/institutions:
- *   put:
- *     summary: Sincroniza os vínculos (concede a lista com kind, revoga as demais — soft)
- *     tags: [Users]
- *     requestBody:
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             properties:
- *               links:
- *                 type: array
- *                 items:
- *                   type: object
- *                   properties:
- *                     institutionId: { type: integer }
- *                     kind: { type: string, description: "Perfil na institution (vira o role do JWT; 'super' só vale na institution 1)" }
- */
-router.put('/:id/institutions', controller.putInstitutions)
-
-/**
- * @swagger
- * /api/users/{id}/invite/withdraw:
- *   post:
- *     summary: Retira o convite ainda não aceito (D-UC15) — admin no próprio estabelecimento; super informa institutionId
- *     tags: [Users]
- *     requestBody:
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             properties:
- *               institutionId: { type: integer, nullable: true }
- *     responses:
- *       200: { description: Convite retirado — o login do titular não o aceita mais }
- *       409: { description: "INVITE_NOT_PENDING: não há convite aguardando aceite" }
- */
-router.post('/:id/invite/withdraw', controller.withdrawInvite)
-
-/**
- * @swagger
  * /api/users/{id}/privileges:
  *   get:
  *     summary: Interfaces contratadas do institution alvo × privilégios do catálogo × concessão ao usuário (ACL — workflow 2026-07-12)
@@ -157,25 +116,6 @@ router.post('/:id/invite/withdraw', controller.withdrawInvite)
  *         description: Obrigatório para o super; admin do cliente é forçado ao JWT
  */
 router.get('/:id/privileges', controller.getPrivileges)
-
-/**
- * @swagger
- * /api/users/{id}/privileges/{interfaceId}:
- *   put:
- *     summary: Sincroniza os privilégios de UMA interface (concede a lista, revoga o resto; VISUALIZAR decide o menu do regular)
- *     tags: [Users]
- *     requestBody:
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             properties:
- *               institutionId: { type: integer, nullable: true }
- *               privilegeIds:
- *                 type: array
- *                 items: { type: integer }
- */
-router.put('/:id/privileges/:interfaceId', controller.putPrivileges)
 
 /**
  * @swagger

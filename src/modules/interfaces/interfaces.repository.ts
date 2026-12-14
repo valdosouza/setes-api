@@ -1,6 +1,6 @@
 import pool from '@shared/db/connection'
 import { ListQuery, PagedRows, SearchCriterion, escapeLike } from '@shared/list'
-import { InterfaceRow, InterfaceInput, InterfaceConfigInput } from './interfaces.interface'
+import { InterfaceRow, InterfaceConfigInput } from './interfaces.interface'
 
 // =====================================================================
 // tb_interface + tb_interface_has_privilege
@@ -96,61 +96,6 @@ export async function getInterface(id: number): Promise<InterfaceRow | null> {
 }
 
 /**
- * Insere interface com id gerado MAX(id)+1 em TRANSAÇÃO com FOR UPDATE
- * (padronização decidida pelo Valdo em 2026-08-04, Q2 do gate do módulo
- * banks — sem o lock, POSTs simultâneos colidem na PK). tb_interface NÃO
- * tem auto_increment e não há padrão externo de código (Valdo, 2026-07-11).
- */
-export async function insertInterface(input: InterfaceInput): Promise<number> {
-  const conn = await pool.getConnection()
-  try {
-    await conn.beginTransaction()
-    const [rows] = await conn.query(
-      `SELECT COALESCE(MAX(id), 0) + 1 AS nextId FROM setes_central.tb_interface FOR UPDATE`
-    ) as any[]
-    const id: number = rows[0].nextId
-    await conn.query(
-      `INSERT INTO setes_central.tb_interface
-         (id, group_default, i18n_key, description, kind, \`position\`, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, NOW(), NOW())`,
-      [
-        id,
-        input.groupDefault ?? null,
-        input.i18nKey      ?? null,
-        input.description,
-        input.kind         ?? 'T',   // coluna NOT NULL (decisão 13)
-        input.position     ?? null,
-      ]
-    )
-    await conn.commit()
-    return id
-  } catch (err) {
-    await conn.rollback()
-    throw err
-  } finally {
-    conn.release()
-  }
-}
-
-/** Atualiza a interface — o id nunca muda. */
-export async function updateInterface(id: number, input: InterfaceInput): Promise<void> {
-  await pool.query(
-    `UPDATE setes_central.tb_interface
-     SET group_default = ?, i18n_key = ?, description = ?, kind = ?, \`position\` = ?,
-         updated_at = NOW()
-     WHERE id = ?`,
-    [
-      input.groupDefault ?? null,
-      input.i18nKey      ?? null,
-      input.description,
-      input.kind         ?? 'T',   // coluna NOT NULL (decisão 13)
-      input.position     ?? null,
-      id,
-    ]
-  )
-}
-
-/**
  * Upsert de UMA configuração do catálogo (tb_interface_has_config — seção "Configurações" da tela de Interfaces; ressuscita
  * soft-deleted). D-AU29 (setes-api:AUTH.E7.P2): o par (interface × CONFIGURAR) NÃO é mais gravado aqui — é DERIVADO ("config ou campo vivo
  * ⇒ CONFIGURAR", `vw_interface_privilege` do central, texto da auth-api); o registro é da auth-api (D-AU27) e o setes-api não o escreve.
@@ -206,19 +151,6 @@ export async function softDeleteInterfaceConfig(
 }
 
 /**
- * As interfaces — VIVAS E EXCLUÍDAS — com esta chave, comparadas na colação da coluna (a MESMA do UNIQUE `uq_interface_i18n_key_live` do
- * script 77: sem caixa, sem acento, sem espaço no fim). A excluída não colide no banco, mas a tela também a recusa (A-PV28: nunca revive nem
- * reaproveita a chave de uma excluída).
- */
-export async function interfaceIdsWithKey(i18nKey: string): Promise<{ id: number; deleted: boolean }[]> {
-  const [rows] = await pool.query<any[]>(
-    `SELECT id, deleted FROM setes_central.tb_interface WHERE i18n_key = ? ORDER BY id`,
-    [i18nKey]
-  )
-  return rows.map(r => ({ id: Number(r.id), deleted: String(r.deleted).toUpperCase() !== 'N' }))   // 'n' é viva para o banco (general_ci)
-}
-
-/**
  * A interface tem configuração ou campo VIVO no catálogo (`tb_interface_has_config`/`tb_interface_has_field`)? D-PV25/D-PV42: o par
  * CONFIGURAR é exigido dela (a REGRA do CONFIGURAR — o mesmo critério do seed 68) e a chave dela fica congelada (as configs e os
  * campos são presos à chave).
@@ -230,46 +162,4 @@ export async function interfaceHasConfigOrField(id: number): Promise<boolean> {
     [id, id]
   )
   return Number(rows[0]?.has ?? 0) === 1
-}
-
-export async function deleteInterface(id: number): Promise<void> {
-  await pool.query(
-    `UPDATE setes_central.tb_interface SET deleted = 'S', updated_at = NOW() WHERE id = ?`,
-    [id]
-  )
-}
-
-/**
- * Sincroniza tb_interface_has_privilege com os ids selecionados na tela:
- * selecionados → INSERT ... ON DUPLICATE KEY UPDATE active='S', deleted='N'
- * (reativa vínculo excluído logicamente); não selecionados → deleted='S'.
- */
-export async function syncInterfacePrivileges(
-  interfaceId: number,
-  privilegeIds: number[]
-): Promise<void> {
-  if (privilegeIds.length > 0) {
-    const values = privilegeIds.map(() => `(?, ?, 'S', NOW(), NOW(), 'N')`).join(', ')
-    const params = privilegeIds.flatMap((privilegeId) => [interfaceId, privilegeId])
-    await pool.query(
-      `INSERT INTO setes_central.tb_interface_has_privilege
-         (tb_interface_id, tb_privilege_id, active, created_at, updated_at, deleted)
-       VALUES ${values}
-       ON DUPLICATE KEY UPDATE active = 'S', deleted = 'N', updated_at = NOW()`,
-      params
-    )
-    await pool.query(
-      `UPDATE setes_central.tb_interface_has_privilege
-       SET deleted = 'S', updated_at = NOW()
-       WHERE tb_interface_id = ? AND deleted = 'N' AND tb_privilege_id NOT IN (?)`,
-      [interfaceId, privilegeIds]
-    )
-  } else {
-    await pool.query(
-      `UPDATE setes_central.tb_interface_has_privilege
-       SET deleted = 'S', updated_at = NOW()
-       WHERE tb_interface_id = ? AND deleted = 'N'`,
-      [interfaceId]
-    )
-  }
 }

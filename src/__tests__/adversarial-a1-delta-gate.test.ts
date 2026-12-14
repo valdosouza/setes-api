@@ -28,7 +28,7 @@ import pool from '../shared/db/connection'
 import app from '../app'
 import { md5Password } from '../shared/auth/password'
 import { setLoginRefusalFloor, LOGIN_REFUSAL_FLOOR_MS } from '../modules/auth/auth.service'
-import { privilegeCatalogViolations, privilegeCatalogProblems } from '../shared/auth/privilege-catalog'
+import { privilegeCatalogProblems } from '../shared/auth/privilege-catalog'
 import { PRIVILEGE_FATURAR } from '../shared/auth/privileges'
 import { upsertInterfaceConfig } from '../modules/interfaces/interfaces.repository'
 import { userUpdateDto } from '../modules/users/users.dto'
@@ -85,22 +85,7 @@ describe('[RESISTIU] o envelope do login com o `fail()` novo — nenhum canal NO
 })
 
 describe('[RESISTIU] A-PV26 — o nome do verbo consumido é EXATO; a outra linha colide na comparação mais frouxa', () => {
-  it('renomear o FATURAR (consumido) para qualquer variante de caixa/espaço/Unicode de borda → 409', () => {
-    for (const d of ['faturar', 'Faturar', 'FATURAR ', ' FATURAR', 'FATURAR\t', 'FATURAR ', 'FATURAR\n', 'FATURAR​', 'ＦＡＴＵＲＡＲ', '']) {
-      expect([d, privilegeCatalogViolations(PRIVILEGE_FATURAR, d).map(v => v.code)]).toEqual([d, ['PRIVILEGE_IN_USE']])
-    }
-    expect(privilegeCatalogViolations(PRIVILEGE_FATURAR, 'FATURAR')).toEqual([])          // o conserto (gravar o nome certo) segue aberto
-  })
-
-  it("criar OUTRA linha 'faturar' / ' FATURAR ' / 'FATURAR\\u00A0' / 'faturar\\t' → 409; as que o banco nunca iguala passam", () => {
-    for (const d of ['faturar', ' FATURAR ', 'FATURAR ', 'faturar\t', 'Faturar']) {
-      expect([d, privilegeCatalogViolations(null, d).map(v => v.code)]).toEqual([d, ['PRIVILEGE_IN_USE']])
-    }
-    // largura total e espaço de largura zero: nem a view (binário, sem PAD SPACE) nem a biblioteca (vocabulário fechado) as leem como
-    // FATURAR — provado ao vivo (sonda, item (p)); um 2º verbo inofensivo
-    for (const d of ['ＦＡＴＵＲＡＲ', 'FATURAR​']) expect(privilegeCatalogViolations(null, d)).toEqual([])
-  })
-
+  // AUTH.E7.P2 (D-AU25): os dois casos da GUARDA da tela Privilégios (renomear/criar) saíram com a escrita do registro — é da auth-api.
   it('o boot acusa o FATURAR com caixa trocada (misnamed) e as linhas "quase FATURAR" (duplicateNames)', () => {
     const problems = privilegeCatalogProblems({ catalog: [], screens: [], configurable: [], privileges: [
       { id: PRIVILEGE_FATURAR, description: 'FATURAR' }, { id: 90, description: 'FATURAR ' }, { id: 91, description: ' faturar' },
@@ -108,17 +93,6 @@ describe('[RESISTIU] A-PV26 — o nome do verbo consumido é EXATO; a outra linh
     ] as any })
     expect(problems.misnamed.map(m => m.privilege)).not.toContain('FATURAR')
     expect(problems.duplicateNames.find(d => d.privilege === 'FATURAR')?.otherIds).toEqual([90, 91, 92])
-  })
-})
-
-describe('[ACHADO LOW] o vocabulário da biblioteca é mais largo que a guarda: um 2º CATALOGAR (verbo lido pelo NOME) é aceito', () => {
-  // `fiscal-api/access` lê QUALQUER linha de tb_privilege com description = 'CATALOGAR' como o verbo CATALOGAR (PRIVILEGE_NAMES); a guarda
-  // da tela Privilégios (A-PV26) só protege os verbos CONSUMIDOS — e neste branch o CATALOGAR não é consumido (é do branch `merchandise`,
-  // seed 66 com id FIXO 10). Hoje o Super cria 'CATALOGAR' (ou 'catalogar ') em qualquer id (MAX+1) sem 409; quando o merchandise entrar,
-  // o INSERT IGNORE do seed 66 pode calar a colisão de id e a concessão do 2º id valeria como CATALOGAR pelo nome. O boot só acusa
-  // duplicata de verbo USADO. Latente (só o Super, e só até o merge do merchandise).
-  it('criar OUTRA linha com o nome de QUALQUER verbo do vocabulário fechado (CATALOGAR) → 409', () => {
-    expect(privilegeCatalogViolations(null, 'CATALOGAR').map(v => v.code)).toContain('PRIVILEGE_IN_USE')
   })
 })
 
@@ -208,10 +182,11 @@ describe('[ACHADO LOW] a 1ª senha opcional: na aba Usuários do Estabelecimento
   // (A `user_page.dart` não sofre: a fábrica `RegisterFormPage` faz `trim()` dos valores → '' → null.) A API aceita
   // (`userUpdateDto.password = z.string().min(5)`) e grava a 1ª credencial = 5 espaços (D-PV48: depois só o titular troca). Analisado no
   // código do app (Dart não roda aqui); a ponta testável é a porta da API.
-  it('[controle] o MESMO corpo com uma senha de verdade (ou sem senha) passa na validação', () => {
+  // AUTH.E7.P2 (D-AU25): a senha saiu do cadastro do setes-api — o corpo com `password` (qualquer valor) é recusado na validação
+  it('[controle] o MESMO corpo sem senha passa na validação; com qualquer senha, não', () => {
     const base = { nameCompany: 'Fulano', nickTrade: 'Fulano', email: 'fulano@x.com' }
-    expect([userUpdateDto.safeParse({ ...base, password: 'kq7#mv2x' }).success /* Onda 3 (D-EA5): mínimo 8 */, userUpdateDto.safeParse({ ...base, password: null }).success])
-      .toEqual([true, true])
+    expect([userUpdateDto.safeParse(base).success, userUpdateDto.safeParse({ ...base, password: 'kq7#mv2x' }).success,
+      userUpdateDto.safeParse({ ...base, password: null }).success]).toEqual([true, false, false])
   })
   // D-EA13 (Valdo 2026-11-01, "(b) Recusar já"): a regra entrou na peça `newPasswordSchema` (users POST/PUT e admin do onboarding)
   it('PUT /api/users/:id com password só de espaços é recusado na validação', () => {

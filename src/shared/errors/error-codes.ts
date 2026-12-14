@@ -199,6 +199,8 @@ export const ErrorCodes = {
   PASSWORD_OWNER_ONLY: 'PASSWORD_OWNER_ONLY',
   // D-EA5 (Onda 3 do endurecer): a troca pelo código recusa a senha igual à atual — julgada SÓ depois do código certo (o código não é gasto)
   PASSWORD_SAME_AS_CURRENT: 'PASSWORD_SAME_AS_CURRENT',
+  // AUTH.E7.P2 (D-AU25/D-AU29): o onboarding não cria o admin — ativar o estabelecimento pede admin vinculado ou convidado
+  INSTITUTION_WITHOUT_ADMIN: 'INSTITUTION_WITHOUT_ADMIN',
   OWN_ESTABLISHMENT_READ_ONLY: 'OWN_ESTABLISHMENT_READ_ONLY',
   INTERFACE_STRUCTURAL_LOCKED: 'INTERFACE_STRUCTURAL_LOCKED',
   INTERFACE_NOT_SELLABLE: 'INTERFACE_NOT_SELLABLE',
@@ -448,6 +450,7 @@ export const ErrorCatalog: Record<ErrorCode, string> = {
   MY_PASSWORD_CODE_INVALID: 'Minha senha: código inválido, vencido ou esgotado (a mesma peça da recuperação — D-UC7)',
   MY_PASSWORD_CODE_CAPPED: 'Minha senha: limite de códigos por conta atingido — peça de novo mais tarde (o mesmo teto da recuperação)',
   PASSWORD_SAME_AS_CURRENT: 'A nova senha é igual à atual — escolha outra (D-EA5); o código de recuperação segue valendo',
+  INSTITUTION_WITHOUT_ADMIN: 'O estabelecimento só é ativado com um administrador vinculado ou convidado — o acesso é dado pela auth-api (AUTH.E7.P2)',
   PASSWORD_OWNER_ONLY: 'Depois de criada a credencial, só o próprio usuário troca a senha — pelo "Esqueci minha senha" (D-PV48); o cadastro define a senha uma vez só, na criação',
   OWN_ESTABLISHMENT_READ_ONLY: 'A entidade é o próprio estabelecimento: a cadeia (razão social, IE/IM, endereços, contatos) e a tributação só se editam em Meu Estabelecimento (D-PV32) — os campos do papel seguem editáveis',
   INTERFACE_STRUCTURAL_LOCKED: 'Interface ESTRUTURAL (users, modules, interface-configs, establishment, general-configs) não se revoga pela porta delegada — só o Super (D-PV35)',

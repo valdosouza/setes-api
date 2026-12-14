@@ -12,10 +12,10 @@ import pool from '@shared/db/connection'
 // ---------------------------------------------------------------------
 
 
-// O vínculo estabelecimento × interfaces (leitura e escrita) virou peça ÚNICA em 2026-10-18 (D-PV11 — duas telas, a aba do Super e
+// O vínculo estabelecimento × interfaces (só LEITURA desde o AUTH.E7.P2 — a escrita é da auth-api) virou peça ÚNICA em 2026-10-18 (D-PV11 — duas telas, a aba do Super e
 // a "Interfaces dos clientes" delegável): `@shared/institution-interfaces`, já na forma escopada pela institution (D-GE4).
 export {
-  getInstitutionSchemaName, listInterfacesWithGrant, setInstitutionInterfaceLink,
+  getInstitutionSchemaName, listInterfacesWithGrant,
 } from '@shared/institution-interfaces'
 export type { InterfaceGrantRow } from '@shared/institution-interfaces'
 

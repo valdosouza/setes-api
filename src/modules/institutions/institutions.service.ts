@@ -10,18 +10,10 @@ import { runMigrationsForSchema } from '../../migrations/runner'
 import {
   InstitutionInput, InstitutionListRow, InstitutionFull, SyncApiKeyRow,
 } from './institutions.interface'
-import { hashPassword } from '@shared/auth/password'
-import { findLoginEmailOwner, insertUserCascade } from '@shared/user'
-import { inviteToInstitution, hasSuperLink } from '@shared/user/invite'
-import { notifyInvite } from '@shared/user/invite-notice'
-import {
-  InstitutionAdminInput,
-} from './institutions.interface'
 import {
   listInstitutions, getInstitution, schemaNameExists, institutionExists,
   insertInstitutionCascade, updateInstitutionCascade, getInstitutionActivation,
-  setInstitutionActive, deleteInstitution, insertDefaultFlags,
-  grantStructuralInterfaces,
+  deleteInstitution, insertDefaultFlags, institutionHasAdmin,
   getSyncApiKey, insertSyncApiKey, switchSyncApiKeyTx, getInstitutionFact,
   INSTITUTION_SEARCH_CRITERIA,
 } from './institutions.repository'
@@ -52,47 +44,20 @@ function dupEntryTo409(err: any): never {
 }
 
 /**
- * POST absorve o onboarding (decisão do Valdo, 2026-07-11 — o antigo
- * POST /api/admin/institutions foi aposentado):
- * 1. e-mail do admin livre ANTES de qualquer escrita (falhar cedo: a
- *    institution não pode nascer órfã por causa de um 409 de login);
- * 2. cadeia inteira em transação única (institution nasce active='N');
- * 3. feature flags padrão (gate técnico — decisão 17);
- * 4. APÓS o commit, provisiona o schema (runMigrationsForSchema) — DDL não
- *    tem rollback, então NUNCA dentro da transação;
- * 5. contrato das telas ESTRUTURAIS (A2 — a tabela vive no schema recém
- *    provisionado) e o PRIMEIRO ADMIN do cliente;
- * 6. só então marca active='S'. Se qualquer passo pós-commit falhar, a
- *    institution permanece active='N' e o erro volta ao app.
+ * POST absorve o onboarding (decisão do Valdo, 2026-07-11 — o antigo POST /api/admin/institutions foi aposentado):
+ * 1. cadeia inteira em transação única (institution nasce active='N');
+ * 2. feature flags padrão (gate técnico — decisão 17);
+ * 3. APÓS o commit, provisiona o schema (runMigrationsForSchema) — DDL não tem rollback, então NUNCA dentro da transação.
  *
- * O admin é OBRIGATÓRIO (decisão do Valdo, 2026-08-15 — A2): cliente nunca
- * existe sem dono. Antes disso o Super tinha de lembrar de criá-lo na aba
- * Usuários, e um cliente ativo sem nenhum usuário era estado alcançável.
- *
- * A-UC6 (CONV.E2.P4 — D-UC4/D-UC12/D-UC16): o e-mail do 1º admin que JÁ é
- * login não recebe mais 409 — nenhuma credencial nova, nada da credencial
- * muda (nome e senha do corpo são descartados), e o vínculo `admin` nasce
- * CONVITE pendente (inativo, o Super como convidante); o login do titular é
- * o aceite. A decisão 23 segue: o cliente nasce com o seu admin, aguardando
- * o aceite. O aviso por e-mail sai depois da ativação.
+ * AUTH.E7.P2 (D-AU25/D-AU29): o onboarding NÃO escreve acesso — nem as telas estruturais nem o 1º admin (a credencial, o vínculo e a
+ * licença são da auth-api). O estabelecimento nasce e FICA inativo; a ativação (PUT com active='S') pede o admin vinculado ou convidado
+ * (`assertActivationHasAdmin`). A decisão 23 segue de pé: cliente nunca fica ATIVO sem dono.
  */
 export async function createInstitution(
-  input: InstitutionInput, schemaName: string, admin: InstitutionAdminInput,
-  updatedBy: number | null = null
-): Promise<{ id: number; schemaName: string; active: 'S' | 'N'; adminUserId: number; adminInvite?: 'pending' }> {
+  input: InstitutionInput, schemaName: string, updatedBy: number | null = null
+): Promise<{ id: number; schemaName: string; active: 'N' }> {
   if (await schemaNameExists(schemaName)) {
     throw new HttpError(409, `Schema "${schemaName}" já está em uso`)
-  }
-  // lido ANTES de qualquer escrita (falhar cedo): sem login, a senha inicial é obrigatória; com login, vira convite (A-UC6)
-  const owner = await findLoginEmailOwner(admin.email)
-  // D-UC22 (Valdo, 2026-11-14): conta de SUPER não vira 1º admin de cliente pelo onboarding — o mesmo 409 genérico da D-UC17
-  if (owner !== null && await hasSuperLink(owner)) {
-    throw new HttpError(409, 'E-mail já usado como login de outro usuário',
-      [{ field: 'admin.email', message: 'E-mail já usado como login de outro usuário' }])
-  }
-  if (owner === null && !admin.password) {
-    throw new HttpError(400, 'Informe a senha inicial do administrador — o e-mail ainda não é login',
-      [{ field: 'admin.password', message: 'Obrigatória para criar a credencial' }], ErrorCodes.VALIDATION_FAILED)
   }
 
   let id: number
@@ -115,37 +80,15 @@ export async function createInstitution(
       `falhou — ele permanece INATIVO (active='N'). Corrija a causa e reative pela edição.`)
   }
 
-  // D-EA9: o hash (scrypt, assíncrono) do admin inicial calculado ANTES da cascata — nunca com conexão do pool presa
-  const adminHash = owner === null ? await hashPassword(admin.password!) : null
-  let adminUserId: number
-  try {
-    await grantStructuralInterfaces(schemaName, id)
-    if (owner === null) {
-      adminUserId = await insertUserCascade(
-        { nameCompany: admin.nameCompany, nickTrade: admin.nickTrade,
-          email: admin.email, active: 'S' },
-        adminHash!,
-        { institutionId: id, kind: 'admin', inviterId: updatedBy }
-      )
-    } else {
-      await inviteToInstitution(owner, id, 'admin', updatedBy)
-      adminUserId = owner
-    }
-  } catch (err) {
-    logger.error('Onboarding do admin falhou — institution permanece inativa', {
-      id, schemaName, err,
-    })
-    throw new HttpError(500,
-      `Estabelecimento ${id} foi provisionado, mas o administrador inicial não pôde ser ` +
-      `criado — ele permanece INATIVO (active='N'). Corrija a causa e reative pela edição.`)
-  }
+  return { id, schemaName, active: 'N' }
+}
 
-  await setInstitutionActive(id, 'S')
-  if (owner !== null) {
-    notifyInvite(owner, id)
-    return { id, schemaName, active: 'S', adminUserId, adminInvite: 'pending' }
-  }
-  return { id, schemaName, active: 'S', adminUserId }
+/** AUTH.E7.P2: a passagem N → S só com um vínculo `admin` vivo (ativo ou convite pendente) — sem ele, 422 e nada gravado. */
+async function assertActivationHasAdmin(id: number): Promise<void> {
+  if (await institutionHasAdmin(id)) return
+  throw new HttpError(422,
+    `O estabelecimento ${id} não tem administrador vinculado nem convidado — o acesso é dado pela auth-api; ative depois dele`,
+    [{ field: 'active', message: 'Sem administrador' }], ErrorCodes.INSTITUTION_WITHOUT_ADMIN)
 }
 
 export async function editInstitution(
@@ -160,6 +103,7 @@ export async function editInstitution(
   if (input.active === 'S') {
     const state = await getInstitutionActivation(id)
     if (state && state.active !== 'S') {
+      await assertActivationHasAdmin(id)
       try {
         await runMigrationsForSchema(state.schemaName)
       } catch (err) {

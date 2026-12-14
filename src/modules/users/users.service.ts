@@ -1,24 +1,20 @@
 import logger from '@shared/logger/logger'
-import { notifyInvite } from '@shared/user/invite-notice'
-import type { UserInstitutionLink as CascadeLink } from '@shared/user'
 import { HttpError } from '@shared/errors/http-error'
 import { ErrorCodes } from '@shared/errors/error-codes'
 import { isOwnVendorInstitution } from '@shared/institution-interfaces'
-import { DELEGABLE_SUPER_INTERFACES, isDelegableSuperInterface } from '@shared/auth/super-delegation'
+import { DELEGABLE_SUPER_INTERFACES } from '@shared/auth/super-delegation'
 import { ListQuery, PagedRows, PublicSearchCriterion, SearchCriterion, publicCriteria } from '@shared/list'
-import { hashPassword } from '@shared/auth/password'
-import { PRIVILEGE_VISUALIZAR } from '@shared/auth/privileges'
 import {
   UserListRow, UserRow, UserCreateInput, UserUpdateInput, UserScope,
-  UserInstitutionGrant, UserInstitutionLink, UserInterfacePrivileges,
+  UserInstitutionGrant, UserInterfacePrivileges,
   InstitutionLookupRow,
 } from './users.interface'
 import {
   listUsers, getUser, findLoginEmailOwner, insertUserCascade,
   updateUserCascade, userExists, userLinkedToInstitution,
-  listInstitutionLinks, setInstitutionLinks, inviteToInstitution, withdrawInvite, findInviteNoticeData,
-  findInstitutionSchema, listUserPrivileges, setUserPrivileges,
-  listInterfaceCatalogPrivilegeIds, findInterfaceKey, listDelegableSuperPrivileges, listActiveUserLinks,
+  listInstitutionLinks,
+  findInstitutionSchema, listUserPrivileges,
+  listDelegableSuperPrivileges, listActiveUserLinks,
   USER_SEARCH_CRITERIA, listInstitutionLookup,
 } from './users.repository'
 
@@ -118,76 +114,32 @@ export async function fetchUser(scope: UserScope, id: number, institutionId: num
   return user
 }
 
-/**
- * Resultado do POST do cadastro. `existingLogin` = o e-mail já era login (D-UC12: a tela diz "utilizando cadastro já existente" e o
- * admin segue no mesmo formulário com os privilégios deste `id`); nada diz ONDE a pessoa tem vínculo nem o NOME dela (A-UC4).
- */
+/** Resultado do POST do cadastro: o id do ATOR criado (a credencial e o vínculo nascem na auth-api — D-AU33). */
 export interface CreateUserResult {
   id: number
-  existingLogin?: true
-  invite?: 'pending'
 }
 
 /**
- * Cadastro (D-UC4 — "o convite é a CRIAÇÃO interceptada"): e-mail sem login = criação de hoje (credencial + vínculo nascido
- * convidado e aceito — D-UC14); e-mail que JÁ é login = nenhuma credencial nova e NADA da credencial muda (nome, senha e ativo do
- * corpo são descartados — A-UC7), só o vínculo PENDENTE no estabelecimento do escopo (`inviteToInstitution`). Quem intercepta
- * vincula como `user` (A-UC3: só quem CRIA escolhe `admin`); o Super, que também passa pelo convite (D-UC16), escolhe o perfil.
- * O Super SEM estabelecimento não tem vínculo a interceptar: e-mail que já é login segue 409 (ficha do CONV.E2.P2, ponto 2).
+ * Cadastro da PESSOA e do ATOR (setes-api:AUTH.E7.P2 — D-AU25/D-AU33, a ordem do §7.15 da frente da auth-api): o app chama a auth-api
+ * (o e-mail já é login? vira convite lá), depois este POST cria a pessoa, o ator SEM senha e o e-mail do grupo LOGIN no cadastro (a 2ª
+ * chamada do `admitUser` confere esse e-mail), e a auth-api grava a credencial e o vínculo. Aqui não nasce vínculo nem credencial.
+ * E-mail que já está no grupo LOGIN de outro cadastro = 409 (o app devia ter seguido o convite da auth-api).
  */
 export async function createUser(
-  scope: UserScope, input: UserCreateInput
+  _scope: UserScope, input: UserCreateInput
 ): Promise<CreateUserResult> {
-  const kind = input.kind ?? 'user'
-  if (!scope.isSuper && kind === 'super') {
-    throw new HttpError(400, 'Perfil não permitido',
-      [{ field: 'kind', message: "Perfil 'super' é exclusivo da equipe Setes" }])
+  if ((await findLoginEmailOwner(input.email)) !== null) {
+    throw new HttpError(409, 'E-mail já usado como login de outro usuário',
+      [{ field: 'email', message: 'E-mail já usado como login de outro usuário' }])
   }
-  const institutionId = scopeInstitution(scope, input.institutionId ?? null)
-
-  const owner = await findLoginEmailOwner(input.email)
-  if (owner !== null) {
-    if (institutionId === null) {
-      throw new HttpError(409, 'E-mail já usado como login — escolha o estabelecimento para vincular o cadastro existente',
-        [{ field: 'email', message: 'E-mail já usado como login' }])
-    }
-    // D-UC17 + D-PV11/D-PV12 (gate adversarial, "criar com o e-mail do Super → 409"): a conta com vínculo de super (vivo ou adormecido)
-    // não é interceptada pelo cadastro do cliente — segue a recusa de antes, com a mesma mensagem genérica. D-UC20 (Valdo, 2026-11-14):
-    // como todo outro login vira convite, esta recusa IDENTIFICA o e-mail de um Super — limite aceito, com UMA linha de alarme por recusa
-    // (quem tentou e de onde; nunca o e-mail — D-EA21), para a operação ver alguém mapeando as contas da equipe
-    if (!scope.isSuper && (await listActiveUserLinks(owner)).some(l => l.kind === 'super')) {
-      logger.warn('[ALARME CONVITE] cadastro de cliente tentou usar o e-mail de uma conta de super — recusado com 409 (D-UC20)', {
-        byUserId: scope.userId, institutionId: scope.institutionId, at: new Date().toISOString(),
-      })
-      throw new HttpError(409, 'E-mail já usado como login de outro usuário',
-        [{ field: 'email', message: 'E-mail já usado como login de outro usuário' }])
-    }
-    if (!scope.isSuper && kind !== 'user') {
-      throw new HttpError(400, 'Com cadastro já existente o perfil é Usuário',
-        [{ field: 'kind', message: 'Só quem cria a credencial escolhe Administrador (A-UC3)' }], ErrorCodes.INVITE_PROFILE_USER_ONLY)
-    }
-    const outcome = await inviteToInstitution(owner, institutionId, kind, scope.userId)
-    if (outcome !== 'already-pending') notifyInvite(owner, institutionId, findInviteNoticeData)
-    return { id: owner, existingLogin: true, invite: 'pending' }
-  }
-
-  if (!input.password) {
-    throw new HttpError(400, 'Informe a senha inicial — o e-mail ainda não é login',
-      [{ field: 'password', message: 'Obrigatória para criar a credencial' }], ErrorCodes.VALIDATION_FAILED)
-  }
-  const link: CascadeLink | null =
-    institutionId !== null ? { institutionId, kind, inviterId: scope.userId } : null
-  // D-EA9: o hash (scrypt, assíncrono) é calculado ANTES da transação da cascata — nunca com conexão do pool presa
-  const id = await insertUserCascade(input, await hashPassword(input.password), link)
-  return { id }
+  return { id: await insertUserCascade(input) }
 }
 
 
 /**
  * D-PV19 (Valdo 2026-10-20; D-UC1…D-UC3 da frente do usuário convidado): o e-mail de LOGIN é imutável (a credencial é do
- * titular — trocar o e-mail é trocar o dono: 409 LOGIN_EMAIL_IMMUTABLE), a exclusão de usuário SAIU (nem soft delete), e
- * "ativo" é o VÍNCULO `tb_institution_has_user.active` com o estabelecimento alvo (admin = o do JWT; super = `institutionId`
- * do corpo — sem ele, com `active` presente, 400: não há vínculo a inativar).
+ * titular — trocar o e-mail é trocar o dono: 409 LOGIN_EMAIL_IMMUTABLE) e a exclusão de usuário SAIU (nem soft delete).
+ * setes-api:AUTH.E7.P2 (D-AU25): o PUT daqui grava só a PESSOA (nome); o "ativo" do vínculo e a 1ª senha (A-PV23) são da auth-api.
  */
 export async function editUser(
   scope: UserScope, id: number, input: UserUpdateInput
@@ -199,18 +151,6 @@ export async function editUser(
     throw new HttpError(409, 'O e-mail de login não muda — a credencial é do titular (inative o vínculo e crie outro usuário)',
       [{ field: 'email', message: 'E-mail de login imutável' }], ErrorCodes.LOGIN_EMAIL_IMMUTABLE)
   }
-  let linkInstitutionId: number | null = null
-  if (input.active !== undefined) {
-    linkInstitutionId = scopeInstitution(scope, input.institutionId ?? null)
-    if (linkInstitutionId === null) {
-      throw new HttpError(400, 'Informe o estabelecimento (institutionId) — "ativo" é do vínculo com o estabelecimento',
-        [{ field: 'institutionId', message: 'Obrigatório para o super ao mexer no ativo' }], ErrorCodes.VALIDATION_FAILED)
-    }
-    if (!(await userLinkedToInstitutionAny(id, linkInstitutionId))) {
-      throw new HttpError(400, 'Usuário sem vínculo com este estabelecimento — vincule antes de ativar/inativar',
-        [{ field: 'institutionId', message: 'Sem vínculo' }], ErrorCodes.VALIDATION_FAILED)
-    }
-  }
   // re-gate socrático do P6 (LOW): o admin cujo vínculo é convite NUNCA aceito recebe INVITE_PENDING antes de qualquer outra regra — a
   // recusa da senha, logo abaixo, diria se a credencial tem senha (A-UC4)
   if (!scope.isSuper) {
@@ -219,37 +159,17 @@ export async function editUser(
       throw new HttpError(409, 'Usuário aguardando aceite — enquanto isso, só retirar o convite', [], ErrorCodes.INVITE_PENDING)
     }
   }
-  // D-PV48 (Valdo 2026-10-27): depois de criada a credencial, NINGUÉM troca a senha pelo cadastro — nem o admin, nem o Super — só o
-  // titular, pela recuperação (D-PV47). A-PV23 (ratificada 2026-10-31): conta SEM senha (vinda do setes-sync) recebe a 1ª UMA vez — é a
-  // criação da credencial. Recusa explícita, nunca ignora em silêncio.
-  let hash: string | null = null
-  if (input.password) {
-    if (current.hasCredential) {
-      throw new HttpError(409, 'Depois de criada a credencial, só o próprio usuário troca a senha — pelo "Esqueci minha senha"',
-        [{ field: 'password', message: 'Senha definida só na criação da credencial (D-PV48)' }], ErrorCodes.PASSWORD_OWNER_ONLY)
-    }
-    hash = await hashPassword(input.password)   // D-EA9: antes da transação da cascata
-  }
   await assertInviteRules(scope, id, current, input)
-  await updateUserCascade(id, input, hash, linkInstitutionId)
+  await updateUserCascade(id, input)
 }
 
 /**
  * Convite e nome no PUT (setes-api:CONV.E2.P2 — A-UC7, A-UC8, D-UC15):
  *   - o admin cujo vínculo com a pessoa é convite NUNCA aceito não edita a credencial (só retira o convite): 409 INVITE_PENDING;
- *   - ninguém ativa um convite pendente pelo cadastro (só o login do titular — A-UC8): 409 INVITE_PENDING (o CHECK do 75 recusaria);
  *   - o nome é da pessoa: com vínculo ATIVO em outro estabelecimento, só o Super o altera — 409 USER_NAME_MANAGED_BY_SUPER.
  */
 async function assertInviteRules(scope: UserScope, id: number, current: UserRow, input: UserUpdateInput): Promise<void> {
   const links = await listActiveUserLinks(id)
-  const target = input.active !== undefined ? scopeInstitution(scope, input.institutionId ?? null) : null
-  const targetLink = target !== null ? links.find(l => l.institutionId === target && !l.deleted) : undefined
-  // A-UC8: vínculo NUNCA aceito — pendente OU retirado — só ativa pelo aceite (o login do titular); nem o Super o ativa pelo cadastro.
-  // (Fixture do CONV.E2.P6: o retirado passava, porque o CHECK do 75 só recusa o PENDENTE ativo.)
-  if (input.active === 'S' && (targetLink?.invite === 'pending' || targetLink?.invite === 'withdrawn')) {
-    throw new HttpError(409, 'Vínculo nunca aceito — só o login do titular o ativa (depois de um novo convite, se foi retirado)', [],
-      ErrorCodes.INVITE_PENDING)
-  }
   if (scope.isSuper) return
   const own = links.find(l => l.institutionId === scope.institutionId && !l.deleted)
   if (own && (own.invite === 'pending' || own.invite === 'withdrawn')) {
@@ -266,14 +186,14 @@ async function assertInviteRules(scope: UserScope, id: number, current: UserRow,
   }
 }
 
-function normalizeEmail(email: string): string {
-  return email.trim().toLowerCase()
-}
-
-/** Vínculo EXISTENTE (vivo ou inativo, não excluído) — o alvo do "ativo" pode estar inativo (é exatamente o que se reativa). */
+/** Vínculo EXISTENTE (vivo ou inativo, não excluído) — leitura do escopo (o vínculo é escrito pela auth-api). */
 async function userLinkedToInstitutionAny(userId: number, institutionId: number): Promise<boolean> {
   const links = await listActiveUserLinks(userId)
   return links.some(l => l.institutionId === institutionId && !l.deleted)
+}
+
+function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase()
 }
 
 // ---------------------------------------------------------------------
@@ -293,32 +213,6 @@ export async function fetchInstitutionLinks(
   assertSuper(scope)
   if (!(await userExists(userId))) throw new HttpError(404, 'Usuário não encontrado')
   return listInstitutionLinks(userId)
-}
-
-export async function saveInstitutionLinks(
-  scope: UserScope, userId: number, links: UserInstitutionLink[]
-): Promise<void> {
-  assertSuper(scope)
-  if (!(await userExists(userId))) throw new HttpError(404, 'Usuário não encontrado')
-  const invited = await setInstitutionLinks(userId, links, scope.userId)
-  for (const institutionId of invited) notifyInvite(userId, institutionId, findInviteNoticeData)
-}
-
-/**
- * Retirar o convite ainda não aceito (D-UC15 — `CONV.E2.P2.T4`): o admin retira no PRÓPRIO estabelecimento (alvo forçado ao JWT);
- * o Super informa o estabelecimento. Só convite pendente; senão 409 INVITE_NOT_PENDING (a mesma resposta para usuário de outro
- * cliente — nada se revela).
- */
-export async function withdrawUserInvite(
-  scope: UserScope, userId: number, institutionId: number | null
-): Promise<void> {
-  const target = scopeInstitution(scope, institutionId)
-  if (target === null) {
-    throw new HttpError(400, 'Informe o estabelecimento (institutionId) do convite',
-      [{ field: 'institutionId', message: 'Obrigatório para o super' }], ErrorCodes.VALIDATION_FAILED)
-  }
-  await withdrawInvite(userId, target)
-  logger.info('Convite retirado', { userId, institutionId: target, byUserId: scope.userId })
 }
 
 // ---------------------------------------------------------------------
@@ -373,55 +267,4 @@ export async function fetchUserPrivileges(
   // D-PV11 (b): a tela do Super delegável só aparece quando quem edita é o SUPER e o usuário é da Setes (D-PV37: predicado único)
   if (!scope.isSuper || !isOwnVendorInstitution(target.institutionId)) return rows
   return rows.concat(await listDelegableSuperPrivileges(target.schemaName, target.institutionId, userId, DELEGABLE_SUPER_INTERFACES))
-}
-
-export async function saveUserPrivileges(
-  scope: UserScope, userId: number, interfaceId: number,
-  privilegeIds: number[], institutionId: number | null
-): Promise<void> {
-  if (!(await userExists(userId))) throw new HttpError(404, 'Usuário não encontrado')
-  const target = await resolvePrivilegeTarget(scope, institutionId)
-  await assertUserLinkedTo(userId, target)
-
-  // Interface inexistente ou EXCLUÍDA do catálogo não se concede (falha fechado — gate socrático da D-PV11: soft-deletar a tela
-  // delegável não pode abrir a trava abaixo)
-  const found = await findInterfaceKey(interfaceId)
-  if (!found || found.deleted) {
-    throw new HttpError(400, 'Interface inexistente ou excluída do catálogo',
-      [{ field: 'privilegeIds', message: `Interface ${interfaceId} fora do catálogo` }], ErrorCodes.VALIDATION_FAILED)
-  }
-  const key = found.key
-  // D-PV5: as telas do perfil admin (Usuários, Meu Estabelecimento) não se concedem — nem a listagem as mostra.
-  if (key !== null && ADMIN_PROFILE_INTERFACE_KEYS.includes(key)) {
-    throw new HttpError(400, 'Esta tela é do perfil administrador — não se concede por privilégio',
-      [{ field: 'privilegeIds', message: `A tela ${key} segue o perfil admin (não tem privilégio por usuário)` }],
-      ErrorCodes.PRIVILEGE_ADMIN_PROFILE)
-  }
-
-  // D-PV11 (b)/(c): tela do Super delegável — SÓ o Super libera, e só para usuário da Setes (o admin nunca concede, nem a si)
-  if (isDelegableSuperInterface(key) && (!scope.isSuper || !isOwnVendorInstitution(target.institutionId))) {
-    throw new HttpError(403, 'Esta tela do Super só o Super libera, e só para usuário da Setes',
-      [{ field: 'privilegeIds', message: `A tela ${key} é delegável só pelo Super` }], ErrorCodes.SUPER_DELEGATION_SUPER_ONLY)
-  }
-
-  // Só privilégios DEFINIDOS no catálogo da interface (tb_interface_has_privilege).
-  const catalog = new Set(await listInterfaceCatalogPrivilegeIds(interfaceId))
-  const invalid = privilegeIds.filter(id => !catalog.has(id))
-  if (invalid.length > 0) {
-    throw new HttpError(400, 'Privilégio não definido para esta interface',
-      [{ field: 'privilegeIds', message: `Fora do catálogo da interface: ${invalid.join(', ')}` }])
-  }
-
-  // D-PV57/D-PV58 (Valdo 2026-10-31, "Todos"): todo verbo escolhido para o usuário numa interface leva o VISUALIZAR da MESMA interface —
-  // inclusive o CONFIGURAR. A lista gravada é a autoridade (D-PV59: lista vazia = sem a tela). D-PV60: só na ESCRITA — nenhuma concessão
-  // antiga é corrigida por script; corrige quando o admin salvar de novo esta tela deste usuário.
-  const granted = withVisualizar(privilegeIds, catalog)
-  await setUserPrivileges(target.schemaName, target.institutionId, userId, interfaceId, granted)
-}
-
-/** D-PV58: lista com qualquer verbo e sem o VISUALIZAR → o VISUALIZAR entra (quando o catálogo da interface o tem — D-PV51). */
-export function withVisualizar(privilegeIds: readonly number[], catalog: ReadonlySet<number>): number[] {
-  const ids = [...new Set(privilegeIds)]
-  if (ids.length > 0 && !ids.includes(PRIVILEGE_VISUALIZAR) && catalog.has(PRIVILEGE_VISUALIZAR)) ids.push(PRIVILEGE_VISUALIZAR)
-  return ids
 }
