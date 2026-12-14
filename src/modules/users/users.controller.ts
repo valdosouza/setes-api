@@ -5,7 +5,7 @@ import { parseListQuery, pagedEnvelope } from '@shared/list'
 import { assertClientRequired } from '@shared/field-config'
 import { isSuper } from '@shared/auth/roles'
 import { UserScope } from './users.interface'
-import { userCreateDto, userUpdateDto } from './users.dto'
+import { userCreateDto, userUpdateDto, USERS_CATALOG_FIELDS } from './users.dto'
 import {
   fetchUsers, fetchUser, createUser, editUser,
   fetchInstitutionLinks,
@@ -74,7 +74,7 @@ export async function create(req: Request, res: Response): Promise<void> {
   const body = parseBody(userCreateDto, req, res)
   if (body === null) return
   try {
-    await assertClientRequired(req.institution!, 'users', body)
+    await assertClientRequired(req.institution!, 'users', body, {}, USERS_CATALOG_FIELDS)
     const result = await createUser(scopeOf(req), body)
     logger.info('Usuário criado', result)
     res.status(201).json({ ok: true, data: result })
@@ -89,7 +89,7 @@ export async function update(req: Request, res: Response): Promise<void> {
   const body = parseBody(userUpdateDto, req, res)
   if (body === null) return
   try {
-    await assertClientRequired(req.institution!, 'users', body)
+    await assertClientRequired(req.institution!, 'users', body, {}, USERS_CATALOG_FIELDS)
     await editUser(scopeOf(req), id, body)
     res.json({ ok: true })
   } catch (err) {

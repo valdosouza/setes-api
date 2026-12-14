@@ -33,5 +33,10 @@ export const userCreateDto = z.object(base)
 // PUT: o e-mail tem de ser o atual (imutável — D-UC1); grava só o nome.
 export const userUpdateDto = z.object(base)
 
+/** Colunas do catálogo de campos da tela `users` (sql/07, sql/87) que o setes-api CONFERE no salvar (obrigatoriedade apertada pelo
+ *  cliente) — setes-api:AUTH.E7.P2.T5 (D-CF6: um catálogo, cada API confere a parte que recebe; D-AU5): `email` e `password` apontam a
+ *  `tb_user_credential` e, com o `active`, são conferidos pela auth-api; o e-mail segue no corpo (D-AU33) com a forma do DTO acima. */
+export const USERS_CATALOG_FIELDS = Object.freeze(['name_company', 'nick_trade'] as const)
+
 export type UserCreateDto = z.infer<typeof userCreateDto>
 export type UserUpdateDto = z.infer<typeof userUpdateDto>
