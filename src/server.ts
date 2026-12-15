@@ -36,7 +36,8 @@ const PORT = process.env.PORT ?? 3000
 
 async function bootstrap() {
   try {
-    // D-F13 (F2a A2): sem a chave RS256 o servidor NÃO sobe — nunca volta a aceitar HS256
+    // D-F13 (F2a A2) e setes-api:AUTH.E7.P3 (T2): o setes-api só verifica — sem a chave PÚBLICA da auth-api (JWT_PUBLIC_KEYS) o servidor
+    // NÃO sobe, e em produção recusa o kid do vetor de contrato (D-AU22); nunca volta a aceitar HS256
     logger.info(`JWT do produto: ${assertJwtKeys()}`)
     if (process.env.JWT_SECRET) logger.warn('JWT_SECRET está no ambiente mas foi APOSENTADA (D-F13 — HS256 recusado): remova do .env')
     logger.info(`Isolamento da conexão: ${await assertIsolationLevel()}`)

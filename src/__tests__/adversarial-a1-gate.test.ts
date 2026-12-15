@@ -12,6 +12,7 @@ import fs from 'fs'
 import path from 'path'
 import request from 'supertest'
 import { testToken } from '../test-setup/test-token'
+import { TEST_JWT_KID } from '../test-setup/jwt-keys'
 
 jest.mock('@shared/access', () => jest.requireActual('@shared/access'))
 jest.mock('../shared/db/connection', () => ({
@@ -120,11 +121,11 @@ describe('[RESISTIU] autorização com token legítimo e perfil adulterado/antig
   it('iat fracionário, zero, negativo ou texto (exp válido) → 401 sem ler a sessão', async () => {
     links['30:7'] = { profile: 'admin', vendor: 'N', schema: 'setes_cliente', passwordSetAt: null }
     const now = Math.floor(Date.now() / 1000)
-    const key = fs.readFileSync(process.env.JWT_PRIVATE_KEY_PATH!, 'utf8')
+    const key = fs.readFileSync(process.env.TEST_JWT_PRIVATE_KEY_PATH!, 'utf8')
     // assinatura "à mão" (o jsonwebtoken recusa iat não numérico no sign): só quem tem a chave privada forja — a forma tem de ser recusada
     const raw = (iat: unknown) => {
       const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url')
-      const head = b64({ alg: 'RS256', typ: 'JWT', kid: process.env.JWT_KID })
+      const head = b64({ alg: 'RS256', typ: 'JWT', kid: TEST_JWT_KID })
       const body = b64({ ...CLIENT_ADMIN, role: 'admin', iat, exp: now + 3600 })
       const sig = require('crypto').createSign('RSA-SHA256').update(`${head}.${body}`).sign(key).toString('base64url')
       return `Bearer ${head}.${body}.${sig}`

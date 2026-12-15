@@ -3,14 +3,15 @@
  * contra a API real do dev — prova que o SQL compilado roda no MariaDB e que
  * o COUNT acompanha a página. Somente leitura: não grava nada.
  *
- *   npx tsx --require tsconfig-paths/register scripts/smoke-pesquisa-avancada.ts
+ *   SETES_TOKEN=<token> npx tsx --require tsconfig-paths/register scripts/smoke-pesquisa-avancada.ts
+ *   (o token FINAL da auth-api de um Super na institution 1 — setes-api:AUTH.E7.P3)
  */
 import 'dotenv/config'
-import { signFinalToken } from '../src/shared/auth/product-token'   // D-F13 (F2a A2): RS256 com kid — chave do .env (JWT_PRIVATE_KEY_PATH)
+import { requireSetesToken } from './setes-token'   // setes-api:AUTH.E7.P3 (A-1): o token é o da auth-api, por SETES_TOKEN
 import pool from '../src/shared/db/connection'
 
 const BASE = process.env.SMOKE_API ?? 'http://localhost:3000'
-const token = signFinalToken({ institutionId: 1, userId: 1, role: 'super', schemaName: 'setes_setes' }, '10m')
+let token = ''   // o token FINAL da auth-api de um Super na institution 1 (setes_setes) — lido no começo do main
 
 let failures = 0
 function check(label: string, ok: boolean, detail = ''): void {
@@ -27,6 +28,7 @@ const q = (criteria: unknown, extra = '') =>
   `?pageSize=200&criteria=${encodeURIComponent(JSON.stringify(criteria))}${extra}`
 
 async function main(): Promise<void> {
+  token = requireSetesToken()
   // --- catálogos
   const cc = await get('/api/customers/search-criteria')
   check('customers/search-criteria 200', cc.status === 200, `keys=${cc.body?.data?.map((c: any) => c.key).join(',')}`)

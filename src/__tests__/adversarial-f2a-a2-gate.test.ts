@@ -9,12 +9,12 @@
 // `it('[RESISTIU] …')` = o ataque foi barrado. Banco MOCKADO na fronteira (pool/conn); a parte viva (opt-in,
 // F2A_ADV_LIVE=1) só toca um banco DESCARTÁVEL `f2a_adv_a2_*`, criado e apagado no próprio teste.
 import fs from 'fs'
-import os from 'os'
 import path from 'path'
-import { generateKeyPairSync, createPrivateKey, createPublicKey, sign as cryptoSign } from 'crypto'
+import { createPrivateKey, createPublicKey, sign as cryptoSign } from 'crypto'
 import jwt from 'jsonwebtoken'
 import request from 'supertest'
 import { testToken } from '../test-setup/test-token'
+import { TEST_JWT_KID } from '../test-setup/jwt-keys'
 import { accessAnswer, ModelProfile } from '../test-setup/access-model'
 
 jest.mock('../shared/db/connection', () => ({
@@ -56,7 +56,7 @@ import { CURRENT_RETURN_SQL } from '../shared/order-return/order-return'
 import {
   requirePrivilege, requirePrivilegeFor, requireInterfaceFor, } from '../shared/auth/require-privilege'
 import {
-  loadJwtKeyRing, resetJwtKeyRing, assertJwtKeys, signFinalToken, signSelectionToken, verifyFinalToken,
+  resetJwtKeyRing, assertJwtKeys, verifyFinalToken,
 } from '../shared/auth/product-token'
 import { PRIVILEGE_CANCELAR } from '../shared/auth/privileges'
 import { PRIVILEGE_NAME_BY_ID } from '../shared/access'
@@ -123,7 +123,8 @@ afterEach(() => { process.env = { ...ENV0 }; resetJwtKeyRing() })
 // helpers de forja
 // ------------------------------------------------------------------------------------------------
 const b64u = (o: unknown) => Buffer.from(typeof o === 'string' ? o : JSON.stringify(o)).toString('base64url')
-const signerPem = () => fs.readFileSync(process.env.JWT_PRIVATE_KEY_PATH!, 'utf8')
+// setes-api:AUTH.E7.P3 (T2): a chave privada é só a de TESTE (o setes-api só verifica) — o ataque forja com ela
+const signerPem = () => fs.readFileSync(process.env.TEST_JWT_PRIVATE_KEY_PATH!, 'utf8')
 /** JWT montado À MÃO (cabeçalho livre — kid não-string, alg trocado) e assinado RS256 com [keyPem]. */
 function rawRs256(header: Record<string, unknown>, payload: Record<string, unknown>, keyPem = signerPem()): string {
   const input = `${b64u(header)}.${b64u(payload)}`
@@ -153,25 +154,25 @@ describe('D-F13 — JWT RS256 com kid (ataques ao verificador)', () => {
       expect((await probe(`Bearer ${forged}`)).status).toBe(401)
     }
     function rawHs256(secret: string): string {
-      const input = `${b64u({ alg: 'HS256', typ: 'JWT', kid: process.env.JWT_KID })}.${b64u({ ...FINAL, exp: exp() })}`
+      const input = `${b64u({ alg: 'HS256', typ: 'JWT', kid: TEST_JWT_KID })}.${b64u({ ...FINAL, exp: exp() })}`
       return `${input}.${require('crypto').createHmac('sha256', secret).update(input).digest('base64url')}`
     }
   })
 
   it('[RESISTIU] alg "none" (sem assinatura, com e sem kid) e alg RS512/PS256 → 401', async () => {
-    for (const h of [{ alg: 'none', kid: process.env.JWT_KID }, { alg: 'none' }, { alg: 'NONE', kid: process.env.JWT_KID }]) {
+    for (const h of [{ alg: 'none', kid: TEST_JWT_KID }, { alg: 'none' }, { alg: 'NONE', kid: TEST_JWT_KID }]) {
       expect((await probe(`Bearer ${b64u(h)}.${b64u({ ...FINAL, exp: exp() })}.`)).status).toBe(401)
     }
     const pem = signerPem()
     for (const alg of ['RS512', 'PS256'] as const) {
-      expect((await probe(`Bearer ${jwt.sign({ ...FINAL }, pem, { algorithm: alg, keyid: process.env.JWT_KID, expiresIn: '1h' })}`)).status).toBe(401)
+      expect((await probe(`Bearer ${jwt.sign({ ...FINAL }, pem, { algorithm: alg, keyid: TEST_JWT_KID, expiresIn: '1h' })}`)).status).toBe(401)
     }
   })
 
   it('[RESISTIU] kid hostil — caminho, protótipo, vazio, não-string — nunca vira arquivo nem chave: 401', async () => {
     const kids: unknown[] = [
       '../../secrets/jwt/setes-api.private', '..\\..\\.env', '__proto__', 'constructor', 'hasOwnProperty', 'toString',
-      '', ' ', `${process.env.JWT_KID} `, 123, true, null, [process.env.JWT_KID], { kid: process.env.JWT_KID },
+      '', ' ', `${TEST_JWT_KID} `, 123, true, null, [TEST_JWT_KID], { kid: TEST_JWT_KID },
     ]
     for (const kid of kids) {
       const t = rawRs256({ alg: 'RS256', typ: 'JWT', kid }, { ...FINAL, exp: exp() })
@@ -181,13 +182,13 @@ describe('D-F13 — JWT RS256 com kid (ataques ao verificador)', () => {
 
   it('[RESISTIU] assinatura RSA VÁLIDA de outra chave com o kid certo (emissor forjado) → 401', async () => {
     const other = fs.readFileSync(process.env.TEST_JWT_OTHER_KEY_PATH!, 'utf8')
-    expect((await probe(`Bearer ${rawRs256({ alg: 'RS256', kid: process.env.JWT_KID }, { ...FINAL, exp: exp() }, other)}`)).status).toBe(401)
+    expect((await probe(`Bearer ${rawRs256({ alg: 'RS256', kid: TEST_JWT_KID }, { ...FINAL, exp: exp() }, other)}`)).status).toBe(401)
   })
 
   // setes-api:AUTH.E7.P3 (T1): o `/auth/switch-institution` e o `/auth/select-institution` saíram (são da auth-api, que emite o token de
   // seleção). Fica o que é do verificador daqui: o token de seleção, e o híbrido, nunca autenticam o `/api`.
   it('[RESISTIU] marca própria: o token de seleção não autentica /api; nem o híbrido (scope + institutionId)', async () => {
-    const sel = signSelectionToken(9)
+    const sel = testToken({ userId: 9, scope: 'select-institution' }, { expiresIn: '5m' })   // a forma do token de seleção da auth-api
     expect((await probe(`Bearer ${sel}`)).status).toBe(401)
     // seleção HÍBRIDA (scope + institutionId) — nem final nem seleção
     const hybrid = testToken({ ...FINAL, scope: 'select-institution' })
@@ -215,34 +216,27 @@ describe('D-F13 — JWT RS256 com kid (ataques ao verificador)', () => {
 
   it('[RESISTIU] expirado e nbf no futuro → 401; lixo depois do token / cabeçalho null → 401', async () => {
     expect((await probe(`Bearer ${testToken(FINAL, { expiresIn: -10 })}`)).status).toBe(401)
-    expect((await probe(`Bearer ${rawRs256({ alg: 'RS256', kid: process.env.JWT_KID }, { ...FINAL, exp: exp(), nbf: exp() })}`)).status).toBe(401)
+    expect((await probe(`Bearer ${rawRs256({ alg: 'RS256', kid: TEST_JWT_KID }, { ...FINAL, exp: exp(), nbf: exp() })}`)).status).toBe(401)
     expect((await probe(`Bearer ${testToken(FINAL)} lixo`)).status).toBe(401)
     expect((await probe(`Bearer ${b64u('null')}.${b64u({ ...FINAL, exp: exp() })}.x`)).status).toBe(401)
     expect((await probe(`Bearer`)).status).toBe(401)
   })
 
   it('[CORRIGIDO na sessão — F2A2-ADV-07 LOW] token SEM `exp` assinado com a chave do produto vale PARA SEMPRE — o verificador não exige validade', async () => {
-    const eternal = rawRs256({ alg: 'RS256', typ: 'JWT', kid: process.env.JWT_KID }, { ...FINAL })   // sem exp/iat
+    const eternal = rawRs256({ alg: 'RS256', typ: 'JWT', kid: TEST_JWT_KID }, { ...FINAL })   // sem exp/iat
     expect((await probe(`Bearer ${eternal}`)).status).toBe(401)
   })
 
-  it('[RESISTIU] boot: sem JWT_PRIVATE_KEY_PATH (só a JWT_SECRET antiga) ou com PEM CIFRADA → não sobe; e HS256 segue recusado', async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adv-a2-'))
-    try {
-      const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
-      const enc = path.join(dir, 'enc.pem')
-      fs.writeFileSync(enc, privateKey.export({ type: 'pkcs8', format: 'pem', cipher: 'aes-256-cbc', passphrase: 'x' }))
-      expect(() => loadJwtKeyRing({ JWT_PRIVATE_KEY_PATH: enc })).toThrow(/ilegível|privada/)
-      process.env = { ...ENV0, JWT_SECRET: 'segredo-antigo' }
-      delete process.env.JWT_PRIVATE_KEY_PATH
-      resetJwtKeyRing()
-      expect(() => assertJwtKeys()).toThrow(/JWT_PRIVATE_KEY_PATH/)
-      // mesmo que alguém pule o boot: o verificador NÃO cai para o segredo — HS256 com a JWT_SECRET → 401
-      const hs = jwt.sign({ ...FINAL }, 'segredo-antigo', { algorithm: 'HS256', keyid: 'default', expiresIn: '1h' })
-      expect((await probe(`Bearer ${hs}`)).status).toBe(401)
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true })
-    }
+  // setes-api:AUTH.E7.P3 (T2): o setes-api só verifica — a chave privada (e com ela o caso da PEM cifrada) saiu do boot; o que fica é
+  // a pública: sem `JWT_PUBLIC_KEYS` o boot não sobe.
+  it('[RESISTIU] boot: sem JWT_PUBLIC_KEYS (só a JWT_SECRET antiga) → não sobe; e HS256 segue recusado', async () => {
+    process.env = { ...ENV0, JWT_SECRET: 'segredo-antigo' }
+    delete process.env.JWT_PUBLIC_KEYS
+    resetJwtKeyRing()
+    expect(() => assertJwtKeys()).toThrow(/JWT_PUBLIC_KEYS/)
+    // mesmo que alguém pule o boot: o verificador NÃO cai para o segredo — HS256 com a JWT_SECRET → 401
+    const hs = jwt.sign({ ...FINAL }, 'segredo-antigo', { algorithm: 'HS256', keyid: 'default', expiresIn: '1h' })
+    expect((await probe(`Bearer ${hs}`)).status).toBe(401)
   })
 })
 

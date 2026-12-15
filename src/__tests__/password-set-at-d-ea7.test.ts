@@ -13,15 +13,16 @@ import jwt from 'jsonwebtoken'
 import request from 'supertest'
 import app from '../app'
 import { verifyFinalTokenWithIat } from '../shared/auth/product-token'
+import { TEST_JWT_KID } from '../test-setup/jwt-keys'
 import * as access from '../shared/access'
 
 // setes-api:AUTH.E7.P3: o par (hash, T) e o relógio do `passwordSetAt` são da auth-api, que grava a senha (T1 e T3); a prova de que
 // o setes-api não grava é a cerca `auth-e7-p3-credential-fence`.
 
 describe('D-EA7 — a sessão confere com o iat', () => {
-  const key = () => fs.readFileSync(process.env.JWT_PRIVATE_KEY_PATH!, 'utf8')
+  const key = () => fs.readFileSync(process.env.TEST_JWT_PRIVATE_KEY_PATH!, 'utf8')
   const sign = (payload: object, opts: jwt.SignOptions = {}) =>
-    jwt.sign(payload, key(), { algorithm: 'RS256', keyid: process.env.JWT_KID, expiresIn: '1h', ...opts })
+    jwt.sign(payload, key(), { algorithm: 'RS256', keyid: TEST_JWT_KID, expiresIn: '1h', ...opts })
   const WHO = { institutionId: 1, userId: 3, role: 'admin', schemaName: 'setes_setes' }
 
   it('token final SEM iat → 401 (o verificador exige; o middleware nem lê a sessão)', async () => {

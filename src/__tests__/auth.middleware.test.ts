@@ -2,7 +2,10 @@ import request from 'supertest'
 import jwt     from 'jsonwebtoken'
 import app     from '../app'
 import { testToken } from '../test-setup/test-token'
-import { SELECTION_SCOPE } from '../shared/auth/product-token'
+import { TEST_JWT_KID } from '../test-setup/jwt-keys'
+
+// o token de SELEÇÃO é da auth-api (setes-api:AUTH.E7.P3): a marca é o `scope` — o verificador daqui recusa qualquer `scope`
+const SELECTION_SCOPE = 'select-institution'
 
 // D-F13 (F2a, etapa A2 — prompt_apis_fiscais_isoladas.md §22.9): o token do produto é RS256 com `kid`.
 const FINAL = { institutionId: 2, userId: 2, role: 'user', schemaName: 'setes_alpha' }
@@ -43,7 +46,7 @@ describe('auth.middleware', () => {
     it('HS256 (o modelo aposentado) → 401, com qualquer segredo — inclusive o do ambiente', async () => {
       process.env.JWT_SECRET = 'segredo-hs256-aposentado'
       for (const secret of ['sua_chave_secreta_aqui', process.env.JWT_SECRET]) {
-        expect((await call(jwt.sign(FINAL, secret, { keyid: process.env.JWT_KID }))).status).toBe(401)
+        expect((await call(jwt.sign(FINAL, secret, { keyid: TEST_JWT_KID }))).status).toBe(401)
       }
     })
     it('assinado por OUTRA chave RSA com o kid de teste → 401 (assinatura não confere)', async () => {
@@ -59,7 +62,7 @@ describe('auth.middleware', () => {
       expect(res.body.error).toBe('Token expirado')
     })
     it('alg none → 401', async () => {
-      const none = jwt.sign(FINAL, '', { algorithm: 'none' as any, keyid: process.env.JWT_KID })
+      const none = jwt.sign(FINAL, '', { algorithm: 'none' as any, keyid: TEST_JWT_KID })
       expect((await call(none)).status).toBe(401)
     })
     it('o token de SELEÇÃO não autentica rota (marca própria — scope)', async () => {

@@ -3,11 +3,12 @@
 // projetos/setes-api/SUBJECT/ENTIDADE_UNICA/ficha-auth-e6-p1-token-sem-role.md). O setes-api aceita o token da auth-api:
 //  - o VETOR DE CONTRATO publicado pela auth-api (`contract/token-vector.json`, kid SÓ DE TESTE) é lido do repositório irmão
 //    (`AUTH_API_DIR` ou a pasta `auth-api` ao lado — não achado = REPROVA: cerca que pula em silêncio não cerca);
-//  - a chave pública do vetor entra por `JWT_PUBLIC_KEYS` com o kid dele — a mesma porta da chave real na janela (D-AU16);
+//  - a chave pública do vetor entra por `JWT_PUBLIC_KEYS` com o kid dele — a mesma porta da chave real (D-AU16); desde o
+//    setes-api:AUTH.E7.P3 (T2) é a ÚNICA porta: o setes-api só verifica, e em produção recusa o kid do vetor (D-AU22);
 //  - token SEM `role` é aceito e o `role` LEGADO é ignorado: o perfil que chega às guardas é o VIVO (sessão REAL aqui, como no
 //    adversarial-a1-gate — o setup global a dubla para o resto da suíte).
-// E o achado do gate socrático do auth-api:AUTH.E2.P3: o vetor da política de senha é cópia gêmea nos dois repositórios — enquanto as
-// duas cópias existirem, são IGUAIS byte a byte.
+// (O vetor gêmeo da política de senha, que o gate socrático do auth-api:AUTH.E2.P3 mandava conferir byte a byte, saiu do setes-api com
+// a política no setes-api:AUTH.E7.P3 — a cópia que vale é a da auth-api.)
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -27,7 +28,7 @@ jest.mock('../feature-flags/flag.service', () => ({ __esModule: true, isModuleEn
 import pool from '../shared/db/connection'
 import app from '../app'
 import {
-  resetJwtKeyRing, verifyFinalToken, verifyFinalTokenWithIat, verifySelectionToken, signFinalToken, signSelectionToken, assertJwtKeys,
+  resetJwtKeyRing, verifyFinalToken, verifyFinalTokenWithIat, assertJwtKeys, CONTRACT_TEST_KID,
 } from '../shared/auth/product-token'
 import { testToken } from '../test-setup/test-token'
 
@@ -71,7 +72,8 @@ beforeAll(() => {
   if (!AUTH_API) return
   const pub = path.join(DIR, 'auth-api-contract.public.pem')
   fs.writeFileSync(pub, V.publicKeyPem)
-  process.env.JWT_PUBLIC_KEYS = `${V.kid}=${pub}`      // D-AU16: a chave da auth-api pela rotação que já existe
+  // D-AU16: a chave da auth-api pela porta das chaves públicas, AO LADO da de teste (os tokens do testToken seguem valendo)
+  process.env.JWT_PUBLIC_KEYS = `${V.kid}=${pub},${ENV0.JWT_PUBLIC_KEYS}`
   resetJwtKeyRing()
 })
 afterAll(() => {
@@ -93,10 +95,10 @@ beforeEach(() => {
 const itV = AUTH_API ? it : it.skip   // sem o irmão o 1º describe já reprovou
 
 describe('vetor de contrato do token da auth-api (D-AU19) — verificador', () => {
-  itV('o vetor é o esperado: RS256, kid próprio (nunca o do setes-api), os 4 casos', () => {
+  itV('o vetor é o esperado: RS256, o kid só de teste que a produção recusa (D-AU22), os 4 casos', () => {
     expect(V.alg).toBe('RS256')
-    expect(assertJwtKeys()).toMatch(/^RS256, kid '([^']+)' \+ 1 chave\(s\) anterior\(es\)$/)
-    expect(assertJwtKeys()).not.toContain(`kid '${V.kid}'`)     // o kid do vetor nunca é o de assinatura deste processo
+    expect(V.kid).toBe(CONTRACT_TEST_KID)
+    expect(assertJwtKeys()).toBe(`RS256, só verifica — 2 chave(s) pública(s): '${V.kid}', 'test'`)
     expect(Object.keys(V.cases).sort()).toEqual(['final_com_role_legado', 'final_sem_iat', 'final_sem_role', 'selecao'])
   })
   itV('final_sem_role → ACEITO como token final (a identidade do vetor e o iat)', () => {
@@ -109,10 +111,6 @@ describe('vetor de contrato do token da auth-api (D-AU19) — verificador', () =
   itV('selecao → RECUSADO como token final', () => {
     expect(() => verifyFinalToken(V.cases.selecao.token)).toThrow(/Token inválido/)
   })
-  itV('selecao da auth-api também NÃO vale como seleção aqui: só o kid de assinatura do setes-api emite seleção (gate, MEDIUM)', () => {
-    expect(() => verifySelectionToken(V.cases.selecao.token)).toThrow(/Token inválido/)
-    expect(verifySelectionToken(signSelectionToken(7))).toEqual({ userId: 7, iat: expect.any(Number) })
-  })
   itV('role que não é texto (número, objeto, lista, vazio) é aceito e vira texto vazio — nunca decide', () => {
     const base = { institutionId: 1, userId: 2, schemaName: 'setes_contrato' }
     for (const role of [7, { r: 'super' }, ['super'], '', null]) {
@@ -124,7 +122,7 @@ describe('vetor de contrato do token da auth-api (D-AU19) — verificador', () =
   })
   itV('sem a chave da auth-api em JWT_PUBLIC_KEYS o mesmo token é recusado (o kid decide quem emitiu)', () => {
     const keys = process.env.JWT_PUBLIC_KEYS
-    delete process.env.JWT_PUBLIC_KEYS
+    process.env.JWT_PUBLIC_KEYS = ENV0.JWT_PUBLIC_KEYS   // só a de teste: a lista nunca fica vazia (vazia, o boot nem sobe)
     resetJwtKeyRing()
     try {
       expect(() => verifyFinalToken(V.cases.final_sem_role.token)).toThrow(/Token inválido/)
@@ -132,10 +130,6 @@ describe('vetor de contrato do token da auth-api (D-AU19) — verificador', () =
       process.env.JWT_PUBLIC_KEYS = keys
       resetJwtKeyRing()
     }
-  })
-  itV('o setes-api segue EMITINDO com role até a janela (D-AU19)', () => {
-    const t = signFinalToken({ ...V.claims, role: 'admin' })
-    expect(verifyFinalToken(t)).toEqual({ ...V.claims, role: 'admin' })
   })
 })
 
