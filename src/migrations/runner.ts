@@ -1,5 +1,6 @@
 import fs     from 'fs'
 import path   from 'path'
+import { tenantViewStatements } from 'auth-api/access-views'
 import logger from '@shared/logger/logger'
 import { migrationPool } from './migration-pool'
 import { assertAppAccountExists, tenantGrantStatement } from './tenant-grant'
@@ -7,6 +8,9 @@ import { getAppliedMigrationRows, recordMigration } from './repository'
 import { F2A_PASSIVO_NAME, F2A_TOMBSTONE_NAME } from './f2a-names'
 
 const SQL_DIR = path.resolve(__dirname, 'sql')
+
+/** O banco central de produção — o que as views por schema leem (a suíte ao vivo passa o descartável `auth_api_adv_e7p2`). */
+export const CENTRAL_DB = 'setes_central'
 
 interface MigrationFile {
   version: string
@@ -102,10 +106,26 @@ export function splitStatements(sql: string): string[] {
 }
 
 /**
+ * AUTH.E7.P2.T6 (D-AU35, D-AU41): as views do veredito POR SCHEMA (`vw_user_reach` → `vw_user_access`) são o TEXTO da auth-api
+ * (`auth-api/access-views` · `tenantViewStatements`), aplicado DENTRO do schema (sem qualificador — a conexão já está no `USE`) a cada
+ * execução do runner, também sem migration pendente (`CREATE OR REPLACE`): o pacote novo traz o texto novo, sem migration nova. As
+ * migrations 075/076 seguem no histórico (criam a primeira versão num schema novo); o que vale no fim é o texto do pacote. Sem DEFINER
+ * no texto: o dono é a conta que executa (a de migração — o vetor `auth-api/access-views-vector.json` é o mesmo texto). Devolve o
+ * número de views aplicadas.
+ */
+export async function applyTenantViews(conn: { query: (sql: string) => Promise<unknown> }, central: string = CENTRAL_DB): Promise<number> {
+  const statements = tenantViewStatements({ central })
+  for (const statement of statements) await conn.query(statement)
+  return statements.filter(s => /^CREATE OR REPLACE /.test(s)).length
+}
+
+/**
  * As migrations pendentes de um schema de cliente, pela conta de MIGRAÇÃO (AUTH.E7.P2.T3 — nunca a do app). `grantApp` (o onboarding e a
  * reativação pela edição): logo depois do `CREATE SCHEMA`, o GRANT do schema à conta do app (`tenant-grant.ts`); o boot não o pede.
+ * Depois das migrations (pendentes ou não), as views do veredito pelo texto da auth-api (`applyTenantViews`); `central` só na suíte
+ * ao vivo (o descartável).
  */
-export async function runMigrationsForSchema(schemaName: string, opts: { grantApp?: boolean } = {}): Promise<void> {
+export async function runMigrationsForSchema(schemaName: string, opts: { grantApp?: boolean; central?: string } = {}): Promise<void> {
   const conn = await migrationPool().getConnection()
 
   try {
@@ -134,7 +154,6 @@ export async function runMigrationsForSchema(schemaName: string, opts: { grantAp
 
     if (pending.length === 0) {
       logger.info('Migrations: nenhuma pendente', { schemaName })
-      return
     }
 
     for (const migration of pending) {
@@ -150,7 +169,11 @@ export async function runMigrationsForSchema(schemaName: string, opts: { grantAp
       logger.info(`Migration aplicada: ${migration.version} - ${migration.name}`, { schemaName })
     }
 
-    logger.info('Migrations concluidas', { schemaName, total: pending.length })
+    if (pending.length > 0) logger.info('Migrations concluidas', { schemaName, total: pending.length })
+
+    // AUTH.E7.P2.T6: o texto das views do veredito é da auth-api — reaplicado a cada execução, depois das migrations
+    const views = await applyTenantViews(conn, opts.central ?? CENTRAL_DB)
+    logger.info('Views do veredito aplicadas (auth-api/access-views)', { schemaName, views })
   } catch (err) {
     logger.error('Erro na migration', { schemaName, err })
     throw err

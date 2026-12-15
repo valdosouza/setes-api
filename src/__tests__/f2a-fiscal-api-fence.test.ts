@@ -29,10 +29,16 @@ function walk(dir: string): string[] {
 // (`auth-api/access-views`, `auth-api/registry-declaration.json`) ficam recusados até o `setes-api:AUTH.E7.P2` os usar (T6, T7).
 // AUTH.E7.P2.T7 (D-AU38, D-AU41): `auth-api/registry-declaration.json` (a declaração do que o código opera) é lido por UM arquivo só,
 // `src/shared/auth/registry-declaration.ts`, que o congela e o entrega ao catálogo; em qualquer outro arquivo segue recusado.
+// AUTH.E7.P2.T6 (D-AU35, D-AU41): `auth-api/access-views` (o TEXTO das views do veredito) só no runner das migrations (aplica as views
+// por schema a cada execução) e no adaptador `@shared/access` (confere as colunas no boot); ele e o vetor `auth-api/access-views-vector.json`
+// também nas duas provas da T6, a sem banco e a ao vivo em descartáveis (molde das provas da `fiscal-api/access`).
 const ALLOWED = new Set(['fiscal-api/reading', 'fiscal-api/federal-id', 'fiscal-api/ibscbs-assessment', 'fiscal-api/merchandise-total'])
 const AUTH_API_ALLOWED = new Set(['auth-api/fields'])
 const AUTH_API_ALLOWED_ONLY_IN: Readonly<Record<string, readonly string[]>> = {
   'auth-api/registry-declaration.json': ['src/shared/auth/registry-declaration.ts'],
+  'auth-api/access-views': ['src/migrations/runner.ts', 'src/shared/access/index.ts', 'src/__tests__/auth-e7-p2-tenant-views.test.ts',
+    'src/__tests__/auth-e7-p2-tenant-views.live.test.ts'],
+  'auth-api/access-views-vector.json': ['src/__tests__/auth-e7-p2-tenant-views.test.ts', 'src/__tests__/auth-e7-p2-tenant-views.live.test.ts'],
 }
 // Costura A1 da auth-api (D-AU6, Valdo 2026-10-31): o 3º subpath é o LEITOR do veredito de acesso `fiscal-api/access` (a pilha de views
 // publicada — nada de escrita). Só o ADAPTADOR o importa (`@shared/access` — um leitor no setes-api) e a prova das views em banco descartável.
@@ -77,8 +83,8 @@ function refused(rel: string, spec: string): boolean {
   return !(onlyIn && onlyIn.includes(rel))
 }
 
-describe('cerca F2a — o setes-api só importa `fiscal-api/reading`, `fiscal-api/federal-id`, `fiscal-api/ibscbs-assessment`, `fiscal-api/merchandise-total`, (só no adaptador) `fiscal-api/access` e, da auth-api, `auth-api/fields` e (só no leitor da declaração) `auth-api/registry-declaration.json`', () => {
-  it('nenhum import/require/import() de `fiscal-api` (raiz) ou de outro subpath dele, nem de `auth-api` fora do `auth-api/fields` e da declaração no seu leitor', () => {
+describe('cerca F2a — o setes-api só importa `fiscal-api/reading`, `fiscal-api/federal-id`, `fiscal-api/ibscbs-assessment`, `fiscal-api/merchandise-total`, (só no adaptador) `fiscal-api/access` e, da auth-api, `auth-api/fields`, (só no leitor da declaração) `auth-api/registry-declaration.json` e (só no runner, no adaptador e na prova) `auth-api/access-views`', () => {
+  it('nenhum import/require/import() de `fiscal-api` (raiz) ou de outro subpath dele, nem de `auth-api` fora do `auth-api/fields` e dos subpaths nos seus arquivos', () => {
     const bad: string[] = []
     for (const f of ROOTS.flatMap(walk)) {
       if (f === __filename) continue
@@ -113,7 +119,7 @@ describe('cerca F2a — o setes-api só importa `fiscal-api/reading`, `fiscal-ap
     expect(refusedIn('src/shared/field-config/field-config.service.ts', "export { fieldNameToCamel } from 'fiscal-api/fields'")).toEqual(['fiscal-api/fields'])
     expect(refusedIn(anyFile, "export type { ResolvedField } from 'fiscal-api/fields'")).toEqual(['fiscal-api/fields'])
     expect(refusedIn(anyFile, 'const f = require(`fiscal-api/fields`)')).toEqual(['fiscal-api/fields'])
-    // auth-api: a raiz, caminho interno, o subpath que o AUTH.E7.P2 ainda vai liberar (T6) e a declaração fora do seu leitor (T7)
+    // auth-api: a raiz, caminho interno, e os subpaths fora dos seus arquivos (T6: as views; T7: a declaração)
     expect(refusedIn(anyFile, "import x = require('auth-api')")).toEqual(['auth-api'])
     expect(refusedIn(anyFile, "type T = typeof import('auth-api')")).toEqual(['auth-api'])
     expect(refusedIn(anyFile, 'const n = import(`auth-api`)')).toEqual(['auth-api'])
@@ -121,6 +127,11 @@ describe('cerca F2a — o setes-api só importa `fiscal-api/reading`, `fiscal-ap
     expect(refusedIn(anyFile, "import { x } from 'auth-api/dist/fields'")).toEqual(['auth-api/dist/fields'])
     expect(refusedIn(anyFile, "import { x } from 'auth-api/fieldsx'")).toEqual(['auth-api/fieldsx'])
     expect(refusedIn(anyFile, "import { v } from 'auth-api/access-views'")).toEqual(['auth-api/access-views'])
+    expect(refusedIn('src/migrations/runner.ts', "import { tenantViewStatements } from 'auth-api/access-views'")).toEqual([])
+    expect(refusedIn('src/shared/access/index.ts', "import { VIEW_COLUMNS } from 'auth-api/access-views'")).toEqual([])
+    expect(refusedIn('src/migrations/migration-pool.ts', "import { tenantViewStatements } from 'auth-api/access-views'"))
+      .toEqual(['auth-api/access-views'])
+    expect(refusedIn('src/migrations/runner.ts', "import v from 'auth-api/access-views-vector.json'")).toEqual(['auth-api/access-views-vector.json'])
     expect(refusedIn(anyFile, "import d from 'auth-api/registry-declaration.json'")).toEqual(['auth-api/registry-declaration.json'])
     expect(refusedIn('src/shared/auth/privilege-catalog.ts', 'const d = require(`auth-api/registry-declaration.json`)'))
       .toEqual(['auth-api/registry-declaration.json'])
