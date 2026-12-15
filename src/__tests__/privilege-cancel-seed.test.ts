@@ -22,7 +22,8 @@ describe('seed 84 — CANCELAR em order-returns (NFE.E1.P11.T2)', () => {
     expect(c).toBeDefined()
     expect(c!.absentBy).toBeUndefined()
     // sem o app: a tela Devoluções sai com o Pedido de Ajuste (SETES-APP#35; Valdo 2026-12-06, Q-P11-2)
-    expect([...c!.consumers].sort()).toEqual(['api', 'nfse'])
+    // a API da NF-e também o pergunta (a declaração da auth-api lê a nfe-api — D-AU38, setes-api:AUTH.E7.P2.T7)
+    expect([...c!.consumers].sort()).toEqual(['api', 'nfe', 'nfse'])
     expect(c!.where).toMatch(/^POST \/api\/billing\/cancel, \/cancel-waiver, GET \/:orderId\/cancel-plan · API fiscal do ramo: cancelar a NF-e de devolução/)
     expect(c!.where).not.toMatch(/order_return_page/)
     // a devolução tem agora os três pares da NF-e, nenhum marcado

@@ -27,8 +27,13 @@ function walk(dir: string): string[] {
 // AUTH.E7.P1 (D-CF10, D-AU25 — a A2): o motor passou a `auth-api/fields`; `fiscal-api/fields` SAI do aceito (recusado em qualquer arquivo)
 // e a cerca olha também o pacote da auth-api, onde só `auth-api/fields` é aceito. Os outros subpaths publicados pela v0.4.0
 // (`auth-api/access-views`, `auth-api/registry-declaration.json`) ficam recusados até o `setes-api:AUTH.E7.P2` os usar (T6, T7).
+// AUTH.E7.P2.T7 (D-AU38, D-AU41): `auth-api/registry-declaration.json` (a declaração do que o código opera) é lido por UM arquivo só,
+// `src/shared/auth/registry-declaration.ts`, que o congela e o entrega ao catálogo; em qualquer outro arquivo segue recusado.
 const ALLOWED = new Set(['fiscal-api/reading', 'fiscal-api/federal-id', 'fiscal-api/ibscbs-assessment', 'fiscal-api/merchandise-total'])
 const AUTH_API_ALLOWED = new Set(['auth-api/fields'])
+const AUTH_API_ALLOWED_ONLY_IN: Readonly<Record<string, readonly string[]>> = {
+  'auth-api/registry-declaration.json': ['src/shared/auth/registry-declaration.ts'],
+}
 // Costura A1 da auth-api (D-AU6, Valdo 2026-10-31): o 3º subpath é o LEITOR do veredito de acesso `fiscal-api/access` (a pilha de views
 // publicada — nada de escrita). Só o ADAPTADOR o importa (`@shared/access` — um leitor no setes-api) e a prova das views em banco descartável.
 const ALLOWED_ONLY_IN: Readonly<Record<string, readonly string[]>> = {
@@ -62,14 +67,18 @@ function moduleSpecs(fileName: string, code: string): string[] {
 
 /** O predicado da cerca: `rel` é o caminho do arquivo a partir da raiz do setes-api, com barras. */
 function refused(rel: string, spec: string): boolean {
-  if (/^auth-api(?:\/|$)/.test(spec)) return !AUTH_API_ALLOWED.has(spec)
+  if (/^auth-api(?:\/|$)/.test(spec)) {
+    if (AUTH_API_ALLOWED.has(spec)) return false
+    const authOnlyIn = AUTH_API_ALLOWED_ONLY_IN[spec]
+    return !(authOnlyIn && authOnlyIn.includes(rel))
+  }
   if (!/^fiscal-api(?:\/|$)/.test(spec) || ALLOWED.has(spec)) return false
   const onlyIn = ALLOWED_ONLY_IN[spec]
   return !(onlyIn && onlyIn.includes(rel))
 }
 
-describe('cerca F2a — o setes-api só importa `fiscal-api/reading`, `fiscal-api/federal-id`, `fiscal-api/ibscbs-assessment`, `fiscal-api/merchandise-total`, (só no adaptador) `fiscal-api/access` e, da auth-api, só `auth-api/fields`', () => {
-  it('nenhum import/require/import() de `fiscal-api` (raiz) ou de outro subpath dele, nem de `auth-api` fora do `auth-api/fields`', () => {
+describe('cerca F2a — o setes-api só importa `fiscal-api/reading`, `fiscal-api/federal-id`, `fiscal-api/ibscbs-assessment`, `fiscal-api/merchandise-total`, (só no adaptador) `fiscal-api/access` e, da auth-api, `auth-api/fields` e (só no leitor da declaração) `auth-api/registry-declaration.json`', () => {
+  it('nenhum import/require/import() de `fiscal-api` (raiz) ou de outro subpath dele, nem de `auth-api` fora do `auth-api/fields` e da declaração no seu leitor', () => {
     const bad: string[] = []
     for (const f of ROOTS.flatMap(walk)) {
       if (f === __filename) continue
@@ -104,7 +113,7 @@ describe('cerca F2a — o setes-api só importa `fiscal-api/reading`, `fiscal-ap
     expect(refusedIn('src/shared/field-config/field-config.service.ts', "export { fieldNameToCamel } from 'fiscal-api/fields'")).toEqual(['fiscal-api/fields'])
     expect(refusedIn(anyFile, "export type { ResolvedField } from 'fiscal-api/fields'")).toEqual(['fiscal-api/fields'])
     expect(refusedIn(anyFile, 'const f = require(`fiscal-api/fields`)')).toEqual(['fiscal-api/fields'])
-    // auth-api: a raiz, caminho interno e os subpaths que o AUTH.E7.P2 ainda vai liberar
+    // auth-api: a raiz, caminho interno, o subpath que o AUTH.E7.P2 ainda vai liberar (T6) e a declaração fora do seu leitor (T7)
     expect(refusedIn(anyFile, "import x = require('auth-api')")).toEqual(['auth-api'])
     expect(refusedIn(anyFile, "type T = typeof import('auth-api')")).toEqual(['auth-api'])
     expect(refusedIn(anyFile, 'const n = import(`auth-api`)')).toEqual(['auth-api'])
@@ -113,6 +122,11 @@ describe('cerca F2a — o setes-api só importa `fiscal-api/reading`, `fiscal-ap
     expect(refusedIn(anyFile, "import { x } from 'auth-api/fieldsx'")).toEqual(['auth-api/fieldsx'])
     expect(refusedIn(anyFile, "import { v } from 'auth-api/access-views'")).toEqual(['auth-api/access-views'])
     expect(refusedIn(anyFile, "import d from 'auth-api/registry-declaration.json'")).toEqual(['auth-api/registry-declaration.json'])
+    expect(refusedIn('src/shared/auth/privilege-catalog.ts', 'const d = require(`auth-api/registry-declaration.json`)'))
+      .toEqual(['auth-api/registry-declaration.json'])
+    expect(refusedIn('src/shared/auth/registry-declaration.ts', "import declaration from 'auth-api/registry-declaration.json'")).toEqual([])
+    expect(refusedIn('src/shared/auth/registry-declaration.ts', "import v from 'auth-api/access-views-vector.json'"))
+      .toEqual(['auth-api/access-views-vector.json'])
     expect(refusedIn(anyFile, "import p from 'auth-api/package.json'")).toEqual(['auth-api/package.json'])
     // o leitor do veredito de acesso: só no adaptador
     expect(refusedIn('src/shared/access/index.ts', "import { a } from 'fiscal-api/access'")).toEqual([])

@@ -51,9 +51,10 @@ describe('o script de campos não grava o par (D-AU29)', () => {
 })
 
 describe('a exclusão mantém o CONFIGURAR exigido pelo código (requiredPairsOf)', () => {
-  it('a decisão de manter usa a peça do catálogo: regra (Configurações Gerais) e código (engrenagem do app) seguram o par; sem consumidor, sai', () => {
+  it('a decisão de manter usa a peça do catálogo: a regra (Configurações Gerais) segura o par; o da engrenagem é derivado e sai com a config', () => {
     const configure = (k: string) => requiredPairsOf(k, { screen: false, configurable: false }).some(r => r.privilege === 'CONFIGURAR')
-    // countries: a engrenagem da fábrica consome o CONFIGURAR (lista à mão) — o par fica e não vira "sobrando"; billing não tem consumidor
-    expect([configure('general-configs'), configure('countries'), configure('billing')]).toEqual([true, true, false])
+    // countries: a engrenagem da fábrica pergunta o CONFIGURAR, mas o par é DERIVADO na declaração (D-AU39 — a engrenagem só aparece com
+    // config): sem a última config, sai (retiredConfigure true); billing não tem consumidor
+    expect([configure('general-configs'), configure('countries'), configure('billing')]).toEqual([true, false, false])
   })
 })
