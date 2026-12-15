@@ -175,13 +175,4 @@ describe('vetor de contrato pela rota — o perfil que decide é o VIVO (D-AU3/D
   })
 })
 
-describe('vetor da política de senha = o da auth-api (achado do gate socrático do auth-api:AUTH.E2.P3)', () => {
-  // o fim de linha da cópia de trabalho depende do git de cada máquina (autocrlf): compara-se o texto com LF, todo o resto byte a byte
-  const text = (f: string) => fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n')
-  itV('as duas cópias são iguais enquanto coexistirem', () => {
-    const ours = text(path.join(ROOT, 'src', 'shared', 'auth', 'password-policy.vector.json'))
-    const theirs = text(path.join(AUTH_API!, 'src', 'credential', 'password-policy.vector.json'))
-    expect(theirs).toBe(ours)
-    expect(ours.length).toBeGreaterThan(0)
-  })
-})
+// setes-api:AUTH.E7.P3 (T3): o vetor da política de senha saiu com a política (é da auth-api); não há mais duas cópias a comparar.

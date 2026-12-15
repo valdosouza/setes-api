@@ -19,9 +19,10 @@ import {
 } from './users.repository'
 
 /**
- * Regra do cadastro de Usuário. Garantias exigidas pelo módulo auth
- * (análise 2026-07-12): email de login ÚNICO no grupo 2, senha MD5
- * aplicada AQUI (@shared/auth/password), id = MAX+1 da tb_entity.
+ * Regra do cadastro de Usuário. Garantias exigidas pelo login
+ * (análise 2026-07-12): email de login ÚNICO no grupo 2 e id = MAX+1 da
+ * tb_entity. A senha é da auth-api (AUTH.E7.P2; a peça da senha saiu com o
+ * login, setes-api:AUTH.E7.P3).
  *
  * INDEPENDÊNCIA de contexto (workflow do Valdo 2026-07-12): o MESMO
  * cadastro serve o Super (aba Usuários do Estabelecimento — alvo explícito)

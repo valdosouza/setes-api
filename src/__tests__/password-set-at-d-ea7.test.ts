@@ -12,43 +12,11 @@ import path from 'path'
 import jwt from 'jsonwebtoken'
 import request from 'supertest'
 import app from '../app'
-import { passwordSetAt } from '../shared/auth/password'
 import { verifyFinalTokenWithIat } from '../shared/auth/product-token'
 import * as access from '../shared/access'
 
-const SRC = path.resolve(__dirname, '..')
-function prodFiles(dir: string): string[] {
-  return fs.readdirSync(dir, { withFileTypes: true }).flatMap(d => {
-    const p = path.join(dir, d.name)
-    if (d.isDirectory()) return d.name === '__tests__' || d.name === 'test-setup' ? [] : prodFiles(p)
-    return /\.ts$/.test(d.name) ? [p] : []
-  })
-}
-
-/** Literais de SQL (texto entre crases ou aspas) que gravam a senha da credencial. */
-function passwordWrites(): { file: string; sql: string }[] {
-  const out: { file: string; sql: string }[] = []
-  for (const f of prodFiles(SRC)) {
-    const code = fs.readFileSync(f, 'utf8')
-    for (const m of code.matchAll(/`[^`]*`|'[^'\n]*'|"[^"\n]*"/g)) {
-      const t = m[0].replace(/\s+/g, ' ')
-      const updates = /\bUPDATE\s+[`\w.]*tb_user\b[^;]*\bSET\b[^;]*\bpassword\s*=/i.test(t)
-      const inserts = /\bINSERT\s+INTO\s+[`\w.]*tb_user\s*\([^)]*\bpassword\b/i.test(t)
-      if (updates || inserts) out.push({ file: path.relative(SRC, f).replace(/\\/g, '/'), sql: t })
-    }
-  }
-  return out
-}
-
-describe('D-EA7 — o par (hash, T): quem grava a senha grava o instante junto', () => {
-  // setes-api:AUTH.E7.P3 (T1): quem grava `tb_user.password` é a auth-api; a prova de que o setes-api não grava é a cerca
-  // `auth-e7-p3-credential-fence` (o rehash e o par do `/auth/*` saíram com ele).
-  it('o instante é o do relógio de quem assina o token, em UTC, ao segundo (nunca NOW() do banco)', () => {
-    expect(passwordSetAt(new Date('2026-10-31T23:59:59.987Z'))).toBe('2026-10-31 23:59:59')
-    expect(passwordSetAt()).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
-    for (const w of passwordWrites()) expect([w.file, /password_set_at\s*=\s*NOW\(\)/i.test(w.sql)]).toEqual([w.file, false])
-  })
-})
+// setes-api:AUTH.E7.P3: o par (hash, T) e o relógio do `passwordSetAt` são da auth-api, que grava a senha (T1 e T3); a prova de que
+// o setes-api não grava é a cerca `auth-e7-p3-credential-fence`.
 
 describe('D-EA7 — a sessão confere com o iat', () => {
   const key = () => fs.readFileSync(process.env.JWT_PRIVATE_KEY_PATH!, 'utf8')

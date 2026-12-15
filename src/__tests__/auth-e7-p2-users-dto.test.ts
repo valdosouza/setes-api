@@ -62,8 +62,8 @@ describe('o DTO do cadastro de usuário (POST e PUT)', () => {
   })
 })
 
-// setes-api:AUTH.E7.P3 (T1): as duas provas que só existiam em testes do login que saíram (`password-policy-d-ea5.test.ts:160-161` e
-// `adversarial-onda3-gate.test.ts:142-143`, na árvore do 9caec72).
+// setes-api:AUTH.E7.P3 (T1): as duas provas que só existiam em testes do login que saíram (o teste da política de senha da D-EA5,
+// `:160-161`, e o `adversarial-onda3-gate.test.ts:142-143`, na árvore do 9caec72).
 describe('provas que vieram dos testes do login', () => {
   it('o onboarding do estabelecimento não lê o `admin` (AUTH.E7.P2): nenhum erro no campo', () => {
     const r = institutionCreateDto.safeParse({ admin: { ...PERSON, password: 'abc12' } })

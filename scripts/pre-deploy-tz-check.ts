@@ -18,22 +18,16 @@
  *        continua válida (o ATO da virada recusa virar com tentativa viva na origem, então elas ficam em 0); o que está em voo no
  *        fisco passa a morar no fiscal_api, que nasceu em UTC (sem transição de fuso).
  *
- * D-RS5 (2026-10-20, recuperação de senha): confere o SMTP do ambiente — configuração completa (`mailerConfigProblems`) e a
- *        conexão REAL (EHLO/STARTTLS/AUTH, sem enviar nada — `verifyMailerConnection`). Em PRODUÇÃO (NODE_ENV=production)
- *        SMTP ausente/incompleto/sem resposta é item BLOQUEANTE (o boot do setes-api também recusaria subir); fora de
- *        produção é só aviso (modo dev: o código vai ao log). A senha nunca é impressa.
- * D-EA4 (Ondas 1+2 do endurecer): confere `OPS_ALERT_EMAIL` (o e-mail da OPERAÇÃO que recebe o alarme do login) como confere o SMTP —
- *        em PRODUÇÃO ausente/inválido é item BLOQUEANTE (o boot também recusaria subir); fora de produção é só aviso.
- * O censo dos e-mails de login (D-EA29) saiu com o login (setes-api:AUTH.E7.P3, T1; P-AUTH-2): é da auth-api.
+ * NODE_ENV (A-2 da ficha do setes-api:AUTH.E7.P3): mostra se o ambiente é produção e avisa da grafia, numa linha (nunca item em voo).
+ * O SMTP (D-RS5), o e-mail da operação (D-EA4) e o censo dos e-mails de login (D-EA29) saíram com o login (setes-api:AUTH.E7.P3;
+ *        P-AUTH-2, P-AUTH-5): são da auth-api.
  *
  *   npx tsx --require tsconfig-paths/register scripts/pre-deploy-tz-check.ts
  * Sai com código 1 se houver algo em voo.
  */
 import 'dotenv/config'
 import pool from '../src/shared/db/connection'
-import {
-  isMailerConfigured, isProduction, mailerConfigProblems, verifyMailerConnection, nodeEnvWarning, opsAlertPreflight,
-} from '../src/shared/mailer/mailer'
+import { isProduction, nodeEnvWarning } from '../src/shared/env/node-env'
 
 async function main(): Promise<void> {
   const [tz] = await pool.query<any[]>(
@@ -89,48 +83,15 @@ async function main(): Promise<void> {
     console.log(`  boleto apresentado sem resposta:        ${fmt(slipInFlight)}`)
   }
 
-  // D-RS5: o SMTP do ambiente — em produção, OBRIGATÓRIO e respondendo; fora dela, aviso.
-  inFlight += await checkMailer()
-  // D-EA4: o e-mail da operação (alarme do login) — em produção OBRIGATÓRIO, como o SMTP
-  inFlight += checkOpsAlert()
+  // NODE_ENV (A-2): o ambiente e o aviso da grafia — nunca conta como item em voo
+  const envWarning = nodeEnvWarning()
+  console.log(`— NODE_ENV: ${isProduction() ? 'production' : 'fora de produção'}${envWarning ? ` — ⚠️ ${envWarning}` : ''}`)
 
   console.log(inFlight
     ? `\n✗ ${inFlight} item(ns) em voo — resolva (ou aceite ciente) antes do deploy.`
     : '\n✓ nada em voo — deploy da regra de tempo liberado.')
   await pool.end()
   process.exit(inFlight ? 1 : 0)
-}
-
-/**
- * D-RS5: devolve 1 quando o SMTP bloqueia o deploy (só em produção: ausente, incompleto ou sem resposta), 0 nos demais casos.
- * Nunca imprime a senha; não envia e-mail (só abre a conexão e autentica).
- */
-async function checkMailer(): Promise<number> {
-  const prod = isProduction()
-  console.log(`— D-RS5: SMTP do ambiente (${prod ? 'NODE_ENV=production — OBRIGATÓRIO' : 'fora de produção — aviso'})`)
-  const envWarning = nodeEnvWarning()
-  if (envWarning) console.log(`  ⚠️ ${envWarning}`)
-  if (!isMailerConfigured()) {
-    console.log(prod
-      ? '  ✗ SMTP ausente: o boot do setes-api RECUSARIA subir — preencha SMTP_* no .env vivo (valores do Valdo) antes do deploy.'
-      : '  ⚠️ SMTP ausente — modo dev: o código de recuperação vai ao LOG.')
-    return prod ? 1 : 0
-  }
-  const problems = mailerConfigProblems()
-  if (problems.length) {
-    console.log(`  ${prod ? '✗' : '⚠️'} configuração incompleta: ${problems.join('; ')}`)
-    return prod ? 1 : 0
-  }
-  const verified = await verifyMailerConnection()
-  console.log(verified.ok ? `  ✓ conexão e autenticação ok — ${verified.detail}` : `  ${prod ? '✗' : '⚠️'} SMTP sem resposta: ${verified.detail}`)
-  return verified.ok || !prod ? 0 : 1
-}
-
-/** D-EA4: devolve 1 quando o e-mail da operação bloqueia o deploy (só em produção: ausente ou inválido), 0 nos demais casos. */
-function checkOpsAlert(): number {
-  const { blocking, lines } = opsAlertPreflight()
-  for (const line of lines) console.log(line)
-  return blocking ? 1 : 0
 }
 
 main().catch(async err => { console.error(err); await pool.end(); process.exit(2) })

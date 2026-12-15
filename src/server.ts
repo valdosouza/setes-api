@@ -16,8 +16,7 @@ import { assertTaxesIbscbsChecks } from '@shared/taxes-ibscbs'
 import { ibscbsRateAlerts, loadIbscbsAliqTable } from '@shared/ibscbs-rate'
 import { todayIn, DEFAULT_TIME_ZONE } from '@shared/time-zone'
 import { assertJwtKeys } from '@shared/auth/product-token'
-import { assertMailerReady, assertOpsAlertReady, nodeEnvWarning } from '@shared/mailer/mailer'
-import { assertPasswordPolicyReady } from '@shared/auth/password-policy'
+import { nodeEnvWarning } from '@shared/env/node-env'
 import { assertFiscalVoiceReadable, assertVoidedRangesReadable } from '@shared/fiscal-voice'
 import { awaitingFamiliesBootNote } from '@shared/invoice/invoice-fiscal-effect'
 import { assertInstitutionSourceKindSchema } from '@shared/catalog-owner'
@@ -51,16 +50,12 @@ async function bootstrap() {
     logger.info(`Nomes únicos do catálogo (script 77): ${await assertCatalogUniqueNames()}`)          // D-PV43/D-PV63
     // D-CJ4/D-CJ31 (CNPJ.E4.P2): a forma canônica do CNPJ tem a guarda BINÁRIA do banco central (script 85) — faltando, NÃO sobe
     logger.info(`Forma do CNPJ (script 85): ${await assertCompanyCnpjFormCheck(pool)}`)
-  logger.info(`Política de senha: lista de senhas comuns com ${assertPasswordPolicyReady()} entradas`)   // D-EA5/A-EA9
     // Costura A1 da auth-api (D-AU3/D-UC9): as views centrais do veredito (script 70) — sem elas NENHUMA rota autentica
     logger.info(`Veredito de acesso (script 70): ${await assertAccessViews(SETES_INSTITUTION_ID, DELEGABLE_SUPER_INTERFACES)}`)
-    // D-RS5: em produção (NODE_ENV=production) o SMTP é OBRIGATÓRIO — sem ele o setes-api NÃO sobe (o código de recuperação
-    // nunca vai ao log de produção e o aviso ao dono da conta — D-RS4 — não pode morrer em silêncio). Em dev: só o resumo.
+    // NODE_ENV (A-2 da ficha do setes-api:AUTH.E7.P3): o aviso da grafia. O SMTP (D-RS5) e o e-mail da operação (D-EA4) saíram com o
+    // login: são da auth-api (P-AUTH-5).
     const envWarning = nodeEnvWarning()
     if (envWarning) logger.warn(envWarning)
-    logger.info(`E-mail (SMTP): ${assertMailerReady()}`)
-    // D-EA4: em produção o e-mail da OPERAÇÃO (alarme do login) é OBRIGATÓRIO junto do SMTP — sem ele o setes-api NÃO sobe
-    logger.info(`E-mail da operação (alarmes): ${assertOpsAlertReady()}`)
     // D-F113/D-F127 (F2a A3): a voz do fisco é LIDA no fiscal_api — sem a view de cada família que o ERP lê (ou sem o GRANT) o
     // setes-api NÃO sobe (nunca 500 na 1ª leitura da lista de OS). Ordem de deploy: nfse-api (as migrations das views) ANTES do
     // setes-api. D-NE245: a família que espera o plano de cancelamento não é conferida — e o log diz isso. Desde o NFE.E1.P4 nada
