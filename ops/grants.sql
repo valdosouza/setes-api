@@ -22,9 +22,9 @@
 --
 -- Ordem na janela (A2): (1) esta conta e o §central (o GRANT de TABELA exige o objeto: as views `vw_user_link`/`vw_interface_catalog`
 -- antes — etapa `additive` do aplicador da auth-api); (2) `scripts/grant-tenant-schemas.ts --vai` (o §por-schema em cada schema que já
--- existe); (3) o `.env` do setes-api passa `DB_USER` à `setes_api` e `DB_MIGRATION_USER` à `setes_migration`. O §ate-a-janela NÃO é
--- aplicado na janela: o `/auth/*` sai do setes-api nela (é da auth-api). Conferência antes de criar: nenhuma conta anônima (`''@...`) nem
--- `setes_api@localhost` — uma conexão por `localhost` cairia nelas antes do `@'%'` (molde auth-api §4).
+-- existe); (3) o `.env` do setes-api passa `DB_USER` à `setes_api` e `DB_MIGRATION_USER` à `setes_migration`. O `/auth/*` saiu do
+-- setes-api (setes-api:AUTH.E7.P3, T1: é da auth-api), e com ele a seção que só ele pedia. Conferência antes de criar: nenhuma conta
+-- anônima (`''@...`) nem `setes_api@localhost` — uma conexão por `localhost` cairia nelas antes do `@'%'` (molde auth-api §4).
 
 -- @@conta
 -- O ALTER USER vale também para a conta que JÁ existe (o `IF NOT EXISTS` a pularia com a senha que tiver): no MariaDB do dev a
@@ -35,7 +35,8 @@ ALTER USER 'setes_api'@'%' IDENTIFIED BY '<SENHA_SETES_API>';
 
 -- @@central
 -- O cadastro da ENTIDADE e o ATOR (D-AU25/D-AU33: o ator nasce vivo, SEM senha e SEM vínculo; o e-mail do grupo LOGIN fica no cadastro).
--- O `tb_user` por TABELA: a coluna da senha ainda existe até a janela e o `/auth/*` a lê (§ate-a-janela); ninguém fora dele a cita.
+-- O `tb_user` por TABELA: a coluna da senha ainda existe até a A3 (a auth-api a esvazia), e nenhum código do setes-api a lê nem a grava
+-- (cerca `src/__tests__/auth-e7-p3-credential-fence.test.ts`; setes-api:AUTH.E7.P3).
 GRANT SELECT, INSERT, UPDATE ON `__CENTRAL__`.`tb_entity` TO 'setes_api'@'%';
 GRANT SELECT, INSERT, UPDATE ON `__CENTRAL__`.`tb_person` TO 'setes_api'@'%';
 GRANT SELECT, INSERT, UPDATE ON `__CENTRAL__`.`tb_company` TO 'setes_api'@'%';
@@ -97,17 +98,6 @@ GRANT SELECT ON `__CENTRAL__`.`vw_user_link` TO 'setes_api'@'%';
 GRANT SELECT ON `__CENTRAL__`.`vw_interface_catalog` TO 'setes_api'@'%';
 -- O registro de falha (crashlytics): só grava.
 GRANT INSERT ON `__CENTRAL__`.`tb_crashlytics` TO 'setes_api'@'%';
-
--- @@ate-a-janela
--- MARCADO (ficha §6 item 5): o que SÓ o `/auth/*` (`src/modules/auth/`) faz — o login, a trava, a troca e a recuperação de senha e o
--- ACEITE do convite (o UPDATE no vínculo, `acceptPendingInvites`; a cerca `auth-e7-p2-access-write-fence` o nomeia). O módulo sai do
--- setes-api NA JANELA (vai para a auth-api), então esta seção NÃO é aplicada na janela nem depois; ela existe para a varredura provar
--- que o documento cobre o `src` inteiro. Sai daqui junto com o módulo.
-GRANT UPDATE ON `__CENTRAL__`.`tb_institution_has_user` TO 'setes_api'@'%';
-GRANT SELECT, INSERT ON `__CENTRAL__`.`tb_user_login_failure` TO 'setes_api'@'%';
-GRANT SELECT, INSERT ON `__CENTRAL__`.`tb_user_login_block_notice` TO 'setes_api'@'%';
-GRANT SELECT, INSERT, UPDATE ON `__CENTRAL__`.`tb_user_password_reset` TO 'setes_api'@'%';
-GRANT SELECT, INSERT ON `__CENTRAL__`.`tb_user_password_reset_notice` TO 'setes_api'@'%';
 
 -- @@por-schema
 -- Um bloco por schema de cliente: o ONBOARDING o dá logo depois do `CREATE SCHEMA` (e a reativação pela edição), pela conta de migração

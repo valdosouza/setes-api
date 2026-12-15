@@ -3,10 +3,9 @@
 // em `src/` grava (INSERT/REPLACE/UPDATE/DELETE/TRUNCATE) o registro (`tb_interface`, `tb_privilege`, `tb_interface_has_privilege`), o
 // vínculo (`tb_institution_has_user`), a licença (`tb_institution_has_interface`) nem a concessão (`tb_user_has_privilege`) — quem grava é
 // a auth-api (e, na janela, os gatilhos de lista positiva da D-AU27 recusam no banco).
-// Exceções NOMEADAS (ficha `ficha-auth-e7-p2-escrita-de-acesso-sai.md` §5/§6 item 3):
-//   - `src/modules/auth/` até a janela (`auth-api:AUTH.E2.P7.T4` apaga o `/auth/*`) — e só os escritores de HOJE (lista fixa abaixo: um
-//     escritor novo ali também é vermelho);
-//   - `src/migrations/sql/*.sql` (DDL e seeds versionados), `src/__tests__/` e `src/test-setup/` (fora da varredura).
+// Exceções NOMEADAS (ficha `ficha-auth-e7-p2-escrita-de-acesso-sai.md` §5/§6 item 3): `src/migrations/sql/*.sql` (DDL e seeds
+// versionados), `src/__tests__/` e `src/test-setup/` (fora da varredura). A exceção de `src/modules/auth/` saiu com o `/auth`
+// (setes-api:AUTH.E7.P3, T1).
 // O nome da tabela também não circula como texto solto (`'tb_privilege'`, `'setes_central.tb_interface'`): é o único jeito de ele chegar
 // aos escritores que recebem a tabela por variável (`INSERT INTO ${schema}.${table}` — `central-catalog`, `ibscbs-catalog`, `tax-rule`…).
 import fs from 'fs'
@@ -85,11 +84,6 @@ export function bareAccessNamesIn(file: string, text: string): Array<{ file: str
   return out
 }
 
-/** `src/modules/auth/` até a janela: os escritores de HOJE, por arquivo × tabela × quantidade (a exceção não cresce em silêncio). */
-const AUTH_WINDOW_WRITERS: Record<string, number> = {
-  // `acceptPendingInvites` — o aceite do convite no 1º login (o `/auth/*` daqui segue até a auth-api:AUTH.E2.P7.T4)
-  'modules/auth/auth.repository.ts tb_institution_has_user': 1,
-}
 /** Literais soltos com nome de tabela de acesso que NÃO alimentam escritor: leitores nomeados, por arquivo × quantidade (um literal novo
  *  ali também é vermelho — conferir se é leitura antes de subir o número). */
 const BARE_NAME_READERS: Record<string, number> = {
@@ -103,7 +97,6 @@ describe('AUTH.E7.P2 — cerca: o setes-api não grava acesso (registro, víncul
   const files = productionFiles()
   const code = (f: string) => withoutComments(fs.readFileSync(path.join(SRC, f), 'utf8'))
   const writes = files.flatMap(f => accessWritesIn(f, code(f)))
-  const isAuth = (f: string) => f.startsWith('modules/auth/')
 
   it('a varredura cobre o src de produção (o roteador, os módulos, as peças) e pula só o que a ficha nomeia', () => {
     expect(files).toEqual(expect.arrayContaining([
@@ -114,14 +107,8 @@ describe('AUTH.E7.P2 — cerca: o setes-api não grava acesso (registro, víncul
     expect(files.filter(f => f.startsWith('__tests__/') || f.startsWith('test-setup/') || f.startsWith('migrations/sql/'))).toEqual([])
   })
 
-  it('nenhum SQL de produção grava uma tabela de acesso fora de src/modules/auth/', () => {
-    expect(writes.filter(w => !isAuth(w.file)).map(w => `${w.file}:${w.line} ${w.table} — ${w.sql}`)).toEqual([])
-  })
-
-  it('src/modules/auth/ (até a janela) só tem os escritores de hoje — a cerca acha o que existe (cerca que não acha nada não cerca)', () => {
-    const counted: Record<string, number> = {}
-    for (const w of writes.filter(w => isAuth(w.file))) counted[`${w.file} ${w.table}`] = (counted[`${w.file} ${w.table}`] ?? 0) + 1
-    expect(counted).toEqual(AUTH_WINDOW_WRITERS)
+  it('nenhum SQL de produção grava uma tabela de acesso', () => {
+    expect(writes.map(w => `${w.file}:${w.line} ${w.table} — ${w.sql}`)).toEqual([])
   })
 
   it('o nome de uma tabela de acesso não circula solto (o caminho até um escritor de tabela por variável) — só leitores nomeados', () => {

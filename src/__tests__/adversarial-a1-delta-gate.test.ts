@@ -26,8 +26,6 @@ jest.mock('../feature-flags/flag.service', () => ({ __esModule: true, isModuleEn
 
 import pool from '../shared/db/connection'
 import app from '../app'
-import { md5Password } from '../shared/auth/password'
-import { setLoginRefusalFloor, LOGIN_REFUSAL_FLOOR_MS } from '../modules/auth/auth.service'
 import { privilegeCatalogProblems } from '../shared/auth/privilege-catalog'
 import { PRIVILEGE_FATURAR } from '../shared/auth/privileges'
 import { upsertInterfaceConfig } from '../modules/interfaces/interfaces.repository'
@@ -42,47 +40,7 @@ beforeEach(() => {
   q.mockImplementation(async () => [[], []])
 })
 
-describe('[RESISTIU] o envelope do login com o `fail()` novo — nenhum canal NOVO entre "senha errada" e "conta existe"', () => {
-  // D-EA6 (decidida 2026-10-31) EXECUTADA nas Ondas 1+2 do endurecer: o login passa pela trava da linha do usuário (dublada abaixo pelo
-  // MESMO `q`) e toda recusa é a mesma 401.
-  const users: Record<string, { id: number; password: string | null; active: string }> = {
-    'ok@x.com': { id: 1, password: md5Password('certa123'), active: 'S' },
-    'inativo@x.com': { id: 2, password: md5Password('certa123'), active: 'N' },
-    'semsenha@x.com': { id: 3, password: null, active: 'N' },
-  }
-  beforeEach(() => {
-    q.mockImplementation(async (sql: string, params: any[] = []) => {
-      const t = norm(sql)
-      if (/FROM setes_central\.tb_user u INNER JOIN setes_central\.tb_entity_has_mailing/.test(t)) {
-        const u = users[String(params[0])]
-        return [u ? [{ ...u, loginEmail: params[0] }] : [], []]
-      }
-      if (/FROM setes_central\.tb_user WHERE id = \? AND deleted = 'N' FOR UPDATE/.test(t)) {
-        const u = Object.values(users).find(x => x.id === Number(params[0]))
-        return [u ? [u] : [], []]
-      }
-      return [[], []]                                         // nenhum vínculo vivo (vw_user_link); nenhuma falha na janela
-    })
-    ;(pool as any).getConnection.mockImplementation(async () => ({
-      beginTransaction: jest.fn(), commit: jest.fn(), rollback: jest.fn(), release: jest.fn(), query: q,
-    }))
-    setLoginRefusalFloor(0)
-  })
-  afterAll(() => setLoginRefusalFloor(LOGIN_REFUSAL_FLOOR_MS))
-  const login = (email: string, password: string) => request(app).post('/auth/login').send({ email, password })
-
-  it('senha errada, e-mail inexistente e conta sem credencial (sync) → o MESMO 401, sem `code` nem `fields`', async () => {
-    const replies = [await login('ok@x.com', 'errada99'), await login('nao@x.com', 'errada99'), await login('semsenha@x.com', 'qualquer')]
-    for (const r of replies) expect([r.status, r.body]).toEqual([401, { error: 'Email ou senha inválidos' }])
-  })
-
-  // D-EA6 EXECUTADA (Ondas 1+2 do endurecer, 2026-11-05): com a senha CERTA, inativo e sem vínculo recebem a MESMA 401 da senha errada
-  it('com a senha CERTA: inativo e sem vínculo → a MESMA 401 "Email ou senha inválidos" (D-EA6 executada nas Ondas 1+2)', async () => {
-    const inactive = await login('inativo@x.com', 'certa123')
-    const noLink = await login('ok@x.com', 'certa123')
-    for (const r of [inactive, noLink]) expect([r.status, r.body]).toEqual([401, { error: 'Email ou senha inválidos' }])
-  })
-})
+// setes-api:AUTH.E7.P3 (T1): o envelope do login (D-EA6) e a seleção pela sessão viva saíram com o `/auth` (são da auth-api).
 
 describe('[RESISTIU] A-PV26 — o nome do verbo consumido é EXATO; a outra linha colide na comparação mais frouxa', () => {
   // AUTH.E7.P2 (D-AU25): os dois casos da GUARDA da tela Privilégios (renomear/criar) saíram com a escrita do registro — é da auth-api.
@@ -93,24 +51,6 @@ describe('[RESISTIU] A-PV26 — o nome do verbo consumido é EXATO; a outra linh
     ] as any })
     expect(problems.misnamed.map(m => m.privilege)).not.toContain('FATURAR')
     expect(problems.duplicateNames.find(d => d.privilege === 'FATURAR')?.otherIds).toEqual([90, 91, 92])
-  })
-})
-
-describe('[RESISTIU] D-EA7 + 503 — a seleção pela sessão viva; a rota /api com o banco fora', () => {
-  it('select-institution com token anterior à troca de senha → 401 COM code SESSION_REVOKED (o envelope do `fail()` novo)', async () => {
-    const T_SEC = Math.floor(Date.now() / 1000) - 20
-    const T = new Date(T_SEC * 1000).toISOString().slice(0, 19).replace('T', ' ')
-    q.mockImplementation(async (sql: string, params: any[] = []) => {
-      const t = norm(sql)
-      if (/FROM setes_central\.vw_user_link l INNER JOIN setes_central\.tb_entity e/.test(t)) {
-        return [[{ institutionId: 7, schemaName: 'setes_cliente', name: 'X', profile: 'admin' }], []]
-      }
-      if (SESSION_RE.test(t)) return [String(params[3]) >= T ? [{ profile: 'admin', vendor: 'N' }] : [], []]
-      return [[], []]
-    })
-    const sel = testToken({ userId: 30, scope: 'select-institution', iat: T_SEC - 5 }, { expiresIn: '5m' })
-    const r = await request(app).post('/auth/select-institution').set('Authorization', `Bearer ${sel}`).send({ institutionId: 7 })
-    expect([r.status, r.body.code, r.body.token]).toEqual([401, 'SESSION_REVOKED', undefined])
   })
 })
 

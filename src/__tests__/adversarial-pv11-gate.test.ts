@@ -147,9 +147,9 @@ function defaultDb(sql: string, params: any[] = []): any {
       alive: l.active === 'S' && l.deleted === 'N' ? 1 : 0 }))]]
   }
   if (/SELECT ehm\.tb_entity_id AS id/.test(sql)) return [params[0] === SUPER_EMAIL ? [{ id: 1 }] : []]
-  if (/SELECT u\.id, u\.password, u\.active/.test(sql)) return [params[0] === SUPER_EMAIL ? [{ id: 1, password: 'X', active: 'S' }] : []]
-  if (/activation_key AS activationKey/.test(sql)) return [[{ activationKey: RECOVERY_CODE, ageMinutes: 1 }]]
-  if (/UPDATE setes_central\.tb_user\s+SET password = \?, activation_key = NULL/.test(sql)) { userWrites.push({ sql, params }); return [[]] }
+  // setes-api:AUTH.E7.P3 (T1): os dublês do login e da recuperação saíram com o `/auth`; fica a captura de qualquer escrita da credencial
+  // pelo pool (as guardas `passwordWrites()` abaixo seguem mordendo)
+  if (/UPDATE setes_central\.tb_user\b[\s\S]*\b(password|activation_key)\b/.test(sql)) { userWrites.push({ sql, params }); return [[]] }
   if (/FROM setes_central\.tb_institution_has_user/.test(sql) && /tb_user_id = \? AND tb_institution_id = \?/.test(sql)) {
     return [(LINKS[Number(params[0])] ?? []).includes(Number(params[1])) ? [{ 1: 1 }] : []]
   }
@@ -606,16 +606,6 @@ describe('(R2) barreira da conta — outras portas, vínculo adormecido, corrida
     const o = await request(app).put('/api/users/1').set('Authorization', OTHER_ADMIN).send(editBody(SUPER_EMAIL))
     expect(o.status).toBe(404)
     expect(userWrites).toEqual([])
-  })
-
-  it.failing('[ACHADO MEDIUM — pré-existente, fora do delta] (a) /auth/change-password: o código de 6 dígitos não morre depois de N tentativas erradas (força bruta só freada pelo limite por IP)', async () => {
-    for (let i = 0; i < 25; i++) {
-      const w = await request(app).post('/auth/change-password').send({ email: SUPER_EMAIL, code: String(100000 + i), newPassword: 'tomada-kq7' })
-      expect(w.status).toBe(401)
-    }
-    const ok = await request(app).post('/auth/change-password').send({ email: SUPER_EMAIL, code: RECOVERY_CODE, newPassword: 'tomada-kq7' })
-    expect(ok.status).toBe(401)
-    expect(passwordWrites()).toEqual([])
   })
 
   // ---- (b) desvincular o super / usuário multi-institution ------------------------------------------------------------

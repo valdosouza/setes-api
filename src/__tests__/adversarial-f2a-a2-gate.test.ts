@@ -146,12 +146,11 @@ describe('D-F13 — JWT RS256 com kid (ataques ao verificador)', () => {
     expect((await probe(bearer(FINAL))).status).toBe(200)
   })
 
-  it('[RESISTIU] confusão de algoritmo: HS256 com a PEM PÚBLICA (e com a privada) como segredo → 401 em /api e no switch', async () => {
+  it('[RESISTIU] confusão de algoritmo: HS256 com a PEM PÚBLICA (e com a privada) como segredo → 401 em /api', async () => {
     const pub = createPublicKey(createPrivateKey(signerPem())).export({ type: 'spki', format: 'pem' }).toString()
     for (const secret of [pub, signerPem(), 'sua_chave_secreta_aqui']) {
       const forged = rawHs256(secret)
       expect((await probe(`Bearer ${forged}`)).status).toBe(401)
-      expect((await request(app).post('/auth/switch-institution').set('Authorization', `Bearer ${forged}`).send({ institutionId: 2 })).status).toBe(401)
     }
     function rawHs256(secret: string): string {
       const input = `${b64u({ alg: 'HS256', typ: 'JWT', kid: process.env.JWT_KID })}.${b64u({ ...FINAL, exp: exp() })}`
@@ -185,17 +184,14 @@ describe('D-F13 — JWT RS256 com kid (ataques ao verificador)', () => {
     expect((await probe(`Bearer ${rawRs256({ alg: 'RS256', kid: process.env.JWT_KID }, { ...FINAL, exp: exp() }, other)}`)).status).toBe(401)
   })
 
-  it('[RESISTIU] marca própria: seleção não autentica /api nem /auth/switch-institution; final não serve em /auth/select-institution', async () => {
+  // setes-api:AUTH.E7.P3 (T1): o `/auth/switch-institution` e o `/auth/select-institution` saíram (são da auth-api, que emite o token de
+  // seleção). Fica o que é do verificador daqui: o token de seleção, e o híbrido, nunca autenticam o `/api`.
+  it('[RESISTIU] marca própria: o token de seleção não autentica /api; nem o híbrido (scope + institutionId)', async () => {
     const sel = signSelectionToken(9)
     expect((await probe(`Bearer ${sel}`)).status).toBe(401)
-    expect((await request(app).post('/auth/switch-institution').set('Authorization', `Bearer ${sel}`).send({ institutionId: 2 })).status).toBe(401)
-    const fin = signFinalToken(FINAL)
-    const r = await request(app).post('/auth/select-institution').set('Authorization', `Bearer ${fin}`).send({ institutionId: 2 })
-    expect(r.status).toBe(401)
     // seleção HÍBRIDA (scope + institutionId) — nem final nem seleção
     const hybrid = testToken({ ...FINAL, scope: 'select-institution' })
     expect((await probe(`Bearer ${hybrid}`)).status).toBe(401)
-    expect((await request(app).post('/auth/select-institution').set('Authorization', `Bearer ${hybrid}`).send({ institutionId: 2 })).status).toBe(401)
   })
 
   it('[RESISTIU] payload com tipos trocados / fora do padrão → 401 (nunca 400/500 nem schema injetado)', async () => {

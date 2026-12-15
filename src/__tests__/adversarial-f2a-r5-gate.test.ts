@@ -154,7 +154,7 @@ describe('2 — D-F151: `@shared/request-actor` não cruza autores entre requisi
     expect((crash.recordCrash as jest.Mock).mock.calls.map(([c]) => c.userId)).toEqual([0, 99])
   })
 
-  it('[RESISTIU] rota SEM `authMiddleware` que alcance a porta: nenhuma — `/auth` e `/hooks/bank-channel` (as montadas antes do `/api`) não importam, nem transitivamente, `@shared/fiscal-voice` nem `@shared/invoice`', () => {
+  it('[RESISTIU] rota SEM `authMiddleware` que alcance a porta: nenhuma — o `/hooks/bank-channel` (a montada antes do `/api`; o `/auth` saiu com o login, setes-api:AUTH.E7.P3) não importa, nem transitivamente, `@shared/fiscal-voice` nem `@shared/invoice`', () => {
     const SRC = path.join(REPO, 'src')
     const resolve = (from: string, spec: string): string | null => {
       let base: string | null = null
@@ -177,8 +177,9 @@ describe('2 — D-F151: `@shared/request-actor` não cruza autores entre requisi
       return seen
     }
     const app = fs.readFileSync(path.join(SRC, 'app.ts'), 'utf8')
-    expect(app.indexOf("app.use('/auth'")).toBeLessThan(app.indexOf("app.use('/api', authMiddleware)"))
-    for (const entry of ['modules/auth/auth.routes.ts', 'modules/bank-channel-webhook/bank-channel-webhook.routes.ts']) {
+    expect(app.indexOf("app.use('/hooks/bank-channel'")).toBeLessThan(app.indexOf("app.use('/api', authMiddleware)"))
+    expect(app).not.toMatch(/app\.use\('\/auth'/)
+    for (const entry of ['modules/bank-channel-webhook/bank-channel-webhook.routes.ts']) {
       const files = [...reach(path.join(SRC, entry))].map(f => path.relative(SRC, f).replace(/\\/g, '/'))
       expect([entry, files.filter(f => /^shared\/(fiscal-voice|invoice)\//.test(f))]).toEqual([entry, []])
     }

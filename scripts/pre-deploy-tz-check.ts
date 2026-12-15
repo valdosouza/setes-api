@@ -24,8 +24,7 @@
  *        produção é só aviso (modo dev: o código vai ao log). A senha nunca é impressa.
  * D-EA4 (Ondas 1+2 do endurecer): confere `OPS_ALERT_EMAIL` (o e-mail da OPERAÇÃO que recebe o alarme do login) como confere o SMTP —
  *        em PRODUÇÃO ausente/inválido é item BLOQUEANTE (o boot também recusaria subir); fora de produção é só aviso.
- * D-EA29 (2026-11-05): CENSO dos e-mails de login que a peça de envio recusaria (D-EA26/D-EA27) — ALARME com a contagem e os ids
- *        (e-mail mascarado), nunca item bloqueante.
+ * O censo dos e-mails de login (D-EA29) saiu com o login (setes-api:AUTH.E7.P3, T1; P-AUTH-2): é da auth-api.
  *
  *   npx tsx --require tsconfig-paths/register scripts/pre-deploy-tz-check.ts
  * Sai com código 1 se houver algo em voo.
@@ -35,7 +34,6 @@ import pool from '../src/shared/db/connection'
 import {
   isMailerConfigured, isProduction, mailerConfigProblems, verifyMailerConnection, nodeEnvWarning, opsAlertPreflight,
 } from '../src/shared/mailer/mailer'
-import { censusUnsendableLoginEmails } from '../src/modules/auth/login-email-census'
 
 async function main(): Promise<void> {
   const [tz] = await pool.query<any[]>(
@@ -96,9 +94,6 @@ async function main(): Promise<void> {
   // D-EA4: o e-mail da operação (alarme do login) — em produção OBRIGATÓRIO, como o SMTP
   inFlight += checkOpsAlert()
 
-  // D-EA29: censo dos e-mails de login que a peça de envio recusaria — ALARME, nunca conta como item em voo (não muda o código de saída)
-  await checkLoginEmails()
-
   console.log(inFlight
     ? `\n✗ ${inFlight} item(ns) em voo — resolva (ou aceite ciente) antes do deploy.`
     : '\n✓ nada em voo — deploy da regra de tempo liberado.')
@@ -136,24 +131,6 @@ function checkOpsAlert(): number {
   const { blocking, lines } = opsAlertPreflight()
   for (const line of lines) console.log(line)
   return blocking ? 1 : 0
-}
-
-/**
- * D-EA29 (Valdo 2026-11-05, "(a) Alarme no pré-voo"): conta os e-mails de login que a peça de envio recusaria (D-EA26/D-EA27). Para essas
- * contas a recuperação de senha emite o código e não entrega nada. Só ALARME: o pré-voo não muda o código de saída por isso; quem corrige o
- * cadastro acha a conta pelo id (o e-mail sai mascarado — D-EA21).
- */
-const LOGIN_EMAIL_CENSUS_SHOWN = 20
-async function checkLoginEmails(): Promise<void> {
-  const { checked, unsendable } = await censusUnsendableLoginEmails(pool)
-  console.log(`— D-EA29: e-mails de login que o envio recusaria (${checked} conferido(s))`)
-  if (!unsendable.length) { console.log('  ✓ nenhum'); return }
-  console.log(`  ⚠️ ALARME: ${unsendable.length} e-mail(s) de login com defeito — a recuperação de senha dessas contas NÃO entrega o código`
-    + ' (corrija o cadastro; o deploy não é barrado por isto):')
-  for (const u of unsendable.slice(0, LOGIN_EMAIL_CENSUS_SHOWN)) {
-    console.log(`    usuário id=${u.userId}${u.active ? '' : ' (inativo)'} — ${u.masked}`)
-  }
-  if (unsendable.length > LOGIN_EMAIL_CENSUS_SHOWN) console.log(`    … e mais ${unsendable.length - LOGIN_EMAIL_CENSUS_SHOWN}`)
 }
 
 main().catch(async err => { console.error(err); await pool.end(); process.exit(2) })

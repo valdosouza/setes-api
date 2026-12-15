@@ -16,7 +16,6 @@ import { assertTaxesIbscbsChecks } from '@shared/taxes-ibscbs'
 import { ibscbsRateAlerts, loadIbscbsAliqTable } from '@shared/ibscbs-rate'
 import { todayIn, DEFAULT_TIME_ZONE } from '@shared/time-zone'
 import { assertJwtKeys } from '@shared/auth/product-token'
-import { assertPasswordResetReady, assertLoginLockReady } from '@modules/auth/auth.service'
 import { assertMailerReady, assertOpsAlertReady, nodeEnvWarning } from '@shared/mailer/mailer'
 import { assertPasswordPolicyReady } from '@shared/auth/password-policy'
 import { assertFiscalVoiceReadable, assertVoidedRangesReadable } from '@shared/fiscal-voice'
@@ -47,8 +46,6 @@ async function bootstrap() {
     logger.info(`Fuso da sessão do banco: ${await assertSessionTimeZoneUtc()}`)          // Q-TZ1
     logger.info(`CHECK do banco: ${await assertCheckConstraintsEnforced()}`)           // D-IB26
     logger.info(`Catálogo IBS/CBS (scripts 63/73): ${await assertIbscbsCatalogSchema()}`)   // D-IB36 · D-IB113
-    logger.info(`Pedido de troca de senha (script 67): ${await assertPasswordResetReady()}`)   // Q-PV38
-    logger.info(`Limite por conta do login (script 74): ${await assertLoginLockReady()}`)      // D-EA1/D-EA2/D-EA3
     logger.info(`Convite no vínculo (script 75): ${await assertInviteSchema()}`)                // D-UC14/D-UC15 · A-UC8
     logger.info(`Papel de quem definiu a senha (script 76): ${await assertPasswordAuthorSchema()}`)   // D-UC19
     logger.info(`Nomes únicos do catálogo (script 77): ${await assertCatalogUniqueNames()}`)          // D-PV43/D-PV63
