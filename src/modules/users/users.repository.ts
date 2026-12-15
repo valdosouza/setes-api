@@ -178,8 +178,12 @@ export async function getUser(id: number, institutionId: number | null = null): 
             ${NAME_IN_FOCUS('e.nick_trade')}   AS nickTrade,
             m.email,
             CASE WHEN ihu.tb_user_id IS NULL THEN NULL ELSE ${INVITE_STATE_SQL('ihu.')} END AS invite,
-            CASE WHEN ${NEVER_ACCEPTED_IN_FOCUS} THEN NULL
-                 ELSE (u.password IS NOT NULL AND u.password <> '') END AS hasCredential,   -- A-UC4 (gate P6): não diz se há senha
+            CASE WHEN ${NEVER_ACCEPTED_IN_FOCUS} THEN 1 ELSE 0 END AS neverAcceptedInFocus,   -- A-UC4 (gate P6): não diz se há senha
+            EXISTS (SELECT 1 FROM setes_central.vw_user_link l WHERE l.tb_user_id = u.id) AS credentialLink,
+            (u.active = 'S' AND EXISTS (
+               SELECT 1 FROM setes_central.tb_institution_has_user r
+                 JOIN setes_central.tb_institution ri ON ri.id = r.tb_institution_id AND ri.active = 'S' AND ri.deleted = 'N'
+                WHERE r.tb_user_id = u.id AND r.active = 'S' AND r.deleted = 'N')) AS reachable,
             CASE WHEN ? IS NULL THEN NULL
                  WHEN ihu.tb_user_id IS NULL THEN 'N'
                  WHEN ihu.active = 'S' AND ihu.deleted = 'N' THEN 'S' ELSE 'N' END AS active
@@ -197,7 +201,33 @@ export async function getUser(id: number, institutionId: number | null = null): 
     [institutionId, institutionId, id]
   )
   const row = rows[0]
-  return row ? ({ ...row, hasCredential: row.hasCredential === null ? null : Boolean(Number(row.hasCredential)) } as UserRow) : null
+  if (!row) return null
+  const { neverAcceptedInFocus, credentialLink, reachable, ...rest } = row
+  return { ...rest, hasCredential: credentialState({ neverAcceptedInFocus, credentialLink, reachable }) } as UserRow
+}
+
+/** Os fatos que o SQL do `getUser` traz para o `hasCredential` (1/0 do MariaDB; `null`/ausente vale 0). */
+export interface CredentialFacts {
+  neverAcceptedInFocus: unknown
+  credentialLink: unknown
+  reachable: unknown
+}
+
+/**
+ * `hasCredential` da ficha do usuário (setes-api:AUTH.E7.P3, T5; A-3 da ficha; P-AUTH-3, P-AUTH-9). A credencial é da auth-api, e o
+ * setes-api só a vê pela `vw_user_link` (D-AU35), que só tem quem tem vínculo ativo, é ativo e está num estabelecimento ativo. Nada
+ * aqui lê a cópia antiga da senha (`tb_user.password`). A ordem vale de cima para baixo:
+ *   1. convite nunca aceito no foco → null (A-UC4: quem convida não sabe se a credencial tem senha);
+ *   2. linha na `vw_user_link`, em qualquer estabelecimento → true;
+ *   3. alcançável (os predicados da view sobre as tabelas base) e sem linha → false;
+ *   4. o resto (inativo, sem vínculo ativo) → null: a ficha não diz o que não sabe.
+ */
+export function credentialState(facts: CredentialFacts): boolean | null {
+  const on = (v: unknown): boolean => v !== null && v !== undefined && Number(v) === 1
+  if (on(facts.neverAcceptedInFocus)) return null
+  if (on(facts.credentialLink)) return true
+  if (on(facts.reachable)) return false
+  return null
 }
 
 

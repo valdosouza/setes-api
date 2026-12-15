@@ -10,9 +10,9 @@
  *        - cancelamento de NFS-e pedido sem resposta (K vigente) → viraria N "não consta"
  *        - DPS reservado sem resposta do fisco → viraria tentativa abandonada
  *        - boleto apresentado sem resposta do banco → viraria "envio interrompido"
- *        - chave de ativação/recuperação emitida há pouco → expiraria na hora (LEGADO `tb_user.activation_key`: desde a Q-PV38 o
- *          código vive em `setes_central.tb_user_password_reset`, que nasceu em UTC — sem transição de fuso, fora desta conferência;
- *          o sql/67 limpa a activation_key, então esta contagem só acusa resto da forma antiga)
+ *        A chave de ativação/recuperação saiu daqui com o login (setes-api:AUTH.E7.P3, A-8 da ficha): o código é da auth-api, que
+ *        nasceu em UTC, e o pré-voo de lá não o conta (D-AU55); nenhum código do setes-api lê a `tb_user.activation_key`
+ *        (auth-api:AUTH.E3.P1.T4).
  *        Deploy só com tudo ZERADO (ou com o operador ciente de cada item).
  * F2a (D-F110, §22.5 item 14): depois da virada as tabelas fiscais do ERP são ORIGEM CONGELADA — a leitura aqui é histórica e
  *        continua válida (o ATO da virada recusa virar com tentativa viva na origem, então elas ficam em 0); o que está em voo no
@@ -36,9 +36,6 @@ import {
   isMailerConfigured, isProduction, mailerConfigProblems, verifyMailerConnection, nodeEnvWarning, opsAlertPreflight,
 } from '../src/shared/mailer/mailer'
 import { censusUnsendableLoginEmails } from '../src/modules/auth/login-email-census'
-
-// janela sobre updated_at gravado em hora local × NOW() UTC: ~1h efetiva no dado antigo — cobre o TTL de 15 min das chaves
-const RECENT_MINUTES = 240
 
 async function main(): Promise<void> {
   const [tz] = await pool.query<any[]>(
@@ -93,13 +90,6 @@ async function main(): Promise<void> {
     console.log(`  DPS reservado sem resposta do fisco:    ${fmt(dpsInFlight)}`)
     console.log(`  boleto apresentado sem resposta:        ${fmt(slipInFlight)}`)
   }
-  const [keys] = await pool.query<any[]>(
-    `SELECT COUNT(*) AS n FROM setes_central.tb_user
-      WHERE deleted = 'N' AND activation_key IS NOT NULL AND activation_key <> ''
-        AND updated_at > DATE_SUB(NOW(), INTERVAL ? MINUTE)`, [RECENT_MINUTES])
-  const recentKeys = Number(keys[0]?.n ?? 0)
-  inFlight += recentKeys
-  console.log(`— Q-TZ5: chaves de ativação/recuperação emitidas nas últimas ${RECENT_MINUTES / 60}h: ${recentKeys}`)
 
   // D-RS5: o SMTP do ambiente — em produção, OBRIGATÓRIO e respondendo; fora dela, aviso.
   inFlight += await checkMailer()

@@ -7,8 +7,10 @@
  *    tabelas EXCETO as de configuração comercial/licença (whitelist abaixo)
  *    — pedidos, notas, itens, financeiro, produtos, clientes, categorias,
  *    estoque, preços, caixa, contratos/OS etc.
- *  - setes_central: vínculos de usuário criados pelo SYNC (kind='SYNC') e
- *    seus tb_user sem credencial; conflitos de sync; catálogos alimentados
+ *  - setes_central: vínculos de usuário criados pelo SYNC (kind='SYNC')
+ *    (o tb_user fica: a senha é da auth-api — setes-api:AUTH.E7.P3, P-AUTH-8;
+ *    a recarga do Sincronizador reaproveita o usuário que já existe);
+ *    conflitos de sync; catálogos alimentados
  *    pelo cliente (brand/package/measure/payment_types); e TODA a cadeia de
  *    entidade (person/company/no_doc/address/phone/social_media/mailing/
  *    entity) que NÃO sustenta o sistema.
@@ -72,18 +74,9 @@ async function main() {
     // ---- 2. setes_central: artefatos do sync ----
     console.log('\n-- setes_central')
     await run(`DELETE FROM setes_central.tb_sync_conflict`)
-    // usuários criados pelo SYNC (sem credencial) e seus vínculos
+    // vínculos criados pelo SYNC. O tb_user fica (setes-api:AUTH.E7.P3, P-AUTH-8): saber se ele tem credencial é ler a senha, que é
+    // da auth-api, e o setes-api não lê a cópia antiga (`tb_user.password`) nem grava as tabelas de troca de senha
     await run(`DELETE FROM setes_central.tb_institution_has_user WHERE kind = 'SYNC'`)
-    // Q-PV38/D-RS4: o pedido de troca de senha e o aviso ao dono são filhos do usuário (FK NO ACTION) — caem antes dele (ferramenta de reset de DEV)
-    for (const child of ['tb_user_password_reset', 'tb_user_password_reset_notice']) {
-      await run(`DELETE FROM setes_central.${child}
-                 WHERE tb_user_id IN (SELECT id FROM setes_central.tb_user
-                                       WHERE password IS NULL
-                                         AND id NOT IN (SELECT tb_user_id FROM setes_central.tb_institution_has_user))`)
-    }
-    await run(`DELETE FROM setes_central.tb_user
-               WHERE password IS NULL
-                 AND id NOT IN (SELECT tb_user_id FROM setes_central.tb_institution_has_user)`)
     // catálogos centrais alimentados pelo cliente (vínculos já foram no passo 1)
     for (const t of ['tb_brand', 'tb_package', 'tb_measure', 'tb_payment_types']) {
       await run(`DELETE FROM setes_central.${t}`)
