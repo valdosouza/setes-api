@@ -5,7 +5,7 @@
 // `setes_api`, que não é tocada: o SHOW GRANTS dela é o mesmo antes e depois), o central descartável `auth_api_adv_e7p2` (as tabelas do
 // documento por `CREATE TABLE … LIKE setes_central.<t>` — só a definição é lida; as views como esboço, o GRANT só pede o objeto), o
 // schema de cliente `setes_adv_e7p2_t_1` e o GÊMEO do curinga `setes_adv_e7p2_tx1` (o `_` sem escape casaria os dois).
-//   (1) SHOW GRANTS da conta de teste = o documento renderizado (§conta, §central, §por-schema — a forma da janela; o §ate-a-janela não);
+//   (1) SHOW GRANTS da conta de teste = o documento renderizado (§conta, §central, §por-schema — a forma da janela);
 //   (2) o que o documento recusa o motor recusa (escrita no registro e no vínculo, DDL no cliente, o gêmeo do curinga, o `setes_central`);
 //   (3) o que ele dá funciona (DML no cliente, leitura do central, e o `SELECT … FOR UPDATE` em tabela SEM UPDATE — o MariaDB só pede SELECT).
 import crypto from 'crypto'

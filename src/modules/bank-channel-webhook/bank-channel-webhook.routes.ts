@@ -8,7 +8,7 @@ import { handleWebhookItems } from '@shared/bank-slip-registration'
 /**
  * WEBHOOK do banco — rota PÚBLICA (sem JWT), montada em app.ts como
  * `/hooks/bank-channel/:institutionId/:token` ANTES do authMiddleware, com o
- * rate limit por IP (exceção nomeada, como `/auth` — ver ARQUITETURA_MODULOS_API).
+ * rate limit por IP (exceção nomeada — ver ARQUITETURA_MODULOS_API; o `/auth` saiu com o login, setes-api:AUTH.E7.P3).
  *
  * D-I9/D-I15: o webhook é GATILHO, nunca verdade. Quem chama só prova que
  * conhece o token do canal; o payload só diz QUAIS cobranças mudaram

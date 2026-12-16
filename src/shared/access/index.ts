@@ -49,7 +49,7 @@ export function privilegeNameOf(privilege: number | lib.PrivilegeName): lib.Priv
 /**
  * A SESSÃO viva (D-UC9 + D-AU3): o payload do token com o PERFIL VIVO no `role`, ou `null` quando o vínculo, a credencial ou o
  * estabelecimento não valem mais — ou quando a senha foi definida DEPOIS do `iat` do token (D-EA7). Chamada pelo middleware de autenticação
- * em TODA rota protegida e pela troca do token de SELEÇÃO pelo final (o token de seleção anterior à troca de senha também não cunha).
+ * em TODA rota protegida (a troca do token de SELEÇÃO pelo final é da auth-api desde o setes-api:AUTH.E7.P3).
  */
 export async function liveSession(payload: InstitutionPayload, iat: number): Promise<InstitutionPayload | null> {
   let session: Awaited<ReturnType<typeof lib.sessionOf>>
@@ -57,7 +57,7 @@ export async function liveSession(payload: InstitutionPayload, iat: number): Pro
     session = await lib.sessionOf(pool, payload, iat)
   } catch (err) {
     // o erro HTTP da biblioteca (ex.: 503 SESSION_UNAVAILABLE — banco fora; o classificador é UM só, lá) vira o HttpError DESTE projeto:
-    // são classes diferentes, e o middleware e o `fail()` do auth reconhecem o daqui (sem isso o 503 virava 401 e derrubava o login)
+    // são classes diferentes, e o middleware reconhece o daqui (sem isso o 503 virava 401)
     const e = err as { statusCode?: unknown; message?: unknown; code?: unknown } | null
     if (e && typeof e.statusCode === 'number') {
       throw new HttpError(e.statusCode, String(e.message ?? ''), undefined, typeof e.code === 'string' ? e.code : undefined)

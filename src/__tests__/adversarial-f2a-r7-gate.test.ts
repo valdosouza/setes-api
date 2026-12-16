@@ -23,7 +23,6 @@ import { rawServiceRow } from '../test-setup/fiscal-voice-rows'
 import { authMiddleware } from '../gateway/auth.middleware'
 import { verifyFinalToken } from '../shared/auth/product-token'
 import { HttpError } from '../shared/errors/http-error'
-import { selectInstitution } from '../modules/auth/auth.service'
 import * as f2aRunner from '../migrations/runner'
 import { f2aFreezeTriggerSpecs, F2A_TOMBSTONE_NAME, F2A_TOMBSTONE_VERSION, F2A_PASSIVO_NAME } from '../migrations/f2a-freeze-triggers'
 
@@ -38,7 +37,7 @@ const b64u = (s: string) => Buffer.from(s, 'utf8').toString('base64url')
 const typJwtNotJson = `${b64u(JSON.stringify({ typ: 'JWT', alg: 'RS256', kid: 'k1' }))}.${b64u('nao-e-json-' + 'A'.repeat(40))}.${b64u('lixo')}`
 
 describe('contraste do R7-ADV-01 — o setes-api responde 401 ao token que derruba o núcleo em 500', () => {
-  it('[FATO] `{"typ":"JWT"}` + corpo não-JSON: o `verified()` daqui também LANÇA SyntaxError no `jwt.decode` (não-HTTP), mas o `authMiddleware` converte qualquer não-HTTP em 401 e o `selectInstitution` idem — 401, sem log de erro interno', async () => {
+  it('[FATO] `{"typ":"JWT"}` + corpo não-JSON: o `verified()` daqui também LANÇA SyntaxError no `jwt.decode` (não-HTTP), mas o `authMiddleware` converte qualquer não-HTTP em 401 — sem log de erro interno (o `selectInstitution` saiu com o `/auth`, setes-api:AUTH.E7.P3)', async () => {
     let thrown: unknown
     try { verifyFinalToken(typJwtNotJson) } catch (e) { thrown = e }
     expect([thrown instanceof HttpError, (thrown as Error)?.name]).toEqual([false, 'SyntaxError'])
@@ -47,7 +46,6 @@ describe('contraste do R7-ADV-01 — o setes-api responde 401 ao token que derru
     const next = jest.fn()
     authMiddleware({ headers: { authorization: `Bearer ${typJwtNotJson}` }, path: '/api/x' } as any, res, next)
     expect([res.status.mock.calls[0][0], json.mock.calls[0][0].code, next.mock.calls.length]).toEqual([401, 'UNAUTHORIZED', 0])
-    await expect(selectInstitution(typJwtNotJson, 1)).rejects.toMatchObject({ statusCode: 401 })
   })
 })
 

@@ -9,7 +9,8 @@
 //   - segredos em <SECRETS_PATH>/<schema>/bank-account/<id>/S/client.crt|client.key|client_secret
 //     OU as variáveis INTER_CERT_PATH / INTER_KEY_PATH / INTER_CLIENT_SECRET (enviadas
 //     pela API write-only, nunca impressas);
-//   - INTER_CLIENT_ID no ambiente (ou já gravado no canal).
+//   - INTER_CLIENT_ID no ambiente (ou já gravado no canal);
+//   - SETES_TOKEN: o token FINAL da auth-api de um Super na institution do --institution (setes-api:AUTH.E7.P3).
 // Uso: npx tsx --require tsconfig-paths/register scripts/smoke-inter-sandbox.ts
 //      [--api=http://localhost:3000] [--schema=setes_setes] [--institution=1] [--account=<id>]
 // NUNCA roda contra produção (environment do canal tem que ser S).
@@ -17,7 +18,7 @@
 import dotenv from 'dotenv'
 dotenv.config()
 import fs from 'fs'
-import { signFinalToken } from '../src/shared/auth/product-token'   // D-F13 (F2a A2): RS256 com kid — chave do .env (JWT_PRIVATE_KEY_PATH)
+import { requireSetesToken } from './setes-token'   // setes-api:AUTH.E7.P3 (A-1): o token é o da auth-api, por SETES_TOKEN
 import pool from '@shared/db/connection'
 
 const arg = (n: string) => process.argv.find(a => a.startsWith(`--${n}=`))?.split('=')[1]
@@ -25,9 +26,8 @@ const BASE   = (arg('api') ?? `http://localhost:${process.env.PORT ?? 3000}`).re
 const SCHEMA = arg('schema') ?? 'setes_setes'
 const INST   = Number(arg('institution') ?? 1)
 
-// Mesmo mecanismo da trilha: JWT assinado com a chave RS256 do .env (dev), sem senha no ambiente.
-const USER = Number(arg('user') ?? 1)
-const TOKEN: string = signFinalToken({ institutionId: INST, userId: USER, role: 'super', schemaName: SCHEMA }, '1h')
+// Mesmo mecanismo da trilha: o token FINAL da auth-api (SETES_TOKEN) para a institution e o schema acima — lido no começo do main.
+let TOKEN = ''
 async function api(method: string, path: string, body?: unknown) {
   const res = await fetch(BASE + path, {
     method, headers: { 'Content-Type': 'application/json', ...(TOKEN ? { Authorization: `Bearer ${TOKEN}` } : {}) },
@@ -54,6 +54,7 @@ const step = (id: string, ok: boolean | 'skip', detail: string) =>
 const motivo = (r: any) => `${r.status} ${r.body?.code ?? ''} ${r.body?.error ?? ''}`.trim()
 
 async function main(): Promise<void> {
+  TOKEN = requireSetesToken()
   if (process.env.NODE_ENV === 'production') { console.error('smoke NÃO roda em produção'); process.exit(2) }
   console.log(`\nSMOKE ONDA 2 — Inter SANDBOX · ${BASE} · schema ${SCHEMA} · institution ${INST}\n`)
 

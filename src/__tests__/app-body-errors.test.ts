@@ -15,9 +15,10 @@ describe('express.json → handler global', () => {
     expect(res.body).toEqual({ error: 'Corpo da requisição não é um JSON válido', code: 'INVALID_JSON', fields: [] })
   })
 
+  // setes-api:AUTH.E7.P3 (T1): o `/auth/login` saiu; o `express.json` é global (antes de qualquer rota), então vale qualquer POST
   it('primitivo JSON ("x") -> 400 INVALID_JSON', async () => {
     const res = await request(app)
-      .post('/auth/login')
+      .post('/api/orders')
       .set('Content-Type', 'application/json')
       .send('"x"')
     expect(res.status).toBe(400)
@@ -26,7 +27,7 @@ describe('express.json → handler global', () => {
 
   it('payload acima do limite (2mb) -> 413 PAYLOAD_TOO_LARGE', async () => {
     const res = await request(app)
-      .post('/auth/login')
+      .post('/api/orders')
       .set('Content-Type', 'application/json')
       .send(`{"email":"${'a'.repeat(2 * 1024 * 1024 + 10)}"}`)
     expect(res.status).toBe(413)

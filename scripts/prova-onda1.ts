@@ -1,13 +1,14 @@
 /**
  * Re-prova dos HIGH 1 e 2 do gate adversarial: concorrência que travava o pool
  * (config lida dentro da transação) e deadlock do MAX+1 sem lock da institution.
+ * Pede SETES_TOKEN: o token FINAL da auth-api de um Super na institution 1 (setes-api:AUTH.E7.P3).
  */
 import 'dotenv/config'
-import { signFinalToken } from '../src/shared/auth/product-token'   // D-F13 (F2a A2): RS256 com kid — chave do .env (JWT_PRIVATE_KEY_PATH)
+import { requireSetesToken } from './setes-token'   // setes-api:AUTH.E7.P3 (A-1): o token é o da auth-api, por SETES_TOKEN
 import pool from '@shared/db/connection'
 
 const BASE = 'http://localhost:3000'
-const token = signFinalToken({ institutionId: 1, userId: 1, role: 'super', schemaName: 'setes_setes' }, '1h')
+let token = ''   // o token FINAL da auth-api para a institution 1 (setes_setes) — lido no começo do main
 
 async function api(m: string, p: string, b?: unknown) {
   const r = await fetch(`${BASE}/api${p}`, {
@@ -38,6 +39,7 @@ async function abreOrdens(n: number): Promise<number[]> {
 }
 
 async function main() {
+  token = requireSetesToken()
   const alvo = Number(process.argv[2] ?? 12)
   console.log(`\nRE-PROVA — ${alvo} faturamentos CONCORRENTES de OS\n`)
 

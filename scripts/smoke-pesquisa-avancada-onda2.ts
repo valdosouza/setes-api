@@ -8,16 +8,19 @@
  *  - chave desconhecida = 400; valor inválido = 422 com fields[];
  *  - users: "instituição" só com Super, "kind" só com vínculo em foco; lookup só Super (403 p/ admin).
  *
- *   npx tsx --require tsconfig-paths/register scripts/smoke-pesquisa-avancada-onda2.ts
+ *   SETES_TOKEN=<token> SETES_ADMIN_TOKEN=<token> npx tsx --require tsconfig-paths/register scripts/smoke-pesquisa-avancada-onda2.ts
+ *
+ * Os dois tokens são da auth-api (setes-api:AUTH.E7.P3), na institution 1: `SETES_TOKEN` de um Super; `SETES_ADMIN_TOKEN` de um usuário
+ * cujo perfil VIVO é admin. O perfil do token não decide nada (D-AU19: o `authMiddleware` troca o campo pelo perfil vivo) — o admin
+ * tem de ser um usuário admin de verdade.
  */
 import 'dotenv/config'
-import { signFinalToken } from '../src/shared/auth/product-token'   // D-F13 (F2a A2): RS256 com kid — chave do .env (JWT_PRIVATE_KEY_PATH)
+import { requireSetesToken } from './setes-token'   // setes-api:AUTH.E7.P3 (A-1): o token é o da auth-api, por SETES_TOKEN
 
 const BASE = process.env.SMOKE_API ?? 'http://localhost:3000'
-const sign = (payload: { institutionId: number; userId: number; role: string; schemaName: string }) => signFinalToken(payload, '10m')
-const SUPER = sign({ institutionId: 1, userId: 1, role: 'super', schemaName: 'setes_setes' })
-// admin FICTÍCIO da mesma institution: só muda o role do JWT (users.scopeOf lê isSuper do payload)
-const ADMIN = sign({ institutionId: 1, userId: 1, role: 'admin', schemaName: 'setes_setes' })
+// lidos no começo do main (os dois são obrigatórios — veja o cabeçalho)
+let SUPER = ''
+let ADMIN = ''
 
 let failures = 0
 function check(label: string, ok: boolean, detail = ''): void {
@@ -129,6 +132,8 @@ async function smokeModule(mod: string, nameKey: string): Promise<void> {
 }
 
 async function main(): Promise<void> {
+  SUPER = requireSetesToken()
+  ADMIN = requireSetesToken('SETES_ADMIN_TOKEN')
   for (const [mod, nameKey] of Object.entries(MODULES)) await smokeModule(mod, nameKey)
 
   console.log('\n=== users — vínculo em foco × pertence a (parecer do guardião, D-BA24)')

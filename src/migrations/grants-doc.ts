@@ -14,7 +14,7 @@ export const SCHEMA_MARK = '__SCHEMA__'
 export const APP_PASSWORD_MARK = '<SENHA_SETES_API>'
 export const MIGRATION_PASSWORD_MARK = '<SENHA_SETES_MIGRATION>'
 
-export const GRANTS_SECTIONS = ['conta', 'central', 'ate-a-janela', 'por-schema', 'migracao'] as const
+export const GRANTS_SECTIONS = ['conta', 'central', 'por-schema', 'migracao'] as const
 export type GrantsSection = typeof GRANTS_SECTIONS[number]
 
 /** As seções do documento (marcadas por `-- @@<nome>`), cada uma com os comandos sem comentário, numa linha, sem o `;`. */

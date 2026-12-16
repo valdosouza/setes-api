@@ -1,9 +1,9 @@
 /// <reference types="jest" />
 // setes-api:AUTH.E7.P2.T3 (mudança 5, parte B — P-1, P-2, P-10; ficha §6 item 5): o GRANT documentado da conta do app (`ops/grants.sql`)
 // = a VARREDURA do SQL do `src`. Sem banco: lê os arquivos.
-//   (1) §central = o que o `src` faz no central fora do `/auth/*`, tabela a tabela e verbo a verbo (nem a menos, nem a mais);
-//   (2) §ate-a-janela = o que SÓ o `/auth/*` (`src/modules/auth/`) faz — marcado, sai com o módulo na janela;
-//   (3) nenhuma escrita no REGISTRO nem no VÍNCULO fora do §ate-a-janela; a leitura do registro inclui o alarme do boot;
+//   (1) §central = o que o `src` faz no central, tabela a tabela e verbo a verbo (nem a menos, nem a mais);
+//   (2) o §ate-a-janela (o que só o `/auth/*` fazia) saiu com o módulo (setes-api:AUTH.E7.P3, T1): o documento não o tem mais;
+//   (3) nenhuma escrita no REGISTRO nem no VÍNCULO; a leitura do registro inclui o alarme do boot;
 //   (4) os nomes DINÂMICOS do central (listas daqui, conferidas no arquivo de origem) e o nome do central como VALOR (lista nomeada);
 //   (5) §por-schema = `tenantGrantStatement` (o mesmo texto do onboarding) e o `src` só faz DML nos clientes; nenhum DDL fora de
 //       `src/migrations/`; (6) §conta e §migracao na forma, a conta de migração = a do `.env.example`, nenhuma senha real.
@@ -53,8 +53,6 @@ const DYNAMIC: { file: string; tables: string[]; verbs: string[] }[] = [
   { file: 'shared/ibscbs-catalog/apply.ts', tables: ['tb_tax_ibscbs_classification_applicability', 'tb_ibscbs_place_indicator_applicability'],
     verbs: ['SELECT', 'INSERT', 'UPDATE'] },
   { file: 'shared/fiscal/fiscal.repository.ts', tables: ['tb_person', 'tb_company', 'tb_no_doc'], verbs: ['UPDATE'] },
-  { file: 'modules/auth/auth.repository.ts',
-    tables: ['tb_user_password_reset', 'tb_user_password_reset_notice', 'tb_user_login_failure', 'tb_user_login_block_notice'], verbs: ['SELECT'] },
   { file: 'modules/tax-rules/tax-rules.repository.ts', tables: ['tb_tax_icms_nr', 'tb_tax_icms_sn', 'tb_deter_base_tax_icms',
     'tb_deter_base_tax_icms_st', 'tb_discharge_icms', 'tb_tax_ipi', 'tb_tax_pis', 'tb_tax_cofins'], verbs: ['SELECT'] },
   { file: 'shared/tax-rule/pieces.ts', tables: ['tb_tax_icms_nr', 'tb_tax_icms_sn', 'tb_deter_base_tax_icms', 'tb_deter_base_tax_icms_st',
@@ -65,7 +63,6 @@ const DYNAMIC: { file: string; tables: string[]; verbs: string[] }[] = [
 const REGISTRY = ['tb_interface', 'tb_privilege', 'tb_interface_has_privilege']
 const LINK = 'tb_institution_has_user'
 const BOOT_ALARM = 'shared/auth/assert-privilege-catalog.ts'
-const AUTH_MODULE = 'modules/auth/'
 const VERBS = ['SELECT', 'INSERT', 'UPDATE', 'DELETE'] as const
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -108,8 +105,8 @@ function scan(): { central: Site[]; dynamic: Site[]; tenantVerbs: Set<string> } 
 }
 const SCAN = scan()
 
-/** O que o `src` pede: tabela → privilégios, separado em "fora do /auth/*" e "só do /auth/*". UPDATE/DELETE pedem SELECT (o WHERE). */
-function expected(): { main: Map<string, Set<string>>; window: Map<string, Set<string>> } {
+/** O que o `src` pede: tabela → privilégios. UPDATE/DELETE pedem SELECT (o WHERE). */
+function expected(): Map<string, Set<string>> {
   const sites: Site[] = [...SCAN.central]
   for (const d of DYNAMIC) for (const t of d.tables) for (const v of d.verbs) sites.push({ file: d.file, table: t, verb: v })
   const byTableVerb = new Map<string, Set<string>>()
@@ -117,19 +114,13 @@ function expected(): { main: Map<string, Set<string>>; window: Map<string, Set<s
     const k = `${s.table}|${s.verb}`
     byTableVerb.set(k, (byTableVerb.get(k) ?? new Set()).add(s.file))
   }
-  const main = new Map<string, Set<string>>(), window = new Map<string, Set<string>>()
-  const add = (m: Map<string, Set<string>>, t: string, v: string) => m.set(t, (m.get(t) ?? new Set()).add(v))
-  for (const [k, files] of byTableVerb) {
-    const [t, v] = k.split('|')
-    if ([...files].some(f => !f.startsWith(AUTH_MODULE))) add(main, t, v)
-  }
-  for (const [t, vs] of main) if (vs.has('UPDATE') || vs.has('DELETE')) vs.add('SELECT')
+  const main = new Map<string, Set<string>>()
   for (const [k] of byTableVerb) {
     const [t, v] = k.split('|')
-    if (!main.get(t)?.has(v)) add(window, t, v)
+    main.set(t, (main.get(t) ?? new Set()).add(v))
   }
-  for (const [t, vs] of window) if ((vs.has('UPDATE') || vs.has('DELETE')) && !main.get(t)?.has('SELECT')) vs.add('SELECT')
-  return { main, window }
+  for (const [, vs] of main) if (vs.has('UPDATE') || vs.has('DELETE')) vs.add('SELECT')
+  return main
 }
 const flat = (m: Map<string, Set<string>>) =>
   [...m].map(([t, vs]) => `${t}: ${VERBS.filter(v => vs.has(v)).join(', ')}${[...vs].filter(v => !(VERBS as readonly string[]).includes(v)).join(', ')}`).sort()
@@ -144,25 +135,21 @@ describe('o documento das contas (ops/grants.sql) = a varredura do src', () => {
     for (const t of [...REGISTRY, LINK, 'tb_user', 'tb_entity', 'tb_institution']) expect([t, tables.has(t)]).toEqual([t, true])
   })
 
-  it('(1) §central = o que o src faz no central fora do /auth/* — nem a menos, nem a mais', () => {
-    expect(flat(grantedByTable(DOC.central))).toEqual(flat(expected().main))
+  it('(1) §central = o que o src faz no central — nem a menos, nem a mais', () => {
+    expect(flat(grantedByTable(DOC.central))).toEqual(flat(expected()))
   })
 
-  it('(2) §ate-a-janela = o que SÓ o /auth/* faz (marcado: sai com o módulo na janela)', () => {
-    expect(flat(grantedByTable(DOC['ate-a-janela']))).toEqual(flat(expected().window))
-    // quem escreve o que está nele é só o módulo
-    const windowTables = new Set(grantedByTable(DOC['ate-a-janela']).keys())
-    const writersOutside = SCAN.central.filter(s => windowTables.has(s.table) && s.verb !== 'SELECT' && !s.file.startsWith(AUTH_MODULE))
-      .filter(s => !(s.table === LINK))
-    expect(writersOutside).toEqual([])
+  it('(2) o §ate-a-janela saiu com o /auth/* (setes-api:AUTH.E7.P3): o documento e o leitor não o têm', () => {
+    expect(DOC_TEXT).not.toMatch(/@@ate-a-janela/)
+    expect(Object.keys(DOC).sort()).toEqual(['central', 'conta', 'migracao', 'por-schema'])
+    expect(() => parseGrantsFile('-- @@ate-a-janela\nGRANT X;')).toThrow(/seção desconhecida/)
   })
 
-  it('(3) nenhuma escrita no REGISTRO nem no VÍNCULO no §central; a do vínculo é só o aceite do /auth/*; o alarme do boot lê o registro', () => {
+  it('(3) nenhuma escrita no REGISTRO nem no VÍNCULO no §central nem no src; o alarme do boot lê o registro', () => {
     const central = grantedByTable(DOC.central)
     for (const t of [...REGISTRY, LINK]) expect([t, [...(central.get(t) ?? [])]]).toEqual([t, ['SELECT']])
     const linkWriters = SCAN.central.filter(s => s.table === LINK && s.verb !== 'SELECT').map(s => `${s.file} ${s.verb}`)
-    expect([...new Set(linkWriters)]).toEqual(['modules/auth/auth.repository.ts UPDATE'])
-    expect([...(grantedByTable(DOC['ate-a-janela']).get(LINK) ?? [])]).toEqual(['UPDATE'])
+    expect([...new Set(linkWriters)]).toEqual([])
     for (const t of REGISTRY) {
       expect([t, SCAN.central.some(s => s.file === BOOT_ALARM && s.table === t && s.verb === 'SELECT')]).toEqual([t, true])
     }
@@ -230,7 +217,6 @@ describe('o documento das contas (ops/grants.sql) = a varredura do src', () => {
     expect(() => parseGrantsFile('-- @@outra\nGRANT X;')).toThrow(/seção desconhecida/)
     expect(() => parseGrantsFile('GRANT X;')).toThrow(/fora de seção/)
     expect(() => parseGrantsFile('-- @@central\nGRANT X')).toThrow(/sem ";"/)
-    expect(DOC_TEXT).toMatch(/-- @@ate-a-janela/)
   })
 
   it('o renderizador: central de verdade ou descartável, conta trocada, senha como parâmetro, schema escapado', () => {

@@ -13,6 +13,7 @@ jest.mock('../modules/users/users.service', () => ({
 
 import type { Request, Response } from 'express'
 import { userCreateDto, userUpdateDto } from '../modules/users/users.dto'
+import { institutionCreateDto } from '../modules/institutions/institutions.dto'
 import { create, update } from '../modules/users/users.controller'
 import { createUser, editUser } from '../modules/users/users.service'
 
@@ -58,6 +59,22 @@ describe('o DTO do cadastro de usuário (POST e PUT)', () => {
     void _e
     expect(userCreateDto.safeParse(noEmail).success).toBe(false)
     expect(userUpdateDto.safeParse(noEmail).success).toBe(false)
+  })
+})
+
+// setes-api:AUTH.E7.P3 (T1): as duas provas que só existiam em testes do login que saíram (o teste da política de senha da D-EA5,
+// `:160-161`, e o `adversarial-onda3-gate.test.ts:142-143`, na árvore do 9caec72).
+describe('provas que vieram dos testes do login', () => {
+  it('o onboarding do estabelecimento não lê o `admin` (AUTH.E7.P2): nenhum erro no campo', () => {
+    const r = institutionCreateDto.safeParse({ admin: { ...PERSON, password: 'abc12' } })
+    expect((r.success ? [] : r.error.issues).filter(i => i.path[0] === 'admin')).toEqual([])
+  })
+
+  it('o e-mail com dois @ cai no DTO', () => {
+    const r = userCreateDto.safeParse({ ...PERSON, email: 'a@b@c.com' })
+    expect(r.success).toBe(false)
+    if (r.success) return
+    expect(r.error.issues.some(i => i.path[0] === 'email')).toBe(true)
   })
 })
 

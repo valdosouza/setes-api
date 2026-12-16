@@ -12,7 +12,8 @@
  * conferem o que a API não devolve e resolvem os lookups auxiliares.
  *
  * USO (com a API no ar):
- *   npx tsx --require tsconfig-paths/register scripts/trilha-primeiro-cliente.ts
+ *   SETES_TOKEN=<token> npx tsx --require tsconfig-paths/register scripts/trilha-primeiro-cliente.ts
+ *   (o token FINAL da auth-api de um Super na institution alvo — setes-api:AUTH.E7.P3)
  *   ... --only=P0        # só a conferência de implantação (não cria nada)
  *   ... --base=http://localhost:3000
  *
@@ -21,7 +22,7 @@
  * contra produção: recusa se NODE_ENV=production.
  */
 import 'dotenv/config'
-import { signFinalToken } from '../src/shared/auth/product-token'   // D-F13 (F2a A2): RS256 com kid — chave do .env (JWT_PRIVATE_KEY_PATH)
+import { requireSetesToken } from './setes-token'   // setes-api:AUTH.E7.P3 (A-1): o token é o da auth-api, por SETES_TOKEN
 import pool from '@shared/db/connection'
 
 type Status = 'OK' | 'FALHA' | 'PENDENTE'
@@ -53,14 +54,13 @@ const BASE    = arg('base') ?? 'http://localhost:3000'
 const NFSE    = arg('nfse') ?? 'http://localhost:3002'
 const SCHEMA  = arg('schema') ?? 'setes_setes'
 const INST    = Number(arg('institution') ?? 1)
-const USER    = Number(arg('user') ?? 1)
 const ONLY    = arg('only')?.toUpperCase()
 
 const rodar = (codigo: string): boolean => !ONLY || ONLY === codigo
 
 // ───────────────────────────── infraestrutura ─────────────────────────────
 
-const token = signFinalToken({ institutionId: INST, userId: USER, role: 'super', schemaName: SCHEMA }, '1h')
+let token = ''   // o token FINAL da auth-api (SETES_TOKEN) para a institution e o schema acima — lido no começo do main
 
 interface Resposta { status: number; body: any }
 
@@ -673,6 +673,7 @@ async function p9_producao(): Promise<void> {
 // ───────────────────────────── execução ─────────────────────────────
 
 async function main(): Promise<void> {
+  token = requireSetesToken()
   if (process.env.NODE_ENV === 'production') {
     console.error('A trilha CRIA dados — não roda contra produção.')
     process.exit(2)

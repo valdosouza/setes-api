@@ -177,10 +177,13 @@ Authorization: Bearer <jwt_token>
 { institutionId: number, userId: number, role: string, schemaName: string }   // role: super | admin | user …
 ```
 
-**Assinatura RS256 com `kid`** (D-F13 — F2a, etapa A2, 2026-10-12): peça ÚNICA `@shared/auth/product-token`
-(assina e verifica; token FINAL × token de SELEÇÃO com marca própria; `exp` obrigatório). O setes-api tem a chave
-PRIVADA; nfse-api/nfe-api só a PÚBLICA. HS256/`JWT_SECRET` aposentados — sem a chave o boot NÃO sobe. Testes assinam
-pelo `testToken` (`src/test-setup/test-token.ts`; par de TESTE gerado pelo setup do jest). NUNCA segredo em script versionado.
+**Assinatura RS256 com `kid`** (D-F13 — F2a, etapa A2, 2026-10-12; setes-api:AUTH.E7.P3 — D-AU45): quem ASSINA o token é a
+**auth-api** (login, seleção e troca de estabelecimento — D-AU16). O setes-api, como a nfse-api e a nfe-api, só tem chaves PÚBLICAS e só
+VERIFICA, pela peça `@shared/auth/product-token`: `JWT_PUBLIC_KEYS` obrigatória (sem ela o boot NÃO sobe); só o token FINAL vale, e
+qualquer `scope` é recusado, o de SELEÇÃO incluso; `exp` obrigatório; em produção, o kid do vetor de contrato da auth-api na lista faz
+o boot recusar (D-AU22). HS256/`JWT_SECRET` aposentados. Testes assinam pelo `testToken` (`src/test-setup/test-token.ts`; par de TESTE
+gerado pelo setup do jest — a pública em `JWT_PUBLIC_KEYS`, a privada só em `TEST_JWT_PRIVATE_KEY_PATH`). Os scripts de prova leem o
+token da auth-api de `SETES_TOKEN` (`scripts/setes-token.ts`). NUNCA segredo em script versionado.
 
 **Licença × privilégio** (D-F37, revista pela A-PV1 e pela D-PV62): as guardas de ação (`@shared/auth/require-privilege`) conferem a
 interface CONTRATADA para todos menos o super (A-PV1); super e admin dispensam a CONCESSÃO (o admin, menos nas telas delegáveis do Super —
@@ -213,8 +216,8 @@ PARA (erro 1242) se houver duas — escolher seria decisão do Valdo.
 - **Escritores fora (T1)**: o setes-api não grava o registro (`tb_interface`, `tb_privilege`, `tb_interface_has_privilege`), o vínculo
   (`tb_institution_has_user`), a licença (`tb_institution_has_interface`) nem a concessão (`tb_user_has_privilege`); as rotas de
   LEITURA ficam. O cadastro de usuário grava só a pessoa e o e-mail de login (D-AU33). A cerca `auth-e7-p2-access-write-fence.test.ts`
-  reprova SQL do `src` que escreva nessas tabelas; a exceção é `src/modules/auth/` até a janela (o aceite do convite no 1º login — o
-  `/auth/*` sai no `auth-api:AUTH.E2.P7.T4`), com os escritores de hoje contados (um novo ali também é vermelho).
+  reprova SQL do `src` que escreva nessas tabelas, sem exceção: o `src/modules/auth/` (o aceite do convite no 1º login) saiu com o
+  `/auth/*` no setes-api:AUTH.E7.P3 — o aceite é da auth-api.
 - **CONFIGURAR derivado (T2, D-AU29)**: salvar/apagar config não toca o registro; o par vem da `vw_interface_privilege` (config ou campo
   vivo ⇒ CONFIGURAR).
 - **Duas contas (T3)**: o app conecta com `DB_USER`; migrations, gatilhos e scripts de banco pela conta de MIGRAÇÃO
@@ -232,104 +235,18 @@ PARA (erro 1242) se houver duas — escolher seria decisão do Valdo.
 - **Testes AO VIVO** (`*.live.test.ts`, fora do `npm test`): `npm run test:live -- <arquivo>` e `npm run test:grants`, só em
   descartáveis (`setes_adv_e7p2_*`, `auth_api_adv_e7p2`, conta `setes_adv_e7p2_app`) — o servidor do dev é o mesmo do banco vivo.
 
-### Recuperação de senha, aviso ao dono e SMTP (Q-PV38 / D-RS4 / D-RS5 — 2026-10-18/21)
+### Login, senha e e-mail são da auth-api (setes-api:AUTH.E7.P3 — D-AU45)
 
-`POST /auth/recovery-password` + `/auth/change-password` com o PEDIDO DE TROCA DE SENHA em `setes_central.tb_user_password_reset`
-(sql/67 — o boot NÃO sobe sem a tabela): 5 erradas esgotam o código, 3/h e 10/24 h por conta, resposta neutra com piso de 700 ms (D-EA43),
-código como HMAC. **D-RS4**: quando um código esgota ou o teto é atingido, o DONO recebe e-mail neutro (no máximo 1/h — fato na irmã
-`tb_user_password_reset_notice`, também do sql/67). **D-RS5**: em PRODUÇÃO (`NODE_ENV=production`) o SMTP é OBRIGATÓRIO — o boot
-recusa subir sem `SMTP_HOST/SMTP_PORT/SMTP_USER/SMTP_PASSWORD/SMTP_FROM` completos (`assertMailerReady`); em dev sem SMTP o código vai
-ao LOG. Valores reais só no `.env` vivo (Valdo). Pré-voo: `scripts/pre-deploy-tz-check.ts` confere config + conexão SMTP sem enviar.
-**D-EA21**: o DESTINATÁRIO de todo e-mail da casa nunca vai inteiro ao log — todo log que cita destinatário usa `maskEmail` (que
-mascara TODO endereço, inclusive de valor gravado em lista) e todo erro de envio passa por `mailErrorForLog` (ambos da `@shared/mailer`;
-o nodemailer põe o endereço na mensagem e em `response`/`rejected`); as três rotas públicas de `/auth` também nunca logam o `err` cru
-(o erro do mysql2 traz o `sql` com o e-mail digitado). FORA da regra, por ora: o remetente (`SMTP_FROM`/`SMTP_USER`, mostrado no boot e
-no ensaio para conferência) e o erro de banco das demais telas (`handleError` — D-EA25: frente própria "dado pessoal no log").
-**D-EA26**: a `sendMail` só manda para UM endereço válido — o valor APARADO (só o espaço do FIM — D-EA27, a mesma igualdade do login; outro branco nas pontas = recusa) passa no `z.string().email()` do cadastro e é ele que vai ao
-transporte (`singleMailAddress`); lista, nome + endereço, quebra de linha ou não-texto = `MailRecipientRejectedError`
-(`MAIL_RECIPIENT_INVALID`), ANTES do transporte e do modo dev, para TODO e-mail da casa. Quem chama trata como falha de envio (a
-recuperação segue neutra; em produção o código não vai a lugar nenhum). Nenhuma outra regra de endereço: quem precisa decidir antes usa
-o mesmo predicado (a escolha do e-mail de login do Super — `pickLoginEmail` — já usa).
-Detalhes: `Infra-IA/prompts/prompt_privilegios_interfaces.md` §13 (§13.8 publicação, §13.10 execução de 2026-10-21).
-
-### Login com limite POR CONTA, resposta única e alarme (Ondas 1+2 do endurecer — D-EA1…D-EA4/D-EA6/D-EA11/D-EA14/D-EA15, 2026-11-05)
-
-`POST /auth/login` (`auth.service.ts` `login` → `judgeLoginAttempt`; `Infra-IA/prompts/prompt_endurecer_autenticacao.md`, protocolo do §P.3):
-- **Limite por conta (D-EA1/D-EA2)**: 10 senhas erradas em 15 min (janela DESLIZANTE) bloqueiam a conta até a falha mais velha envelhecer —
-  sem botão de desbloquear; durante o bloqueio até a senha CERTA é recusada; vale para todo perfil, Super inclusive. O fato é
-  `setes_central.tb_user_login_failure` (script `sql/74` — o boot NÃO sobe sem ela: `assertLoginLockReady`), só falhas, append-only,
-  `seq` MAX+1 sob a trava da linha do usuário (`lockUserCredential` — o serializador de TODO fato da credencial, ex-`lockUserForPasswordReset`).
-  Trocar a senha (código, script do Super) NÃO desbloqueia — a contagem nunca filtra por `password_set_at` (conhecimento negativo).
-- **Protocolo**: busca da conta → PRÉ-FILTRO sem trava (bloqueada = recusa sem conferir a senha e sem travar) → senha conferida FORA da
-  trava (`checkPassword`, scrypt assíncrono, tempo constante — `@shared/auth/password`) → transação: trava (WAIT 5) → hash travado ≠ conferido = reconfere →
-  contagem refeita → errada grava a falha; certa: inativo/sem vínculo = recusa sem gravar, senão o token é ASSINADO com a trava segura. 1205
-  = recusa neutra (nunca 409); 1213 reexecuta e, esgotado, recusa + alarme com ref. Conta sem credencial e e-mail inexistente: nenhuma linha.
-
-### Hash da senha = scrypt (Onda 4 do endurecer — D-EA9/D-EA17/D-EA18, 2026-11-07)
-
-- A ÚNICA peça que grava e confere senha é `@shared/auth/password`: `hashPassword` (todo escritor — cadastro de usuário, admin do onboarding,
-  troca pelo código, script do Super) e `checkPassword` (login, "igual à atual" da troca). Formato `scrypt$N=…,r=…,p=…$<sal b64>$<hash b64>`
-  (≤ 93 caracteres, cabe no `varchar(100)`); peso VIGENTE só em `SCRYPT_CURRENT` (`N=2^15,r=8,p=3` — provisório até a medição no servidor
-  real, D-EA17); `maxmem` explícito (sem ele o Node recusa o peso). Valor gravado fora das formas = recusa neutra + alarme, nunca cálculo.
-- **NUNCA `scryptSync`** e nunca o hash sob a trava da linha nem com conexão do pool presa: o scrypt leva centenas de ms no pool do libuv —
-  calcula-se ANTES da transação (cercas no `password-scrypt-d-ea9.test.ts`).
-- **MD5 legado**: só conferido; o login CERTO e ADMITIDO regrava em scrypt (e senha de peso antigo no peso vigente) na MESMA transação, por
-  compare-and-set (`rehashPassword` — a exceção nomeada da cerca D-EA7: NÃO grava `password_set_at`, a sessão não cai). A regravação mata o
-  código de recuperação aberto daquela conta (HMAC amarrado ao hash). A suíte grava no peso leve `N=2^14,p=1` (`test-setup/scrypt-weight.ts`).
-- **Piso das recusas = 700 ms** (D-EA43 — login, troca pelo código e pedido do código; acima do p99 de uma conferência scrypt no dev); a
-  conta inexistente NÃO calcula hash falso. Sob carga (inclusive provocada pelo atacante) o tempo volta a distinguir — LIMITE CONHECIDO até
-  a medição no servidor real (D-EA45).
-- **Quem paga scrypt**: no login, só a conta com falhas gravadas + tentativas EM ANDAMENTO < 10 (D-EA44 — contagem em memória por
-  processo; acima, a recusa sem calcular); na troca pelo código, só a conta com código ABERTO, no prazo e não esgotado (D-EA46 — leitura
-  sem trava antes dos dois cálculos).
-- Medição: `scripts/measure-scrypt.ts` (rodar no SERVIDOR REAL antes de fechar o peso e o piso das recusas — H11); prova em schema
-  descartável: `scripts/prove-scrypt-migration.ts`.
-- **Uma resposta (D-EA6)**: toda recusa = a MESMA 401 `{ error: 'Email ou senha inválidos' }` (o "Usuário inativo" e o 403 morreram), depois
-  do piso `LOGIN_REFUSAL_FLOOR_MS` (só nas recusas — A-EA4); `email`/`password` que não são texto = 400. O motivo real vai só ao LOG: UMA
-  linha `Login recusado (D-EA11)` por recusa, com e-mail MASCARADO, IP, motivo e instante — nunca a senha.
-- **Aviso ao dono (D-EA3/D-EA14/D-EA15)**: na falha que leva a janela a 10, vaga horária em `tb_user_login_block_notice` (sob SAVEPOINT — a
-  falha do aviso nunca desfaz a 10ª falha) e e-mail neutro ao e-mail de login GRAVADO depois do COMMIT, em segundo plano.
-- **Alarme global (D-EA4, `login-watch.ts`)**: contador em MEMÓRIA de toda recusa (inclusive e-mail inexistente): > 100/min ou > 30 contas
-  distintas em 5 min → `[ALARME LOGIN]` no log + `recordCrash` + e-mail à operação, no máximo 1 a cada 15 min; NUNCA bloqueia. **`OPS_ALERT_EMAIL`
-  é OBRIGATÓRIO em produção** (o boot recusa subir sem ele válido — `assertOpsAlertReady`; o pré-voo confere); fora de produção vazio = só log.
-- Prova ao vivo em schema descartável: `scripts/prove-login-lock.ts` (50 erradas paralelas = 10 linhas; contas em paralelo sem deadlock;
-  EXPLAIN da janela; trava S das FKs de negócio — o login da conta espera até 5 s e, passado isso, recusa: limite aceito até a A2).
-
-### Senha perdida do SUPER — procedimento do OPERADOR (D-PV46 + D-RS7/D-RS13/D-RS14/D-RS16; exceção explícita — PADROES §3.1)
-
-Nenhuma porta HTTP redefine a senha do Super — nem de ninguém com credencial: D-PV48 (2026-10-27) — depois de criada a credencial, só o
-titular troca, pela recuperação (o `PUT /api/users/:id` recusa `password` com 409 `PASSWORD_OWNER_ONLY`; conta SEM senha vinda do sync
-recebe a 1ª uma vez — A-PV23). Ninguém define a senha de OUTRO pela tela — nem um Super a de outro Super. Este script é a ÚNICA exceção
-(A-PV22): quando o Super perdeu a senha e o e-mail de recuperação não resolve, o operador roda NO SERVIDOR, com o `.env` do destino:
-
-```bash
-npx tsx --require tsconfig-paths/register scripts/reset-super-password.ts                     # ENSAIO: lista o(s) Super(s), nada gravado
-npx tsx --require tsconfig-paths/register scripts/reset-super-password.ts --vai               # redefine o ÚNICO Super ativo
-npx tsx --require tsconfig-paths/register scripts/reset-super-password.ts --user-id 7 --vai   # 2+ Supers ativos: nomeie o alvo (ou --email <login>)
-```
-
-- **Alvo (D-RS7)**: com um só Super ativo, ele é o alvo implícito; com 2+ ativos o script só redefine o alvo NOMEADO por `--user-id` ou
-  `--email` — sem nome, recusa (nunca escolhe sozinho).
-- **Quem pode ser alvo (D-RS14/D-RS16)**: só Super = vínculo `kind='super'` na institution 1, com usuário E vínculo ativos (o mesmo
-  predicado do login). Admin, outra conta e Super inativo são recusados sem escrita; o script NUNCA reativa (reativar é ato de outro Super
-  pela tela de Usuários; o ÚNICO Super inativo só sai por SQL manual do operador — limite conhecido). Super SEM e-mail de login também é
-  recusado sem escrita (D-EA20 — o login é pelo e-mail: a senha nova não serviria; cadastre o e-mail antes), conferido sob a trava.
-  **O e-mail de login é UM, por UMA regra** (D-EA23 — peça `pickLoginEmail`): o 1º e-mail de login vivo que, aparado, é um endereço válido
-  pelo `z.email()` do cadastro; a lista, o ensaio e o ATO (sob a trava) usam a peça, e o aviso vai ao e-mail que o ato escolheu.
-- **O ato**: senha inicial aleatória (16 caracteres) gravada pela MESMA peça do login (sob a trava da linha do usuário — mata o código de
-  recuperação aberto; grava `password_set_at` — D-EA7, as sessões abertas do Super caem), **impressa UMA vez** no terminal (nunca em
-  log/arquivo/banco); o LOG do script registra quem rodou (usuário do SO + host), quando, o id e o e-mail mascarado — como TODO log de
-  e-mail da casa (D-EA21: `maskEmail`/`mailErrorForLog` da `@shared/mailer`; o transporte recebe o endereço inteiro); `tb_user` não ganha
-  `kind`/`updated_by` (D-RS15). O ENSAIO mostra o estado do SMTP e diz se o alvo está INATIVO (o `--vai` recusa, com a saída real).
-- **Aviso ao Super (D-RS13)**: depois de gravar, e-mail NEUTRO ao e-mail de login gravado ("sua senha foi redefinida pelo operador em
-  <instante na zona da Setes>; se não reconhece, avise") pela `@shared/mailer`, sem link e sem a senha, só para UM endereço válido;
-  falha do envio = log, a troca fica. **O aviso sai ANTES de a senha aparecer** (D-EA19 — o sinal fora da máquina precede a entrega do
-  segredo); a espera tem teto TOTAL de 60 s (D-EA24 — `SUPER_NOTICE_CAP_MS`; os tetos do SMTP contam só silêncio): estourado, "NÃO
-  CONFIRMADO (pode ainda sair)" e a senha aparece — o envio segue em segundo plano e o desfecho tardio vai ao log (o processo só termina
-  quando o servidor de e-mail responder ou desistir); Ctrl+C na espera deixa a senha trocada e desconhecida — rodar de novo.
-
-Entregar a senha ao titular por canal seguro; ele define a própria em seguida. Roteiro de operação definitivo nasce com a Onda 4 (deploy) —
-até lá, esta nota. Na A2 o script muda para a auth-api com os outros escritores da credencial (D-AU6/D-RS15).
+O `/auth/*` (login, seleção e troca de estabelecimento, recuperação e troca de senha), a política e o hash da senha (scrypt), o limite
+por conta e o alarme do login, o e-mail (SMTP, `OPS_ALERT_EMAIL`) e o procedimento da senha perdida do Super SAÍRAM do setes-api: são
+da **auth-api** (`D:\projetos\auth-api`; os documentos dela estão no Vault, `projetos/auth-api/`, e a senha perdida do Super é o
+`scripts/reset-super-password.ts` de lá). Aqui não há rota `/auth`, chave privada, peça de senha nem mailer. O que fica:
+- o cadastro de usuário grava só a pessoa e o e-mail de login (D-AU33); o `hasCredential` da ficha é LIDO da `vw_user_link`
+  (`credentialState` em `users.repository.ts`; sem vínculo vivo, `null` — P-AUTH-9);
+- nenhum SQL do `src` nem dos `scripts` grava a credencial (`password`, `password_set_at`, `password_author_role`, `activation_key`)
+  ou as tabelas do login, nem cita a senha ou a `activation_key` da `tb_user` — cerca `auth-e7-p3-credential-fence.test.ts`; a exceção
+  nomeada é a linha vazia que o `src/shared/user` cria (`INSERT … VALUES (?, NULL, NULL, NULL, 'S', …)`);
+- o `authMiddleware` confere a sessão VIVA com o `iat` do token (D-EA7: a senha trocada na auth-api derruba o token anterior).
 
 ### Chave do Sincronizador
 
@@ -374,8 +291,7 @@ Uses `express-rate-limit` with **per-tenant keying**:
 
 ```bash
 PORT=3000
-JWT_PRIVATE_KEY_PATH=./secrets/jwt/setes-api.private.pem   # RS256 (D-F13) — ver .env.example
-JWT_KID=default
+JWT_PUBLIC_KEYS=<kid da auth-api>=./secrets/jwt/auth-api.public.pem   # OBRIGATÓRIA — a chave PÚBLICA da auth-api (D-AU16); ver .env.example
 DB_HOST=localhost
 DB_PORT=3306
 DB_USER=root

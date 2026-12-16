@@ -12,6 +12,7 @@ import fs from 'fs'
 import path from 'path'
 import request from 'supertest'
 import { testToken } from '../test-setup/test-token'
+import { TEST_JWT_KID } from '../test-setup/jwt-keys'
 
 jest.mock('@shared/access', () => jest.requireActual('@shared/access'))
 jest.mock('../shared/db/connection', () => ({
@@ -50,12 +51,6 @@ function answer(sql: string, params: any[] = []): any {
     if (l.passwordSetAt !== null && !(l.passwordSetAt <= String(params[3]))) return [[], []]   // DATETIME × literal 'YYYY-MM-DD HH:MM:SS'
     const row = { profile: l.profile, vendor: l.vendor }
     return [Array.from({ length: l.rows ?? 1 }, () => row), []]
-  }
-  // login/seleção: vínculos vivos pela view (getInstitutionsForUser)
-  if (/FROM setes_central\.vw_user_link l INNER JOIN setes_central\.tb_entity e/.test(t)) {
-    const out = Object.entries(links).filter(([k]) => k.startsWith(`${params[0]}:`))
-      .map(([k, l]) => ({ institutionId: Number(k.split(':')[1]), schemaName: l.schema, name: 'X', profile: l.profile }))
-    return [out, []]
   }
   return [[], []]
 }
@@ -126,11 +121,11 @@ describe('[RESISTIU] autorização com token legítimo e perfil adulterado/antig
   it('iat fracionário, zero, negativo ou texto (exp válido) → 401 sem ler a sessão', async () => {
     links['30:7'] = { profile: 'admin', vendor: 'N', schema: 'setes_cliente', passwordSetAt: null }
     const now = Math.floor(Date.now() / 1000)
-    const key = fs.readFileSync(process.env.JWT_PRIVATE_KEY_PATH!, 'utf8')
+    const key = fs.readFileSync(process.env.TEST_JWT_PRIVATE_KEY_PATH!, 'utf8')
     // assinatura "à mão" (o jsonwebtoken recusa iat não numérico no sign): só quem tem a chave privada forja — a forma tem de ser recusada
     const raw = (iat: unknown) => {
       const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url')
-      const head = b64({ alg: 'RS256', typ: 'JWT', kid: process.env.JWT_KID })
+      const head = b64({ alg: 'RS256', typ: 'JWT', kid: TEST_JWT_KID })
       const body = b64({ ...CLIENT_ADMIN, role: 'admin', iat, exp: now + 3600 })
       const sig = require('crypto').createSign('RSA-SHA256').update(`${head}.${body}`).sign(key).toString('base64url')
       return `Bearer ${head}.${body}.${sig}`
@@ -145,7 +140,7 @@ describe('[RESISTIU] autorização com token legítimo e perfil adulterado/antig
   })
 })
 
-describe('[RESISTIU] D-EA7 — a troca de senha derruba o token anterior (final e de SELEÇÃO); fronteira do segundo', () => {
+describe('[RESISTIU] D-EA7 — a troca de senha derruba o token final anterior; fronteira do segundo', () => {
   // T recente (o `exp` do jsonwebtoken sai de iat + TTL: um T fixo no passado venceria o token)
   const T_SEC = Math.floor(Date.now() / 1000) - 20
   const T = new Date(T_SEC * 1000).toISOString().slice(0, 19).replace('T', ' ')
@@ -158,39 +153,6 @@ describe('[RESISTIU] D-EA7 — a troca de senha derruba o token anterior (final 
     expect(sessionReads.map(p => p[3])).toEqual([new Date((T_SEC - 1) * 1000).toISOString().slice(0, 19).replace('T', ' '), T])
   })
 
-  it('token de SELEÇÃO emitido antes da troca de senha não cunha o token final', async () => {
-    links['30:7'] = { profile: 'admin', vendor: 'N', schema: 'setes_cliente', passwordSetAt: T }
-    links['30:8'] = { profile: 'user', vendor: 'N', schema: 'setes_outro', passwordSetAt: T }
-    const sel = testToken({ userId: 30, scope: 'select-institution', iat: T_SEC - 5 }, { expiresIn: '5m' })
-    const r = await request(app).post('/auth/select-institution').set('Authorization', `Bearer ${sel}`).send({ institutionId: 7 })
-    expect(r.status).toBe(401)
-    expect(r.body.token).toBeUndefined()
-    // controle: o token de seleção emitido DEPOIS da troca cunha
-    const fresh = testToken({ userId: 30, scope: 'select-institution', iat: T_SEC + 1 }, { expiresIn: '5m' })
-    const ok = await request(app).post('/auth/select-institution').set('Authorization', `Bearer ${fresh}`).send({ institutionId: 7 })
-    expect([ok.status, typeof ok.body.token]).toEqual([200, 'string'])
-  })
-
-  it('o switch-institution com token ANTERIOR à troca não troca (o middleware barra antes)', async () => {
-    links['30:7'] = { profile: 'admin', vendor: 'N', schema: 'setes_cliente', passwordSetAt: T }
-    links['30:8'] = { profile: 'user', vendor: 'N', schema: 'setes_outro', passwordSetAt: T }
-    const r = await request(app).post('/auth/switch-institution')
-      .set('Authorization', tok({ ...CLIENT_ADMIN, role: 'admin' }, T_SEC - 1)).send({ institutionId: 8 })
-    expect([r.status, r.body.code]).toEqual([401, 'SESSION_REVOKED'])
-  })
-})
-
-describe('[ACHADO LOW] o 401 da seleção perde o código SESSION_REVOKED (envelope do Framework de Mensagens)', () => {
-  // `auth.routes.fail` responde só `{ error }` — o `code` que `issueForInstitution` pôs no HttpError (SESSION_REVOKED) não chega ao app;
-  // o middleware das rotas /api devolve `{ error, code }`. Mesma causa, dois envelopes.
-  it('select-institution com token de seleção anterior à troca de senha → 401 COM code SESSION_REVOKED', async () => {
-    const T_SEC = Math.floor(Date.now() / 1000) - 20
-    links['30:7'] = { profile: 'admin', vendor: 'N', schema: 'setes_cliente',
-      passwordSetAt: new Date(T_SEC * 1000).toISOString().slice(0, 19).replace('T', ' ') }
-    const sel = testToken({ userId: 30, scope: 'select-institution', iat: T_SEC - 5 }, { expiresIn: '5m' })
-    const r = await request(app).post('/auth/select-institution').set('Authorization', `Bearer ${sel}`).send({ institutionId: 7 })
-    expect([r.status, r.body.code]).toEqual([401, 'SESSION_REVOKED'])
-  })
 })
 
 describe('[RESISTIU] falha do banco na leitura da sessão — fechada, sem derrubar o login', () => {
@@ -255,13 +217,4 @@ describe('[ACHADO MEDIUM] o NOME do verbo: a guarda do catálogo (D-PV15) compar
 })
 // AUTH.E7.P2 (D-AU25): o caso do 2º privilégio 'FATURAR ' pela tela Privilégios saiu com a escrita do registro (é da auth-api).
 
-describe('[CORRIGIDO — re-gate socrático L1] UM classificador da falha de ler a sessão: o mesmo 503 no middleware e na seleção', () => {
-  it('banco fora na troca do token de SELEÇÃO → 503 SESSION_UNAVAILABLE com o código (era 500 "Erro interno")', async () => {
-    links['30:7'] = { profile: 'admin', vendor: 'N', schema: 'setes_cliente', passwordSetAt: null }
-    dbDown = true
-    const sel = testToken({ userId: 30, scope: 'select-institution' }, { expiresIn: '5m' })
-    const r = await request(app).post('/auth/select-institution').set('Authorization', `Bearer ${sel}`).send({ institutionId: 7 })
-    expect([r.status, r.body.code]).toEqual([503, 'SESSION_UNAVAILABLE'])
-    expect(JSON.stringify(r.body)).not.toMatch(/ECONNREFUSED|3306/)
-  })
-})
+// setes-api:AUTH.E7.P3 (T1): os casos do token de SELEÇÃO e do switch-institution saíram com o `/auth` (são da auth-api).

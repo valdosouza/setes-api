@@ -33,7 +33,10 @@ export interface UserRow {
    * D-PV48/A-PV23 (2026-10-27/31): a credencial já foi CRIADA (há senha)? Sem senha (usuário vindo do setes-sync) o cadastro define a 1ª,
    * uma vez só; com senha, só o titular troca, pela recuperação. Nunca o hash.
    */
-  /** null no foco do convite nunca aceito (A-UC4: quem convida não sabe se a credencial tem senha). */
+  /**
+   * null no foco do convite nunca aceito (A-UC4: quem convida não sabe se a credencial tem senha) e para quem a `vw_user_link` não
+   * alcança (inativo, sem vínculo ativo): a credencial é da auth-api (setes-api:AUTH.E7.P3, A-3 da ficha; `credentialState`).
+   */
   hasCredential: boolean | null
   /** Convite do vínculo em foco (D-UC14/D-UC15); nunca aceito = nome nulo (A-UC4). Null sem foco ou sem convite. */
   invite?:       'pending' | 'withdrawn' | 'accepted' | null
