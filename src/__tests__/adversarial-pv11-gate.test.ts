@@ -7,6 +7,10 @@
 //   [ACHADO]   = `it.failing` com a asserção SEGURA (o código atual a quebra — corrigir e trocar por `it`);
 //   [DECIDIDO] = `it` que FIXA uma semântica decidida pelo Valdo (para ninguém "consertar" depois).
 // Banco DUBLADO (nenhuma conexão real): o dublê responde pelo texto do SQL, como em super-delegation-d-pv11.test.ts.
+// setes-api:AUTH.E7.P2 (D-AU25/D-AU33, 2026-12-14): a licença (a marca da D-PV34/D-PV35), a concessão (o cadastro de privilégios), o vínculo
+// (PUT …/institutions), a senha e o "ativo" do cadastro de usuário são escritos pela auth-api — as rotas saíram (404) e o DTO de usuários
+// recusa password/active/institutionId/kind (400). As sondas desses escritores viraram a prova de que a porta não existe mais; as da
+// leitura, da guarda delegada e da barreira da conta (o PUT da pessoa) ficam.
 import { Router } from 'express'
 import request from 'supertest'
 import { bearer } from '../test-setup/test-token'
@@ -258,64 +262,38 @@ describe('(1) truques de URL sem a liberação do Super', () => {
 describe('(2) auto-concessão pelo cadastro de privilégios', () => {
   const variants = ['41', '41.0', '0x29', '+41', '%2041', '041', '4.1e1', '41%20']
 
-  it('[RESISTIU] admin da Setes: toda grafia do id da interface delegável → 403 SUPER_DELEGATION_SUPER_ONLY (ou 400), nada escrito', async () => {
-    for (const v of variants) {
-      for (const body of [{ privilegeIds: [V, A] }, { privilegeIds: [V, A], institutionId: 1 }, { privilegeIds: [V, A], institutionId: 7 }]) {
-        const r = await request(app).put(`/api/users/2/privileges/${v}`).set('Authorization', SETES_ADMIN).send(body)
-        expect([v, [400, 403].includes(r.status)]).toEqual([v, true])
-        if (r.status === 403) expect(r.body.code).toBe('SUPER_DELEGATION_SUPER_ONLY')
+  it('[RESISTIU — a porta saiu] o cadastro de privilégios não grava mais (AUTH.E7.P2): o PUT …/privileges/:interfaceId é 404 para o admin da Setes, o admin do cliente e o Super, em toda grafia', async () => {
+    for (const [token, uid] of [[SETES_ADMIN, 2], [SETES_ADMIN, 9], [OTHER_ADMIN, 30], [SUPER, 9], [SUPER, 30]] as const) {
+      for (const v of [...variants, '43']) {
+        for (const body of [{ privilegeIds: [V, A] }, { privilegeIds: [] }, { privilegeIds: [V], institutionId: 1 }, { privilegeIds: [V], institutionId: 7 }]) {
+          const r = await request(app).put(`/api/users/${uid}/privileges/${v}`).set('Authorization', token).send(body)
+          expect([uid, v, r.status]).toEqual([uid, v, 404])
+        }
       }
     }
     expect(privilegeWrites).toEqual([])
   })
 
-  it('[RESISTIU] id de uma linha SOFT-DELETADA do catálogo com a chave delegável (pré-concessão que reviveria) → recusado, nada escrito', async () => {
-    for (const token of [SETES_ADMIN, SUPER]) {
-      const r = await request(app).put('/api/users/2/privileges/43').set('Authorization', token).send({ privilegeIds: [V, A], institutionId: 1 })
-      expect([400, 403]).toContain(r.status)
-    }
-    expect(privilegeWrites).toEqual([])
-  })
-
-  it('[RESISTIU] admin da Setes não concede a OUTRO usuário da Setes, nem REVOGA a liberação que o Super deu', async () => {
-    for (const privilegeIds of [[V, A], []]) {
-      const r = await request(app).put('/api/users/9/privileges/41').set('Authorization', SETES_ADMIN).send({ privilegeIds })
-      expect([r.status, r.body.code]).toEqual([403, 'SUPER_DELEGATION_SUPER_ONLY'])
-    }
-    expect(privilegeWrites).toEqual([])
-  })
-
-  it('[RESISTIU] admin de OUTRO cliente: o institutionId do corpo é ignorado (alvo forçado ao JWT) → 403', async () => {
-    const r = await request(app).put('/api/users/30/privileges/41').set('Authorization', OTHER_ADMIN)
-      .send({ privilegeIds: [V], institutionId: 1 })
-    expect([r.status, r.body.code]).toEqual([403, 'SUPER_DELEGATION_SUPER_ONLY'])
-    expect(privilegeWrites).toEqual([])
-  })
-
-  it('[RESISTIU] o próprio Super só libera para usuário da Setes (alvo 7 → 403); para a Setes grava', async () => {
-    const r7 = await request(app).put('/api/users/30/privileges/41').set('Authorization', SUPER).send({ privilegeIds: [V], institutionId: 7 })
-    expect([r7.status, r7.body.code]).toEqual([403, 'SUPER_DELEGATION_SUPER_ONLY'])
-    expect(privilegeWrites).toEqual([])
-    const r1 = await request(app).put('/api/users/9/privileges/41').set('Authorization', SUPER).send({ privilegeIds: [V, A], institutionId: 1 })
-    expect(r1.status).toBe(200)
-    expect(privilegeWrites.length).toBeGreaterThan(0)
-  })
-
-  it('[RESISTIU] admin da Setes não se promove a super pelos vínculos (PUT /users/:id/institutions é só do Super)', async () => {
+  it('[RESISTIU] admin da Setes não se promove a super pelos vínculos: o PUT /users/:id/institutions saiu (404); o POST com perfil → 400 no DTO', async () => {
     const r = await request(app).put('/api/users/2/institutions').set('Authorization', SETES_ADMIN)
       .send({ links: [{ institutionId: 1, kind: 'super' }] })
-    expect(r.status).toBe(403)
+    expect(r.status).toBe(404)
     const c = await request(app).post('/api/users').set('Authorization', SETES_ADMIN)
-      .send({ nameCompany: 'X', nickTrade: 'X', email: 'x@x.com', password: 'kq7#mv2x' /* Onda 3: mínimo 8 */, kind: 'super' })
-    expect(c.status).toBe(400)
+      .send({ nameCompany: 'X', nickTrade: 'X', email: 'x@x.com', kind: 'super' })
+    expect([c.status, c.body.fields?.[0]?.field]).toEqual([400, 'kind'])
+    expect(userWrites).toEqual([])
   })
 
   // ---- ACHADO HIGH (2026-10-18): o admin da Setes não concede, mas ASSUME a conta do Super (mesma institution 1) --------------
   it('[CORRIGIDO — era HIGH] admin da Setes NÃO troca a senha do usuário SUPER (tomada da conta = tudo, inclusive conceder a delegação a si)', async () => {
+    // AUTH.E7.P2: a senha nem chega ao service (400 no DTO — a credencial é da auth-api); sem ela, a barreira da conta segue (403)
     const r = await request(app).put('/api/users/1').set('Authorization', SETES_ADMIN)
-      .send({ nameCompany: 'Super', nickTrade: 'Super', email: SUPER_EMAIL, password: 'nova-senha', active: 'S' })
-    expect([403, 404]).toContain(r.status)
-    expect(userWrites.filter(w => /SET password/.test(w.sql))).toEqual([])
+      .send({ nameCompany: 'Super', nickTrade: 'Super', email: SUPER_EMAIL, password: 'nova-senha' })
+    expect([r.status, r.body.fields?.[0]?.field]).toEqual([400, 'password'])
+    const n = await request(app).put('/api/users/1').set('Authorization', SETES_ADMIN)
+      .send({ nameCompany: 'Super', nickTrade: 'Super', email: SUPER_EMAIL })
+    expect([n.status, n.body.code]).toEqual([403, 'USER_MANAGED_BY_SUPER'])
+    expect(userWrites).toEqual([])
   })
 
   it('[CORRIGIDO — era HIGH] admin da Setes NÃO desativa o usuário SUPER; e a exclusão de usuário NÃO EXISTE mais (D-PV19/D-UC1 — 404 para todos)', async () => {
@@ -323,9 +301,10 @@ describe('(2) auto-concessão pelo cadastro de privilégios', () => {
       const d = await request(app).delete('/api/users/1').set('Authorization', token)
       expect(d.status).toBe(404)
     }
+    // AUTH.E7.P2: o "ativo" do vínculo é da auth-api — nem chega ao service (400 no DTO)
     const u = await request(app).put('/api/users/1').set('Authorization', SETES_ADMIN)
       .send({ nameCompany: 'Super', nickTrade: 'Super', email: SUPER_EMAIL, active: 'N' })
-    expect([403, 404]).toContain(u.status)
+    expect([u.status, u.body.fields?.[0]?.field]).toEqual([400, 'active'])
     expect(userWrites).toEqual([])
   })
 
@@ -339,9 +318,10 @@ describe('(2) auto-concessão pelo cadastro de privilégios', () => {
     try {
       // CONV.E2.P2 (A-UC7, ratificada 2026-10-20): o NOME é da pessoa — com vínculo ativo em outro estabelecimento só o Super o troca;
       // o corpo leva o nome ATUAL (o do dublê, 'U') para o PUT seguir provando o que este caso prova: edita, mas a senha ninguém troca
-      const body = { nameCompany: 'U', nickTrade: 'U', email: 'suporte@setes.com.br', active: 'S' }
+      // AUTH.E7.P2: a senha nem chega ao service — 400 no DTO (a credencial é da auth-api; o 409 PASSWORD_OWNER_ONLY saiu com ela)
+      const body = { nameCompany: 'U', nickTrade: 'U', email: 'suporte@setes.com.br' }
       const pw = await request(app).put('/api/users/5').set('Authorization', OTHER_ADMIN).send({ ...body, password: 'nova-senha' })
-      expect([pw.status, pw.body.code]).toEqual([409, 'PASSWORD_OWNER_ONLY'])
+      expect([pw.status, pw.body.fields?.[0]?.field]).toEqual([400, 'password'])
       const r = await request(app).put('/api/users/5').set('Authorization', OTHER_ADMIN).send(body)
       expect(r.status).toBe(200)
       expect(userWrites.filter(w => /SET password/.test(w.sql))).toEqual([])
@@ -353,9 +333,9 @@ describe('(2) auto-concessão pelo cadastro de privilégios', () => {
   // ---- DECIDIDO (D-PV12, Valdo — fecha a Q-PV37): o admin da Setes TROCA a senha do usuário que o Super liberou ---------
   it('[SUPERADO pela D-PV48 — a D-PV12 caiu] admin da Setes NÃO troca a senha do usuário que o Super liberou (só o titular, pela recuperação); o resto da conta segue editável', async () => {
     granted = new Set(['setes_setes:9:6', 'setes_setes:9:2'])
-    const body = { nameCompany: 'U', nickTrade: 'U', email: 'u@setes.com.br', active: 'S' }
+    const body = { nameCompany: 'U', nickTrade: 'U', email: 'u@setes.com.br' }
     const pw = await request(app).put('/api/users/9').set('Authorization', SETES_ADMIN).send({ ...body, password: 'nova-senha' })
-    expect([pw.status, pw.body.code]).toEqual([409, 'PASSWORD_OWNER_ONLY'])
+    expect([pw.status, pw.body.fields?.[0]?.field]).toEqual([400, 'password'])   // AUTH.E7.P2: 400 no DTO
     const r = await request(app).put('/api/users/9').set('Authorization', SETES_ADMIN).send(body)
     expect(r.status).toBe(200)
     expect(userWrites.filter(w => /SET password/.test(w.sql))).toEqual([])
@@ -390,14 +370,8 @@ describe('(3) o vínculo da própria Setes', () => {
     expect((await request(app).get('/api/institution-interfaces/1').set('Authorization', SUPER)).status).toBe(200)
   })
 
-  it('[ANALISADO LOW — latente] FILIAL da Setes no mesmo schema (frente do grupo): hoje grava com a chave DELA, não toca a da 1', async () => {
-    granted = new Set(['setes_setes:9:6', 'setes_setes:9:2'])
-    const r = await mark(SETES_USER, 8, 9)
-    expect(r.status).toBe(200)
-    expect(savedContract).toEqual([{ schema: 'setes_setes', institutionId: 8, ids: [9] }])
-    // quando a chave do contrato virar a do GRUPO (D-GE22), este PUT passaria a escrever o contrato da Setes:
-    // o predicado `isOwnVendorInstitution` (D-PV37) precisa virar "o GRUPO do alvo é o da Setes" — um lugar só.
-  })
+  // [ANALISADO LOW — latente] a FILIAL da Setes no mesmo schema gravava a marca com a chave DELA: a marca saiu do setes-api (AUTH.E7.P2 —
+  // a licença é da auth-api); o aviso da D-GE22 (o predicado `isOwnVendorInstitution` virar "o GRUPO do alvo é o da Setes") vale lá.
 })
 
 // =====================================================================================================================
@@ -425,53 +399,13 @@ describe('(4) usuário de outra institution', () => {
 })
 
 // =====================================================================================================================
-// (5) o que o liberado escreve no vínculo — D-PV34 (uma marca) e D-PV35 (só vendáveis, estruturais travadas)
+// (5) a escrita do vínculo (D-PV34 — uma marca; D-PV35 — só vendáveis, estruturais travadas) saiu com a licença (AUTH.E7.P2, D-AU25):
+//     as sondas do corpo da marca, da idempotência e das recusas foram para a auth-api. Fica a leitura do cadastro de privilégios.
 // =====================================================================================================================
-describe('(5) corpo da marca', () => {
-  beforeEach(() => { granted = new Set(['setes_setes:9:6', 'setes_setes:9:2']) })
-
-  it('[RESISTIU] corpo inválido (linked ausente, texto, número, null, objeto) → 400, nada gravado', async () => {
-    const bodies: any[] = [{}, { linked: 'S' }, { linked: 1 }, { linked: null }, { linked: { x: 1 } }, { interfaceIds: [9] }]
-    for (const body of bodies) {
-      const r = await request(app).put('/api/institution-interfaces/7/interfaces/9').set('Authorization', SETES_USER).send(body)
-      expect([JSON.stringify(body).slice(0, 40), r.status]).toEqual([JSON.stringify(body).slice(0, 40), 400])
-    }
-    nothingWritten()
-  })
-
-  it('[RESISTIU] interfaceId inválido (negativo, zero, fração, texto, gigante) e fora do catálogo → 400 (nunca 500), nada gravado', async () => {
-    for (const id of ['-1', '0', '1.5', 'abc', '1e20', String(Number.MAX_SAFE_INTEGER + 2), '500']) {
-      const r = await mark(SETES_USER, 7, id)
-      expect([id, r.status]).toEqual([id, 400])
-    }
-    nothingWritten()
-  })
-
-  it('[RESISTIU] idempotência: conceder o já concedido não escreve nem gera evento; a repetição da marca não duplica', async () => {
-    const r1 = await mark(SETES_USER, 7, 9, true)
-    expect([r1.status, r1.body.data]).toEqual([200, { interfaceId: 9, linked: true, changed: false }])
-    nothingWritten()
-    const r2 = await mark(SETES_USER, 7, 18, true)
-    const r3 = await mark(SETES_USER, 7, 18, true)
-    expect([r2.body.data.changed, r3.body.data.changed]).toEqual([true, true])    // o dublê não "aprende" — cada marca é uma transação travante
-    expect(savedContract).toEqual([{ schema: 'setes_cliente', institutionId: 7, ids: [18] }, { schema: 'setes_cliente', institutionId: 7, ids: [18] }])
-  })
-
-  it('[CORRIGIDO — era LOW analisado → D-PV35] o liberado NÃO põe no contrato de um cliente telas do grupo Super (inclusive a própria delegável) → 400 INTERFACE_NOT_SELLABLE', async () => {
-    const r = await mark(SETES_USER, 7, IFACE)
-    expect([r.status, r.body.code]).toEqual([400, 'INTERFACE_NOT_SELLABLE'])
-    nothingWritten()
-    // [RESISTIU] o cadastro de privilégios do admin do cliente NÃO lista a tela delegável mesmo que ela estivesse no contrato dele
+describe('(5) leitura do cadastro de privilégios', () => {
+  it('[RESISTIU] o cadastro de privilégios do admin do cliente NÃO lista a tela delegável mesmo que ela estivesse no contrato dele', async () => {
     await request(app).get('/api/users/30/privileges').set('Authorization', OTHER_ADMIN)
     expect(userPrivilegesListParams?.[3]).toEqual(expect.arrayContaining(['users', 'establishment', 'institution-interfaces']))
-  })
-
-  it('[RESISTIU] D-PV35: revogar ESTRUTURAL pela porta delegada → 409 INTERFACE_STRUCTURAL_LOCKED; conceder pode', async () => {
-    linked.add('setes_cliente:7:42')
-    const r = await mark(SETES_USER, 7, 42, false)
-    expect([r.status, r.body.code]).toEqual([409, 'INTERFACE_STRUCTURAL_LOCKED'])
-    nothingWritten()
-    expect((await mark(SETES_USER, 7, 42, true)).body.data.changed).toBe(false)
   })
 })
 
@@ -492,9 +426,9 @@ describe('(6) institution alvo', () => {
     for (const s of schemaSql) expect(s).toMatch(/deleted = 'N'/)
   })
 
-  it('[RESISTIU] id negativo / não numérico → 400 INVALID_ID', async () => {
+  it('[RESISTIU] id negativo / não numérico → 400 INVALID_ID (no GET — a marca saiu no AUTH.E7.P2)', async () => {
     for (const id of ['-1', 'abc', '1;DROP', '1%27']) {
-      const r = await mark(SETES_USER, id, 9)
+      const r = await request(app).get(`/api/institution-interfaces/${id}`).set('Authorization', SETES_USER)
       expect([id, r.status]).toEqual([id, 400])
     }
     nothingWritten()
@@ -625,10 +559,10 @@ describe('(10) montagem', () => {
     }
   })
 
-  it('[RESISTIU] a tabela das rotas guardadas: só institution-interfaces é delegada, GET → 6 e a marca (PUT) → 2', () => {
+  it('[RESISTIU] a tabela das rotas guardadas: só institution-interfaces é delegada, e só a LEITURA (GET → 6; a marca saiu — AUTH.E7.P2)', () => {
     const delegated = listGatedRoutes().filter(r => r.delegatedSuper)
     expect([...new Set(delegated.map(r => r.moduleKey))]).toEqual(['institution-interfaces'])
-    expect(delegated.map(r => [r.method, r.path, r.privilegeId]).sort()).toEqual([['GET', '/', 6], ['GET', '/:id', 6], ['PUT', '/:id/interfaces/:interfaceId', 2]].sort())
+    expect(delegated.map(r => [r.method, r.path, r.privilegeId]).sort()).toEqual([['GET', '/', 6], ['GET', '/:id', 6]].sort())
   })
 })
 
@@ -636,15 +570,15 @@ describe('(10) montagem', () => {
 // RE-PROVA (2026-10-18, revista em 2026-10-21) — a barreira da conta (`assertAccountManageable` — D-PV12; a A-PV13 morreu, D-PV19)
 // =====================================================================================================================
 describe('(R2) barreira da conta — outras portas, vínculo adormecido, corrida', () => {
-  // D-PV48: a edição da conta NÃO leva senha (credencial existente — só o titular troca, pela recuperação)
-  const editBody = (email: string) => ({ nameCompany: 'U', nickTrade: 'U', email, active: 'S' })
+  // D-PV48: a edição da conta NÃO leva senha (credencial existente — só o titular troca, pela recuperação); AUTH.E7.P2: nem o "ativo"
+  const editBody = (email: string) => ({ nameCompany: 'U', nickTrade: 'U', email })
   const passwordWrites = () => userWrites.filter(w => /SET password/.test(w.sql))
 
   // ---- (a) outras rotas que escrevem a CONTA ----------------------------------------------------------------------------
   it('[RESISTIU] (a) criar usuário com o e-mail de login do Super → 409, nada gravado', async () => {
     for (const token of [SETES_ADMIN, OTHER_ADMIN]) {
       const r = await request(app).post('/api/users').set('Authorization', token)
-        .send({ nameCompany: 'X', nickTrade: 'X', email: SUPER_EMAIL, password: 'kq7#mv2x' /* Onda 3: mínimo 8 */, kind: 'admin' })
+        .send({ nameCompany: 'X', nickTrade: 'X', email: SUPER_EMAIL })
       expect(r.status).toBe(409)
     }
     expect(userWrites).toEqual([])
@@ -658,11 +592,11 @@ describe('(R2) barreira da conta — outras portas, vínculo adormecido, corrida
     expect(userWrites).toEqual([])
   })
 
-  it('[RESISTIU] (a) a conta própria (vínculo com o próprio estabelecimento, sem super) segue editável — controle; o ativo vai ao VÍNCULO, não à credencial', async () => {
+  it('[RESISTIU] (a) a conta própria (vínculo com o próprio estabelecimento, sem super) segue editável — controle; só a PESSOA (AUTH.E7.P2)', async () => {
     const r = await request(app).put('/api/users/32').set('Authorization', OTHER_ADMIN).send(editBody('u32@cliente.com'))
     expect(r.status).toBe(200)
     expect(passwordWrites()).toEqual([])                       // D-PV48: nenhuma porta do cadastro grava senha de credencial existente
-    expect(userWrites.filter(w => /tb_institution_has_user/.test(w.sql) && /SET active/.test(w.sql)).map(w => w.params)).toEqual([['S', 32, 7]])
+    expect(userWrites.filter(w => /tb_institution_has_user/.test(w.sql))).toEqual([])           // o vínculo é da auth-api
     expect(userWrites.filter(w => /UPDATE setes_central\.tb_user\b/.test(w.sql) && /active/.test(w.sql))).toEqual([])
   })
 
@@ -685,13 +619,14 @@ describe('(R2) barreira da conta — outras portas, vínculo adormecido, corrida
   })
 
   // ---- (b) desvincular o super / usuário multi-institution ------------------------------------------------------------
-  it('[RESISTIU] (b) admin não mexe nos VÍNCULOS de ninguém (nem do Super, nem de multi-institution, nem os próprios)', async () => {
+  it('[RESISTIU — a porta saiu] (b) ninguém mexe nos VÍNCULOS pelo setes-api: o PUT …/institutions é 404 (o vínculo é da auth-api — AUTH.E7.P2)', async () => {
     LINKS[5] = [1, 7]
     try {
-      for (const [token, uid] of [[SETES_ADMIN, 1], [SETES_ADMIN, 2], [OTHER_ADMIN, 5], [SETES_ADMIN, 5]] as const) {
+      for (const [token, uid] of [[SETES_ADMIN, 1], [SETES_ADMIN, 2], [OTHER_ADMIN, 5], [SETES_ADMIN, 5], [SUPER, 5]] as const) {
         const r = await request(app).put(`/api/users/${uid}/institutions`).set('Authorization', token).send({ links: [] })
-        expect([uid, r.status]).toEqual([uid, 403])
+        expect([uid, r.status]).toEqual([uid, 404])
       }
+      expect(userWrites).toEqual([])
     } finally { delete LINKS[5] }
   })
 
@@ -706,11 +641,11 @@ describe('(R2) barreira da conta — outras portas, vínculo adormecido, corrida
     } finally { delete LINKS[5] }
   })
 
-  it('[RESISTIU] (b) cadastro de privilégios: o admin não revoga a liberação do usuário multi-institution pela outra porta', async () => {
+  it('[RESISTIU — a porta saiu] (b) cadastro de privilégios: a liberação do usuário multi-institution não se revoga pelo setes-api (404)', async () => {
     LINKS[5] = [1, 7]
     try {
       const r = await request(app).put('/api/users/5/privileges/41').set('Authorization', SETES_ADMIN).send({ privilegeIds: [] })
-      expect([r.status, r.body.code]).toEqual([403, 'SUPER_DELEGATION_SUPER_ONLY'])
+      expect(r.status).toBe(404)
       expect(privilegeWrites).toEqual([])
     } finally { delete LINKS[5] }
   })

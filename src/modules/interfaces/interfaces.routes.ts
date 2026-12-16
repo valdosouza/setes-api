@@ -69,53 +69,6 @@ router.get('/search-criteria', controller.searchCriteria)
  */
 router.get('/:id', controller.getById)
 
-/**
- * @swagger
- * /api/interfaces:
- *   post:
- *     summary: Cria uma interface (id gerado MAX+1 no backend) e grava os privilégios
- *     tags: [Interfaces]
- *     responses:
- *       400: { description: 'i18nKey fora da forma da rota (D-PV42 — chave técnica em inglês; começa por letra; minúsculas, dígitos e hífen)' }
- *       409:
- *         description: >-
- *           D-PV15 (Q-PV17): a mudança recriaria o C1 — INTERFACE_KEY_IN_USE (chave repetida em outra interface viva) ou
- *           CATALOG_PAIR_IN_USE (a tela nasce sem o VISUALIZAR — toda tela, inclusive do grupo Super, D-GE19);
- *           INTERFACE_KEY_RETIRED (D-PV63/A-PV28 — a chave é de uma interface EXCLUÍDA, nomeada pelo id: a tela não a revive nem a
- *           reaproveita; a volta é por entrega); fields[] nomeia cada consumidor. A chave repetida numa corrida (UNIQUE do script 77)
- *           também responde INTERFACE_KEY_IN_USE
- */
-router.post('/', controller.create)
-
-/**
- * @swagger
- * /api/interfaces/{id}:
- *   put:
- *     summary: Atualiza uma interface (o id nunca muda) e sincroniza os privilégios
- *     tags: [Interfaces]
- *     responses:
- *       400: { description: 'i18nKey fora da forma da rota (D-PV42)' }
- *       409:
- *         description: >-
- *           D-PV15 (Q-PV17) + D-PV42 (Q-PV50): INTERFACE_KEY_IN_USE — a i18nKey de interface existente NÃO se renomeia (identificador
- *           técnico — mudar é código + seed), tela do cliente que o código usa não vira recurso nem vai ao grupo Super, ou chave
- *           repetida em outra interface viva; CATALOG_PAIR_IN_USE — sairia do catálogo um par que o código opera (guarda por roteador,
- *           lista à mão — D-PV14), o VISUALIZAR de uma tela, o CONFIGURAR de interface com config/campo (D-PV25) ou um par reservado
- *           (D-PV51), inclusive pelo PUT sem privilegeIds; INTERFACE_KEY_RETIRED (D-PV63/A-PV28) — a 1ª chave dada a uma interface
- *           sem chave é a de uma EXCLUÍDA; fields[] nomeia cada consumidor. A corrida no UNIQUE do script 77 responde INTERFACE_KEY_IN_USE
- */
-router.put('/:id', controller.update)
-
-/**
- * @swagger
- * /api/interfaces/{id}:
- *   delete:
- *     summary: Exclui logicamente uma interface (deleted='S')
- *     tags: [Interfaces]
- *     responses:
- *       409: { description: 'D-PV15/D-PV42: INTERFACE_KEY_IN_USE — interface cuja chave o código usa (rota do app, config/campo, par operado ou reservado) não pode ser excluída' }
- */
-router.delete('/:id', controller.remove)
 
 // ---------------------------------------------------------------------
 // Catálogo de CONFIGURAÇÕES da interface (Framework de Configurações,

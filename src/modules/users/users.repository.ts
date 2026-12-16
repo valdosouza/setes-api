@@ -1,30 +1,20 @@
-import { PoolConnection } from 'mysql2/promise'
 import pool from '@shared/db/connection'
-import { withDeadlockRetry } from '@shared/db/deadlock-retry'
 import { ListQuery, PagedRows, SearchCriterion, escapeLike } from '@shared/list'
 import { USER_KINDS } from './users.dto'
 import { updateEntity } from '@shared/entity/entity.repository'
 import {
-  UserListRow, InstitutionLookupRow, UserRow, UserInput, UserInstitutionGrant, UserInstitutionLink,
+  UserListRow, InstitutionLookupRow, UserRow, UserInput, UserInstitutionGrant,
   UserInterfacePrivileges, UserPrivilegeGrant,
 } from './users.interface'
 
 // Peça centralizada em @shared/db/schema (2026-08-04).
 import { assertSchema } from '@shared/db/schema'
-import { HttpError } from '@shared/errors/http-error'
-import { passwordSetAt, PASSWORD_AUTHOR_ADMIN } from '@shared/auth/password'
-import { ErrorCodes } from '@shared/errors/error-codes'
 // Nascimento da credencial promovido a @shared/user em 2026-08-15 (A2 — o
 // onboarding do Estabelecimento também cria usuário). O módulo REEXPORTA
 // para manter estável o contrato do cadastro (service e testes).
-import { LOGIN_GROUP_ID, syncLoginEmail, findLoginEmailOwner, insertUserCascade } from '@shared/user'
-import {
-  pendingInviteSql, INVITE_STATE_SQL, LinkInviteState, inviteToInstitution, findInviteNoticeData,
-} from '@shared/user/invite'
-// CONV.E2.P4: a gravação do convite e a leitura do aviso foram promovidas a @shared/user (o onboarding do estabelecimento também convida —
-// módulo não importa módulo); o cadastro as REEXPORTA para manter o contrato (service e testes).
-export { inviteToInstitution, findInviteNoticeData }
-export type { LinkInviteState, InviteOutcome } from '@shared/user/invite'
+import { LOGIN_GROUP_ID, findLoginEmailOwner, insertUserCascade } from '@shared/user'
+import { pendingInviteSql, INVITE_STATE_SQL, LinkInviteState } from '@shared/user/invite'
+export type { LinkInviteState } from '@shared/user/invite'
 
 export { findLoginEmailOwner, insertUserCascade }
 
@@ -212,41 +202,17 @@ export async function getUser(id: number, institutionId: number | null = null): 
 
 
 /**
- * PUT: [passwordHash] = a 1ª senha de uma conta SEM credencial (A-PV23 — usuário vindo do setes-sync); null mantém. D-PV48: a gravação é
- * CONDICIONAL (`password IS NULL`) — duas edições simultâneas não definem duas vezes; quem chega depois recebe 409 e a transação volta. D-PV19 (D-UC1/D-UC2): o e-mail de login NÃO se regrava (o
- * service já recusou qualquer troca — a credencial é do titular) e "ativo" é o VÍNCULO com [linkInstitutionId] (null = não mexe);
- * `tb_user.active` (a credencial) fica como está. Inativar o vínculo vale NA HORA (D-UC9 — o veredito lê a view viva, sem cache: D-AU8).
+ * PUT da PESSOA (setes-api:AUTH.E7.P2 — D-AU25): só o nome. D-PV19 (D-UC1/D-UC2): o e-mail de login NÃO se regrava (o service já recusou
+ * qualquer troca); a 1ª senha (A-PV23) e o "ativo" do vínculo são da auth-api.
  */
-export async function updateUserCascade(
-  id: number, input: UserInput, passwordHash: string | null, linkInstitutionId: number | null = null
-): Promise<void> {
+export async function updateUserCascade(id: number, input: UserInput): Promise<void> {
   const conn = await pool.getConnection()
   try {
     await conn.beginTransaction()
     await updateEntity(conn, id, {
       nameCompany: input.nameCompany, nickTrade: input.nickTrade,
     })
-    if (passwordHash !== null) {
-      const [res] = await conn.query<any>(
-        `UPDATE setes_central.tb_user SET password = ?, password_set_at = ?, password_author_role = '${PASSWORD_AUTHOR_ADMIN}', updated_at = NOW()
-          WHERE id = ? AND (password IS NULL OR password = '')`,
-        [passwordHash, passwordSetAt(), id]
-      )
-      if (Number(res?.affectedRows ?? 0) !== 1) {
-        throw new HttpError(409, 'A credencial deste usuário já existe — só o titular troca a senha, pela recuperação',
-          [{ field: 'password', message: 'Senha definida só na criação da credencial (D-PV48)' }], ErrorCodes.PASSWORD_OWNER_ONLY)
-      }
-    } else {
-      await conn.query(`UPDATE setes_central.tb_user SET updated_at = NOW() WHERE id = ?`, [id])
-    }
-    if (input.active !== undefined && linkInstitutionId !== null) {
-      await conn.query(
-        `UPDATE setes_central.tb_institution_has_user
-            SET active = ?, updated_at = NOW()
-          WHERE tb_user_id = ? AND tb_institution_id = ? AND deleted = 'N'`,
-        [input.active, id, linkInstitutionId]
-      )
-    }
+    await conn.query(`UPDATE setes_central.tb_user SET updated_at = NOW() WHERE id = ?`, [id])
     await conn.commit()
   } catch (err) {
     await conn.rollback()
@@ -406,194 +372,4 @@ export async function listDelegableSuperPrivileges(
     [userId, institutionId, keys]
   )
   return groupByInterface(rows)
-}
-
-/**
- * Interface do catálogo central PELO ID, viva ou excluída (null = o id não existe). Gate socrático da D-PV11: com o filtro
- * `deleted = 'N'` aqui, soft-deletar a tela delegável (o gesto natural do Super para "desligar a delegação") fazia a trava do
- * service ser pulada — o service decide com a chave E o estado.
- */
-export async function findInterfaceKey(interfaceId: number): Promise<{ key: string | null; deleted: boolean } | null> {
-  const [rows] = await pool.query<any[]>(
-    `SELECT i18n_key AS i18nKey, deleted FROM setes_central.tb_interface WHERE id = ? LIMIT 1`,
-    [interfaceId]
-  )
-  return rows[0] ? { key: rows[0].i18nKey ?? null, deleted: rows[0].deleted === 'S' } : null
-}
-
-/** Ids dos privilégios definidos no catálogo para a interface (validação). */
-export async function listInterfaceCatalogPrivilegeIds(
-  interfaceId: number
-): Promise<number[]> {
-  const [rows] = await pool.query<any[]>(
-    `SELECT tb_privilege_id AS id
-     FROM setes_central.tb_interface_has_privilege
-     WHERE tb_interface_id = ? AND active = 'S' AND deleted = 'N'`,
-    [interfaceId]
-  )
-  return rows.map(r => Number(r.id))
-}
-
-/** Sincroniza a concessão de UMA interface NUM estabelecimento (D-GE3): concede a lista, revoga (soft) o resto — só daquela institution. */
-export async function setUserPrivileges(
-  schemaName: string, institutionId: number, userId: number, interfaceId: number, privilegeIds: number[]
-): Promise<void> {
-  const s = assertSchema(schemaName)
-  const conn = await pool.getConnection()
-  try {
-    await conn.beginTransaction()
-
-    if (privilegeIds.length > 0) {
-      await conn.query(
-        `INSERT INTO \`${s}\`.tb_user_has_privilege
-           (tb_user_id, tb_institution_id, tb_interface_id, tb_privilege_id, active, created_at, updated_at, deleted)
-         VALUES ${privilegeIds.map(() => "(?, ?, ?, ?, 'S', NOW(), NOW(), 'N')").join(', ')}
-         ON DUPLICATE KEY UPDATE active = 'S', deleted = 'N', updated_at = NOW()`,
-        privilegeIds.flatMap(privilegeId => [userId, institutionId, interfaceId, privilegeId])
-      )
-      await conn.query(
-        `UPDATE \`${s}\`.tb_user_has_privilege
-         SET active = 'N', updated_at = NOW()
-         WHERE tb_user_id = ? AND tb_institution_id = ? AND tb_interface_id = ? AND tb_privilege_id NOT IN (?)`,
-        [userId, institutionId, interfaceId, privilegeIds]
-      )
-    } else {
-      await conn.query(
-        `UPDATE \`${s}\`.tb_user_has_privilege
-         SET active = 'N', updated_at = NOW()
-         WHERE tb_user_id = ? AND tb_institution_id = ? AND tb_interface_id = ?`,
-        [userId, institutionId, interfaceId]
-      )
-    }
-
-    await conn.commit()
-  } catch (err) {
-    await conn.rollback()
-    throw err
-  } finally {
-    conn.release()
-  }
-}
-
-/**
- * Sincroniza vínculos (ferramenta do Super para a credencial inteira): concede a lista (com kind), revoga (soft) as demais.
- * D-UC16 (CONV.E2.P2): o vínculo NOVO de uma credencial que já existe nasce CONVITE pendente (inativo, Super como convidante) e só
- * vale depois do login do titular — nunca ativo direto. Por par, com as linhas do usuário travadas:
- *   na lista, sem vínculo                         → convite pendente
- *   na lista, convite pendente                    → só o perfil muda (continua pendente — o CHECK recusa ativá-lo, A-UC8)
- *   na lista, convite retirado ou excluído nunca aceito → convite renovado (D-UC15)
- *   na lista, aceito ou sem convite (anterior/sync) → como antes: perfil, ativo (consentimento já dado — A-UC8)
- *   fora da lista, convite pendente               → RETIRADO (senão o login do titular o aceitaria depois)
- *   fora da lista, os demais                      → inativo, como antes
- * Devolve os estabelecimentos que receberam convite NOVO ou renovado (o aviso por e-mail sai depois do commit).
- */
-export async function setInstitutionLinks(
-  userId: number, links: UserInstitutionLink[], inviterId: number | null
-): Promise<number[]> {
-  // gate socrático do P6 (LOW): o FOR UPDATE nos vínculos + o INSERT (trava S da FK em tb_user) cruza com o login (X em tb_user, UPDATE
-  // nos vínculos) — o deadlock possível é refeito inteiro, como no login
-  return withDeadlockRetry('users/institutions', { userId }, 3, () => setInstitutionLinksTx(userId, links, inviterId))
-}
-
-async function setInstitutionLinksTx(
-  userId: number, links: UserInstitutionLink[], inviterId: number | null
-): Promise<number[]> {
-  const conn = await pool.getConnection()
-  try {
-    await conn.beginTransaction()
-    const [rows] = await conn.query<any[]>(
-      `SELECT tb_institution_id AS institutionId, deleted, ${INVITE_STATE_SQL('')} AS invite
-         FROM setes_central.tb_institution_has_user
-        WHERE tb_user_id = ?
-        FOR UPDATE`,
-      [userId]
-    )
-    const current = new Map<number, { deleted: boolean; invite: LinkInviteState }>(
-      rows.map((r: any) => [Number(r.institutionId), { deleted: r.deleted === 'S', invite: (r.invite ?? null) as LinkInviteState }]))
-    const invited: number[] = []
-
-    for (const l of links) {
-      const row = current.get(l.institutionId)
-      if (!row) {
-        await conn.query(
-          `INSERT INTO setes_central.tb_institution_has_user
-             (tb_institution_id, tb_user_id, kind, active, created_at, updated_at, deleted, tb_user_inviter_id, invited_at)
-           VALUES (?, ?, ?, 'N', NOW(), NOW(), 'N', ?, NOW())`,
-          [l.institutionId, userId, l.kind, inviterId]
-        )
-        invited.push(l.institutionId)
-      } else if (row.invite === 'pending' && !row.deleted) {
-        await conn.query(
-          `UPDATE setes_central.tb_institution_has_user SET kind = ?, updated_at = NOW()
-            WHERE tb_institution_id = ? AND tb_user_id = ?`,
-          [l.kind, l.institutionId, userId]
-        )
-      } else if (row.invite === 'withdrawn' || (row.deleted && row.invite !== 'accepted')) {
-        await conn.query(
-          `UPDATE setes_central.tb_institution_has_user
-              SET kind = ?, active = 'N', deleted = 'N', tb_user_inviter_id = ?, invited_at = NOW(),
-                  accepted_at = NULL, invite_withdrawn_at = NULL, updated_at = NOW()
-            WHERE tb_institution_id = ? AND tb_user_id = ?`,
-          [l.kind, inviterId, l.institutionId, userId]
-        )
-        invited.push(l.institutionId)
-      } else {
-        await conn.query(
-          `UPDATE setes_central.tb_institution_has_user SET kind = ?, active = 'S', deleted = 'N', updated_at = NOW()
-            WHERE tb_institution_id = ? AND tb_user_id = ?`,
-          [l.kind, l.institutionId, userId]
-        )
-      }
-    }
-
-    const kept = new Set(links.map(l => l.institutionId))
-    for (const [institutionId, row] of current) {
-      if (kept.has(institutionId)) continue
-      if (row.invite === 'pending' && !row.deleted) {
-        await conn.query(
-          `UPDATE setes_central.tb_institution_has_user SET invite_withdrawn_at = NOW(), updated_at = NOW()
-            WHERE tb_institution_id = ? AND tb_user_id = ?`,
-          [institutionId, userId]
-        )
-      } else {
-        await conn.query(
-          `UPDATE setes_central.tb_institution_has_user SET active = 'N', updated_at = NOW()
-            WHERE tb_institution_id = ? AND tb_user_id = ?`,
-          [institutionId, userId]
-        )
-      }
-    }
-
-    await conn.commit()
-    return invited
-  } catch (err) {
-    await conn.rollback()
-    throw err
-  } finally {
-    conn.release()
-  }
-}
-
-// ---------------------------------------------------------------------
-// CONVITE no vínculo (setes-api:CONV.E2.P2 — D-UC4, D-UC12, D-UC14, D-UC15, D-UC16; script central 75).
-// O estado é derivado das colunas (`@shared/user/invite`); o banco recusa convite pendente ativo (CHECK — A-UC8).
-// ---------------------------------------------------------------------
-
-
-/**
- * Retira o convite AINDA NÃO ACEITO do par (D-UC15): grava `invite_withdrawn_at` só se o convite está pendente; senão 409
- * INVITE_NOT_PENDING. O vínculo continua inativo e o login do titular não o aceita mais.
- */
-export async function withdrawInvite(userId: number, institutionId: number): Promise<void> {
-  const [res] = await pool.query<any>(
-    `UPDATE setes_central.tb_institution_has_user
-        SET invite_withdrawn_at = NOW(), updated_at = NOW()
-      WHERE tb_institution_id = ? AND tb_user_id = ? AND deleted = 'N'
-        AND ${pendingInviteSql()}`,
-    [institutionId, userId]
-  )
-  if (Number(res?.affectedRows ?? 0) !== 1) {
-    throw new HttpError(409, 'Não há convite aguardando aceite deste usuário neste estabelecimento', [],
-      ErrorCodes.INVITE_NOT_PENDING)
-  }
 }

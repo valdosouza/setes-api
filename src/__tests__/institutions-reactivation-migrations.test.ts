@@ -26,12 +26,14 @@ describe('editInstitution — a volta a ATIVO provisiona o schema', () => {
     mockExists.mockResolvedValue(true)
     mockUpdate.mockResolvedValue({ sourceKindChanged: false, defaultCategories: null })   // a cascata devolve o desfecho (D-PR73 — frente merchandise)
     mockMigrations.mockResolvedValue(undefined)
+    // AUTH.E7.P2: a passagem N → S confere antes o vínculo admin (ativo ou convite pendente — onboarding.test.ts); aqui ele existe
+    ;(repo.institutionHasAdmin as jest.Mock).mockResolvedValue(true)
   })
 
   it("N → S: roda as migrations do schema ANTES de gravar", async () => {
     mockActivation.mockResolvedValue({ schemaName: 'setes_cliente', active: 'N' })
     await editInstitution(7, { ...base, active: 'S' }, 1)
-    expect(mockMigrations).toHaveBeenCalledWith('setes_cliente')
+    expect(mockMigrations).toHaveBeenCalledWith('setes_cliente', { grantApp: true })   // AUTH.E7.P2.T3: o mesmo provisionamento
     expect(mockMigrations.mock.invocationCallOrder[0]).toBeLessThan(mockUpdate.mock.invocationCallOrder[0])
     expect(mockUpdate).toHaveBeenCalledWith(7, { ...base, active: 'S' }, 1)
   })

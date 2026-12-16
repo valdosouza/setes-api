@@ -6,15 +6,22 @@
 // conjunto `consumedPrivileges()` (`src/shared/auth/privilege-catalog.ts`), que o boot e o teste ao vivo conferem contra o registro do
 // banco nos DOIS sentidos. Origem: o C1 — a rota do "trocar a cobrança" exigia ALTERAR em `settlements`, o catálogo não tinha o par e o
 // botão sumiu até para o admin, sem nenhum gate perceber. O PREDICADO (as varreduras e as sondas) mora em `src/test-setup/privilege-fence.ts`.
+// setes-api:AUTH.E7.P2.T7 (D-AU38, D-AU41): o conjunto operado é a DECLARAÇÃO do pacote da auth-api (`auth-api/registry-declaration.json`)
+// — a cerca confere o código (a tabela do roteador, as primitivas, a nfse-api e o app) contra ela nos dois sentidos, com os consumidores
+// exatos; a conferência pura mora em `src/test-setup/registry-declaration-fence.ts` (o `nfe` é da cerca da auth-api, que lê a nfe-api).
 import fs from 'fs'
 import path from 'path'
 import router from '../gateway/router'
 import { listGatedRoutes, listGatedModules } from '../shared/auth/module-privilege-gate'
 import {
   CONSUMED_PRIVILEGES, RESERVED_PRIVILEGES, PRIVILEGE_ID, ORDER_BRANCH_INTERFACES, CONFIGURE_RULE_KEYS, INTERFACE_KEY_PATTERN,
-  pairKey, PrivilegeConsumer, consumedPrivileges, routerConsumedPrivileges, absentMarkHolds, privilegeNameById,
+  ConsumedPrivilege, consumedPrivileges,
 } from '../shared/auth/privilege-catalog'
 import { APP_INTERFACE_ROUTE_KEYS } from '../shared/auth/app-interface-routes'
+import { REGISTRY_DECLARATION } from '../shared/auth/registry-declaration'
+import {
+  routerPairs, routesOutsideVocabulary, declarationFormProblems, declarationProblems, DeclarationShape,
+} from '../test-setup/registry-declaration-fence'
 import { PRIVILEGE_NAME_BY_ID, PRIVILEGE_NAMES } from '../shared/access'
 import { CATALOG_PAIRS_SQL, SCREEN_INTERFACES_SQL, CONFIGURABLE_INTERFACES_SQL } from '../shared/auth/assert-privilege-catalog'
 import {
@@ -64,7 +71,7 @@ const IMPL_NON_PRIVILEGE: Record<string, Record<string, string>> = {
     reachableKeys: 'ALCANCE/licença (sem verbo)',
     accessRows: 'o MENU: devolve TUDO o que o usuário pode (leitor registrado em GRANT_READERS — VISUALIZAR dá o item, REGRA do menu)',
     assertAccessViews: 'boot: as views existem e os literais batem (sem verbo)',
-    assertAccessSchemaViews: 'boot: as views POR SCHEMA (migrations 075 e 076) existem em cada institution ativa (sem verbo)',
+    assertAccessSchemaViews: 'boot: as views POR SCHEMA (o texto da auth-api, pelo runner — AUTH.E7.P2.T6) existem em cada institution ativa (sem verbo)',
     GRANT_BY_INSTITUTION: 'boot: a linha da D-GE3 (concessão pela institution) na definição da vw_user_access (sem verbo)',
     INTERFACE_KEY_FORM: 'a forma canônica da chave (D-PV42) — a da biblioteca, usada pelo catálogo como INTERFACE_KEY_PATTERN (sem verbo)',
   },
@@ -103,15 +110,7 @@ const ALLOWED_LOOSE: Record<string, string> = {
   "src/modules/bank-slips/bank-slips.reapply-policy.ts: return kind === 'R' ? PRIVILEGE_ALTERAR : PRIVILEGE_CANCELAR ×2":
     'o mapa voz → privilégio do EFEITO do reaplicar (D-PV27): a primitiva REGISTRADA `reapplyVerdictFor` declara os dois (fixed ' +
     'ALTERAR/CANCELAR) — trocar o mapa exige trocar o registro',
-  'src/modules/users/users.service.ts: if (ids.length > 0 && !ids.includes(PRIVILEGE_VISUALIZAR) && catalog.has(PRIVILEGE_VISUALIZAR)) ids.push(PRIVILEGE_VISUALIZAR) ×3':
-    'regra da CONCESSÃO (D-PV58): todo verbo escolhido leva o VISUALIZAR da mesma interface — escreve a concessão, não decide ato',
-  "src/modules/interfaces/interfaces.repository.ts: `SELECT 1 FROM setes_central.tb_privilege WHERE id = ? AND deleted = 'N' AND BINARY description = 'CONFIGURAR'`, [PRIVILEGE_CONFIGURAR])":
-    'escritor do CATÁLOGO (D-PV25 regra 5, gate socrático da costura A1): a config que o Super grava leva o par CONFIGURAR da ' +
-    'interface na MESMA transação — confere o verbo vivo; escreve o registro, não decide ato',
-  'src/modules/interfaces/interfaces.repository.ts: [interfaceId, PRIVILEGE_CONFIGURAR])':
-    'escritor do CATÁLOGO (D-PV25 regra 5): o INSERT/revive do par (interface × CONFIGURAR) junto da config — não decide ato',
-  'src/modules/interfaces/interfaces.repository.ts: [interfaceId, PRIVILEGE_CONFIGURAR, interfaceId, interfaceId])':
-    'escritor do CATÁLOGO (D-PV65): a ÚLTIMA config excluída retira o par (interface × CONFIGURAR) na mesma transação — não decide ato',
+  // setes-api:AUTH.E7.P2 (D-AU25): a regra da CONCESSÃO da D-PV58 (todo verbo leva o VISUALIZAR) saiu com a escrita da concessão.
 }
 
 /**
@@ -119,8 +118,8 @@ const ALLOWED_LOOSE: Record<string, string> = {
  * direto não entra aqui: o veredito é a view (`@shared/access` — costura A1); o menu também lê por ela (não lê mais a concessão).
  */
 const ALLOWED_GRANT_SQL: Record<string, { count: number; reason: string }> = {
-  'src/modules/users/users.repository.ts': { count: 5, reason:
-    'cadastro de privilégios do usuário: lista e grava a concessão (D-PV57…D-PV60), não decide ato nenhum' },
+  'src/modules/users/users.repository.ts': { count: 2, reason:
+    'cadastro de privilégios do usuário: LISTA a concessão (D-PV57…D-PV60), não decide ato nenhum — a escrita saiu (AUTH.E7.P2, D-AU25)' },
 }
 
 /**
@@ -135,13 +134,13 @@ const GRANT_READERS: Record<string, Record<string, string>> = {
   listUserPrivileges: {
     'src/modules/users/users.repository.ts': 'declaração', 'src/modules/users/users.service.ts': 'tela de privilégios do usuário',
   },
-  listInterfaceCatalogPrivilegeIds: {
-    'src/modules/users/users.repository.ts': 'declaração', 'src/modules/users/users.service.ts': 'recusa conceder fora do catálogo',
-  },
+  // listInterfaceCatalogPrivilegeIds (recusa conceder fora do catálogo) saiu com a escrita da concessão (AUTH.E7.P2, D-AU25)
 }
 
 const CRUD_FILE = 'apps/web/lib/app/shared/session/crud_privileges.dart'
 const GEAR_FILE = 'apps/web/lib/app/shared/register/register_config_button.dart'
+/** O site da engrenagem — o único que pergunta o CONFIGURAR DERIVADO (D-AU39). */
+const GEAR_SITE = `${GEAR_FILE}: can('CONFIGURAR')`
 const PANEL_CONFIGS = 'painel de configurações: só a lista da fábrica, sem "Novo" (onNew nulo) nem ficha — o salvar do valor é CONFIGURAR ' +
   'na tela-alvo (D-PV25/D-PV26: o ALTERAR dos painéis saiu do catálogo)'
 const PANEL_FIELDS = 'painel de campos: só a lista da fábrica, sem "Novo" (onNew nulo) nem ficha — o salvar do campo é CONFIGURAR na ' +
@@ -177,14 +176,14 @@ const APP_SHARED_CONSUMERS: Record<string, SharedConsumerEntry> = {
       users: 'a ficha de Usuários não exclui (onDelete nulo — D-PV19: a credencial nunca é excluída, só inativada no vínculo)',
     },
   },
-  [`${GEAR_FILE}: can('CONFIGURAR')`]: {
-    reason: 'engrenagem da tela (RegisterConfigButton): aparece só com configs no catálogo e CONFIGURAR na tela atual — D-PV25',
+  [GEAR_SITE]: {
+    reason: 'engrenagem da tela (RegisterConfigButton): aparece só com configs no catálogo e CONFIGURAR na tela atual — par DERIVADO (D-AU39)',
     exclude: {
       'interface-configs': 'o painel não monta a engrenagem (RegisterSearchPage sem configModuleKey) — ele É o painel; o CONFIGURAR dele ' +
-        'vem da REGRA (tem config no catálogo)',
-      'interface-fields': 'o painel não monta a engrenagem (RegisterSearchPage sem configModuleKey) — o CONFIGURAR dele vem da REGRA',
+        'é derivado de ter config (D-AU29)',
+      'interface-fields': 'o painel não monta a engrenagem (RegisterSearchPage sem configModuleKey) — o CONFIGURAR dele é derivado (D-AU29)',
       cashier: 'o Caixa monta a engrenagem, mas não tem config nem campo no catálogo: o botão nunca aparece (só com configs) — sem ' +
-        'par na REGRA do CONFIGURAR (se ganhar config, a REGRA o exige)',
+        'par derivado (D-AU29; se ganhar config, a vw_interface_privilege o dá)',
     },
   },
 }
@@ -211,7 +210,14 @@ function scanAll(): { pairs: FoundPair[]; api: FenceScan; nfse: FenceScan; app: 
   return { pairs: [...api.pairs, ...nfse.pairs, ...app.pairs, ...sharedPairs], api, nfse, app }
 }
 
-describe('D-PV9/D-PV14 — cerca: todo par operado pelo código está no conjunto (lista à mão ∪ tabela do roteador)', () => {
+const scan = NFSE && APP ? scanAll() : null
+/** O código inteiro que esta cerca lê: as varreduras (setes-api, nfse-api, app) ∪ a tabela da guarda por roteador (D-PV14). */
+const codePairs = (): FoundPair[] => [...scan!.pairs, ...routerPairs(listGatedRoutes())]
+const appRouteKeys = (): string[] => [...appModuleInterfaces(fs.readFileSync(path.join(APP!, APP_ROUTES_FILE), 'utf8')).values()]
+const problemsOf = (decl: DeclarationShape, ...kinds: string[]): string[] =>
+  declarationProblems(codePairs(), decl, appRouteKeys(), GEAR_SITE).filter(p => kinds.includes(p.kind)).map(p => `${p.kind}: ${p.detail}`)
+
+describe('D-PV9/D-PV14/D-AU38 — cerca: o código e a declaração da auth-api são IGUAIS (par a par, com os consumidores)', () => {
   it('os repositórios irmãos foram achados (cerca que pula não cerca — defina NFSE_API_DIR / SETES_APP_DIR / SQL_DIR) e o núcleo é o pacote instalado', () => {
     expect({ nfse: NFSE !== null, app: APP !== null, core: fs.existsSync(path.join(CORE, 'dist', 'erp', 'facts.d.ts')), sql: SQL !== null })
       .toEqual({ nfse: true, app: true, core: true, sql: true })
@@ -222,44 +228,40 @@ describe('D-PV9/D-PV14 — cerca: todo par operado pelo código está no conjunt
     expect(ROUTER_ACT_FILES.filter(f => !fs.existsSync(path.join(ROOT, f)))).toEqual([])
   })
 
-  const scan = NFSE && APP ? scanAll() : null
-  const listed = new Map(CONSUMED_PRIVILEGES.map(c => [pairKey(c.interface, PRIVILEGE_ID[c.privilege]), c]))
-
   it('nenhum consumo ilegível (guarda dinâmica, nome trocado, can fora do CurrentInterface…)', () => {
     expect([...scan!.api.unresolved, ...scan!.nfse.unresolved, ...scan!.app.unresolved]).toEqual([])
   })
 
-  it('todo par consumido FORA do roteador está na lista à mão (par novo: entra na lista E no seed por i18n_key, antes do app)', () => {
-    const out = scan!.pairs.filter(p => !listed.has(pairKey(p.interface, PRIVILEGE_ID[p.privilege])))
-      .map(p => `${p.interface} × ${p.privilege} ← ${p.consumer} ${p.site}`)
-    expect([...new Set(out)]).toEqual([])
+  it('as listas do setes-api SÃO a declaração do pacote (nenhuma cópia própria) e a declaração tem a forma (D-AU38, D-AU39)', () => {
+    expect(CONSUMED_PRIVILEGES).toBe(REGISTRY_DECLARATION.consumed)
+    expect(RESERVED_PRIVILEGES).toBe(REGISTRY_DECLARATION.reserved)
+    expect(APP_INTERFACE_ROUTE_KEYS).toBe(REGISTRY_DECLARATION.appRouteKeys)
+    expect(consumedPrivileges()).toEqual(CONSUMED_PRIVILEGES.map(c => ({ ...c, consumers: [...c.consumers] })))
+    expect(CONSUMED_PRIVILEGES.length).toBeGreaterThan(0)
+    expect(APP_INTERFACE_ROUTE_KEYS.length).toBeGreaterThan(0)
+    expect(declarationFormProblems(REGISTRY_DECLARATION)).toEqual([])
   })
 
-  it('a lista à mão não apodrece: cada entrada tem EXATAMENTE os consumidores (fora o roteador) que o código mostra', () => {
-    const found = new Map<string, Set<PrivilegeConsumer>>()
-    for (const p of scan!.pairs) {
-      const k = pairKey(p.interface, PRIVILEGE_ID[p.privilege])
-      if (!found.has(k)) found.set(k, new Set())
-      found.get(k)!.add(p.consumer)
-    }
-    const wrong = CONSUMED_PRIVILEGES
-      .map(c => ({ c, got: [...(found.get(pairKey(c.interface, PRIVILEGE_ID[c.privilege])) ?? [])].sort() }))
-      .filter(({ c, got }) => got.join(',') !== [...c.consumers].sort().join(','))
-      .map(({ c, got }) => `${c.interface} × ${c.privilege}: lista diz [${[...c.consumers].sort()}], código mostra [${got}]`)
-    expect(wrong).toEqual([])
+  it('a tabela do roteador só usa verbos do vocabulário e tem pares (D-PV14)', () => {
+    expect(routesOutsideVocabulary(listGatedRoutes())).toEqual([])
+    expect(routerPairs(listGatedRoutes()).length).toBeGreaterThan(0)
   })
 
-  it('a tabela do roteador só usa verbos do vocabulário e entra INTEIRA no conjunto operado, com o consumidor api (D-PV14)', () => {
-    expect(listGatedRoutes().filter(r => r.privilegeId !== null && privilegeNameById(r.privilegeId) === null)
-      .map(r => `${r.moduleKey} ${r.method} ${r.path} → ${r.privilegeId}`)).toEqual([])
-    const fused = new Map(consumedPrivileges().map(c => [pairKey(c.interface, PRIVILEGE_ID[c.privilege]), c]))
-    const router = routerConsumedPrivileges()
-    expect(router.length).toBeGreaterThan(0)
-    expect(router.filter(r => !fused.get(pairKey(r.interface, PRIVILEGE_ID[r.privilege]))?.consumers.includes('api'))
-      .map(r => `${r.interface} × ${r.privilege}`)).toEqual([])
-    // a fusão não inventa nem perde par: lista à mão ∪ roteador, um por par
-    const union = new Set([...CONSUMED_PRIVILEGES, ...router].map(c => pairKey(c.interface, PRIVILEGE_ID[c.privilege])))
-    expect([...fused.keys()].sort()).toEqual([...union].sort())
+  it('todo par OPERADO pelo código (roteador, primitivas, nfse-api, app) está DECLARADO (par novo: entra na declaração pela auth-api e no seed por i18n_key, antes do app)', () => {
+    expect(problemsOf(REGISTRY_DECLARATION, 'operado-sem-declaracao')).toEqual([])
+  })
+
+  it('cada par declarado tem EXATAMENTE os consumidores api/nfse/app que o código mostra (o nfe é da cerca da auth-api)', () => {
+    expect(problemsOf(REGISTRY_DECLARATION, 'consumidores')).toEqual([])
+  })
+
+  it('todo par declarado com consumidor daqui é OPERADO pelo código (a declaração não apodrece — D-PV51)', () => {
+    expect(problemsOf(REGISTRY_DECLARATION, 'declarado-sem-codigo')).toEqual([])
+  })
+
+  it('as marcas batem com o código: derivado só e sempre no CONFIGURAR da engrenagem (D-AU39), ausente nunca em botão nem no roteador, reservado nunca operado', () => {
+    expect(problemsOf(REGISTRY_DECLARATION, 'derivado', 'ausente-em-botao-ou-roteador', 'reservado-operado')).toEqual([])
+    expect(CONSUMED_PRIVILEGES.filter(c => c.derivedBy).length).toBeGreaterThan(0)
   })
 
   it('PRIVILEGE_<NOME> fora de primitiva só nos lugares registrados (com o motivo) — e o registro não apodrece', () => {
@@ -285,30 +287,18 @@ describe('D-PV9/D-PV14 — cerca: todo par operado pelo código está no conjunt
     expect(Object.keys(APP_SHARED_CONSUMERS).filter(k => !scan!.app.shared.some(s => s.site === k))).toEqual([])
   })
 
-  it('D-PV42: a lista das chaves de rota do app no setes-api = o interfaceRoutes do app (tela nova no app entra na lista)', () => {
-    const appKeys = [...appModuleInterfaces(fs.readFileSync(path.join(APP!, APP_ROUTES_FILE), 'utf8')).values()].sort()
-    expect([...APP_INTERFACE_ROUTE_KEYS].sort()).toEqual(appKeys)
+  it('D-PV42: as chaves de rota da declaração (`appRouteKeys`) = o interfaceRoutes do app (tela nova no app entra na declaração)', () => {
+    expect(problemsOf(REGISTRY_DECLARATION, 'chave-de-rota')).toEqual([])
+    expect([...APP_INTERFACE_ROUTE_KEYS].sort()).toEqual(appRouteKeys().sort())
     expect(APP_INTERFACE_ROUTE_KEYS.filter(k => !INTERFACE_KEY_PATTERN.test(k))).toEqual([])
+  })
+
+  it('a conferência inteira não acha NENHUM problema (classe nova de problema também reprova)', () => {
+    expect(declarationProblems(codePairs(), REGISTRY_DECLARATION, appRouteKeys(), GEAR_SITE).map(p => `${p.kind}: ${p.detail}`)).toEqual([])
   })
 })
 
-describe('D-PV9/D-PV51 — a lista é coerente com o código que ela descreve', () => {
-  it('a marca "ausente por decisão" nunca em par que um BOTÃO consome nem em par que a guarda por roteador pergunta', () => {
-    expect(CONSUMED_PRIVILEGES.filter(c => c.absentBy && c.consumers.includes('app')).map(c => `${c.interface} × ${c.privilege}`)).toEqual([])
-    const router = new Set(routerConsumedPrivileges().map(r => pairKey(r.interface, PRIVILEGE_ID[r.privilege])))
-    expect(CONSUMED_PRIVILEGES.filter(c => c.absentBy && router.has(pairKey(c.interface, PRIVILEGE_ID[c.privilege])))
-      .map(c => `${c.interface} × ${c.privilege}`)).toEqual([])
-  })
-
-  it('RESERVADOS (D-PV51): com o motivo, sem repetição, e NUNCA operados pelo código (operado = tirar a marca)', () => {
-    const keys = RESERVED_PRIVILEGES.map(r => pairKey(r.interface, PRIVILEGE_ID[r.privilege]))
-    expect(keys.filter((k, i) => keys.indexOf(k) !== i)).toEqual([])
-    expect(RESERVED_PRIVILEGES.filter(r => r.reason.trim().length < 20 || !/D-PV\d+|A-PV\d+/.test(r.reason))).toEqual([])
-    const operated = new Set(consumedPrivileges().map(c => pairKey(c.interface, PRIVILEGE_ID[c.privilege])))
-    expect(RESERVED_PRIVILEGES.filter(r => operated.has(pairKey(r.interface, PRIVILEGE_ID[r.privilege])))
-      .map(r => `${r.interface} × ${r.privilege}`)).toEqual([])
-  })
-
+describe('D-PV9/D-PV51 — o código é coerente com o que a cerca lê', () => {
   it('a implementação só exporta primitivas registradas ou o que não é privilégio (com motivo) — setes-api e nfse-api', () => {
     const prims = API_PRIMITIVES.map(p => p.name)
     const impls: [string, string, readonly string[]][] = [
@@ -346,13 +336,6 @@ describe('D-PV9/D-PV51 — a lista é coerente com o código que ela descreve', 
       .toEqual(Object.entries(PRIVILEGE_ID).map(([n, id]) => `${n}=${id}`).sort())
   })
 
-  it('sem par repetido; "ausente por decisão" sempre com o motivo', () => {
-    const keys = CONSUMED_PRIVILEGES.map(c => pairKey(c.interface, PRIVILEGE_ID[c.privilege]))
-    expect(keys.filter((k, i) => keys.indexOf(k) !== i)).toEqual([])
-    expect(CONSUMED_PRIVILEGES.filter(c => c.absentBy !== undefined && c.absentBy.trim().length < 20)).toEqual([])
-    expect(CONSUMED_PRIVILEGES.filter(c => c.consumers.length === 0 || !INTERFACE_KEY_PATTERN.test(c.interface))).toEqual([])
-  })
-
   it('PRIVILEGE_ID cobre EXATAMENTE as constantes de @shared/auth/privileges (privilégio novo entra no mapa)', () => {
     const code = fs.readFileSync(path.join(ROOT, 'src', 'shared', 'auth', 'privileges.ts'), 'utf8')
     const declared = [...code.matchAll(/export const PRIVILEGE_([A-Z]+)\s*=\s*(\d+)/g)].map(m => `${m[1]}=${m[2]}`).sort()
@@ -388,6 +371,64 @@ describe('D-PV9/D-PV51 — a lista é coerente com o código que ela descreve', 
       expect(seed68).toMatch(new RegExp(`\`${t}\`\\s+\\w+ WHERE \\w+\\.\`tb_interface_id\` = i\\.\`id\` AND \\w+\\.\`deleted\` = 'N'`))
     }
     for (const k of CONFIGURE_RULE_KEYS) expect(seed68).toContain(`('${k}', 11)`)
+  })
+})
+
+describe('D-AU38/D-AU39 — a cerca da declaração MORDE (sondas: a declaração real e o código real, mudados numa cópia)', () => {
+  const D = REGISTRY_DECLARATION
+  const is = (i: string, p: string) => (c: { interface: string; privilege: string }) => c.interface === i && c.privilege === p
+  const withConsumed = (consumed: readonly ConsumedPrivilege[]): DeclarationShape => ({ ...D, consumed })
+  const change = (i: string, p: string, f: (c: ConsumedPrivilege) => ConsumedPrivilege): DeclarationShape =>
+    withConsumed(D.consumed.map(c => is(i, p)(c) ? f(c) : c))
+  const kinds = (code: readonly FoundPair[], decl: DeclarationShape): string[] =>
+    declarationProblems(code, decl, appRouteKeys(), GEAR_SITE).map(p => p.kind).sort()
+  const appSite = (i: string, p: string): FoundPair =>
+    ({ interface: i, privilege: p as FoundPair['privilege'], consumer: 'app', site: `apps/web/lib/app/modules/x/x.dart: can('${p}')` })
+
+  it('o par do C1 (settlements × ALTERAR) tirado da declaração: EXATAMENTE um operado-sem-declaracao, com o site', () => {
+    expect(D.consumed.filter(is('settlements', 'ALTERAR')).length).toBe(1)
+    const p = declarationProblems(codePairs(), withConsumed(D.consumed.filter(c => !is('settlements', 'ALTERAR')(c))), appRouteKeys(), GEAR_SITE)
+    expect(p.map(x => x.kind)).toEqual(['operado-sem-declaracao'])
+    expect(p[0].detail).toMatch(/^settlements × ALTERAR operado \(api\+app\)/)
+  })
+
+  it('consumidor trocado reprova; o nfe a mais não (é da cerca da auth-api)', () => {
+    expect(kinds(codePairs(), change('settlements', 'VISUALIZAR', c => ({ ...c, consumers: ['app'] })))).toEqual(['consumidores'])
+    expect(kinds(codePairs(), change('settlements', 'INSERIR', c => ({ ...c, consumers: ['api'] })))).toEqual(['consumidores'])
+    expect(kinds(codePairs(), change('settlements', 'VISUALIZAR', c => ({ ...c, consumers: ['api', 'nfe'] })))).toEqual([])
+  })
+
+  it('par declarado que o código deixou de operar: declarado-sem-codigo', () => {
+    expect(kinds(codePairs().filter(c => !is('settlements', 'ALTERAR')(c)), D)).toEqual(['declarado-sem-codigo'])
+  })
+
+  it('derivado: sem a marca no CONFIGURAR da engrenagem reprova; com a marca e perguntado fora da engrenagem reprova', () => {
+    expect(D.consumed.find(is('settlements', 'CONFIGURAR'))?.derivedBy).toBeTruthy()
+    expect(kinds(codePairs(), change('settlements', 'CONFIGURAR', ({ derivedBy: _d, ...c }) => c))).toEqual(['derivado'])
+    expect(kinds([...codePairs(), appSite('settlements', 'CONFIGURAR')], D)).toEqual(['derivado'])
+  })
+
+  it('reservado operado pelo código reprova; marca ausente em par de botão e da guarda por roteador reprova', () => {
+    expect(kinds([...codePairs(), appSite('institutions', 'ALTERAR')], D)).toEqual(['operado-sem-declaracao', 'reservado-operado'])
+    const absent = 'D-PV51: sonda — par fora do registro por decisão (motivo com mais de vinte letras)'
+    expect(kinds(codePairs(), change('settlements', 'ALTERAR', c => ({ ...c, absentBy: absent })))).toEqual(['ausente-em-botao-ou-roteador'])
+  })
+
+  it('chaves de rota: a que falta e a que sobra reprovam', () => {
+    const keys = [...D.appRouteKeys.slice(1), 'tela-que-o-app-nao-tem']
+    expect(kinds(codePairs(), { ...D, appRouteKeys: keys })).toEqual(['chave-de-rota', 'chave-de-rota'])
+  })
+
+  it('a forma: derivado fora do CONFIGURAR só do app, consumidor desconhecido, par repetido, reservado sem a decisão ou operado', () => {
+    const derivedBy = 'D-AU39: sonda (D-AU29)'
+    expect(declarationFormProblems(change('settlements', 'ALTERAR', c => ({ ...c, derivedBy }))).length).toBe(1)
+    expect(declarationFormProblems(change('settlements', 'CONFIGURAR', c => ({ ...c, consumers: ['api', 'app'] }))).length).toBe(1)
+    expect(declarationFormProblems(change('settlements', 'CONFIGURAR', c => ({ ...c, derivedBy: 'D-AU39 sem a decisão do derivado' }))).length).toBe(1)
+    expect(declarationFormProblems(change('settlements', 'VISUALIZAR', c => ({ ...c, consumers: ['api', 'xpto' as never] }))).length).toBe(1)
+    expect(declarationFormProblems(withConsumed([...D.consumed, D.consumed.find(is('settlements', 'ALTERAR'))!])).length).toBe(1)
+    expect(declarationFormProblems({ ...D, reserved: D.reserved.map((r, i) => i === 0 ? { ...r, reason: 'motivo comprido sem citar decisão' } : r) }).length).toBe(1)
+    const insts = D.reserved.find(is('institutions', 'ALTERAR'))!
+    expect(declarationFormProblems(withConsumed([...D.consumed, { interface: insts.interface, privilege: insts.privilege, consumers: ['app'], where: 'sonda' }])).length).toBe(1)
   })
 })
 

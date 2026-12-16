@@ -25,7 +25,7 @@ import path from 'path'
 import mysql from 'mysql2/promise'
 import dotenv from 'dotenv'
 import { todayIn, DEFAULT_TIME_ZONE } from '../src/shared/time-zone'
-import { PRIVILEGE_CONFIGURAR } from '../src/shared/auth/privileges'
+import { migrationAccount } from '../src/migrations/migration-pool'
 dotenv.config()
 
 const DEFAULT_SCHEMA = 'setes_central'
@@ -68,11 +68,13 @@ function mapKind(dataType: string, columnType: string): string {
 async function main() {
   const { interfaceId, tables, out, apply } = parseArgs(process.argv.slice(2))
 
+  // AUTH.E7.P2.T3: pela conta de MIGRAÇÃO — o `--apply` grava no `tb_interface_has_field`, que a conta do app só lê (`ops/grants.sql`)
+  const { user, password } = migrationAccount()
   const conn = await mysql.createConnection({
     host: process.env.DB_HOST,
     port: Number(process.env.DB_PORT),
-    user: process.env.DB_USER,
-    password: process.env.DB_PASSWORD,
+    user,
+    password,
     charset: 'utf8mb4',
   })
 
@@ -132,14 +134,8 @@ async function main() {
   (\`tb_interface_id\`, \`field_name\`, \`table_name\`, \`kind\`, \`required\`, \`created_at\`, \`updated_at\`, \`deleted\`)
 VALUES
 ${values}`
-    // D-PV25 regra 5 (re-gate socrático da costura A1, L5): interface com campo no catálogo tem o par CONFIGURAR — nasce JUNTO dos campos
-    // (o molde do `upsertInterfaceConfig`); sem o verbo vivo em tb_privilege (antes do seed 68) não há par a garantir
-    const pairInsert = `INSERT IGNORE INTO \`tb_interface_has_privilege\`
-  (\`tb_interface_id\`, \`tb_privilege_id\`, \`active\`, \`created_at\`, \`updated_at\`, \`deleted\`)
-SELECT ${interfaceId}, p.\`id\`, 'S', NOW(), NOW(), 'N' FROM \`tb_privilege\` p
- WHERE p.\`id\` = ${PRIVILEGE_CONFIGURAR} AND p.\`deleted\` = 'N' AND BINARY p.\`description\` = 'CONFIGURAR'`
-    const pairRevive = `UPDATE \`tb_interface_has_privilege\` SET \`active\` = 'S', \`deleted\` = 'N', \`updated_at\` = NOW()
- WHERE \`tb_interface_id\` = ${interfaceId} AND \`tb_privilege_id\` = ${PRIVILEGE_CONFIGURAR} AND (\`active\` <> 'S' OR \`deleted\` <> 'N')`
+    // D-AU29 (setes-api:AUTH.E7.P2): o par (interface × CONFIGURAR) é DERIVADO dos campos vivos (`vw_interface_privilege`) — o script não o
+    // grava mais (o registro é da auth-api, D-AU27)
 
     const sql = `-- =====================================================================
 -- Seed de tb_interface_has_field — ${interfaceLabel}
@@ -152,28 +148,13 @@ SELECT ${interfaceId}, p.\`id\`, 'S', NOW(), NOW(), 'N' FROM \`tb_privilege\` p
 USE \`${DEFAULT_SCHEMA}\`;
 
 ${fieldsInsert};
-
--- D-PV25: o par (interface × CONFIGURAR) nasce junto dos campos
-${pairInsert};
-${pairRevive};
 `
 
-    // só os NOMES DE TABELA ganham o schema (a coluna `tb_privilege_id` não casa: a crase fecha logo depois do nome)
-    const inCentral = (q: string): string =>
-      q.replace(/`(tb_interface_has_field|tb_interface_has_privilege|tb_privilege)`/g, `\`${DEFAULT_SCHEMA}\`.\`$1\``)
+    // só os NOMES DE TABELA ganham o schema
+    const inCentral = (q: string): string => q.replace(/`(tb_interface_has_field)`/g, `\`${DEFAULT_SCHEMA}\`.\`$1\``)
     if (apply) {
-      // os três comandos numa transação: nunca campo sem o CONFIGURAR da interface
-      await conn.beginTransaction()
-      try {
-        await conn.query(inCentral(fieldsInsert))
-        await conn.query(inCentral(pairInsert))
-        await conn.query(inCentral(pairRevive))
-        await conn.commit()
-      } catch (err) {
-        await conn.rollback()
-        throw err
-      }
-      console.log(`[fields] APLICADO: ${fields.length} campos da ${interfaceLabel} em ${DEFAULT_SCHEMA}.tb_interface_has_field (+ o par CONFIGURAR)`)
+      await conn.query(inCentral(fieldsInsert))
+      console.log(`[fields] APLICADO: ${fields.length} campos da ${interfaceLabel} em ${DEFAULT_SCHEMA}.tb_interface_has_field`)
     }
 
     const outPath = out ?? path.resolve(__dirname, '..', '..', 'sql', `seed_interface_${interfaceId}_fields.sql`)

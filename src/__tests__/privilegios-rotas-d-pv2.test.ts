@@ -68,7 +68,7 @@ describe('cerca do gateway: tudo que está MONTADO é guardado OU exceção nome
     const delegated = [...new Set(rows.filter(r => r.delegatedSuper).map(r => r.moduleKey))]
     expect(delegated).toEqual(['institution-interfaces'])
     expect(rows.filter(r => r.moduleKey === 'institution-interfaces').map(r => `${r.method} ${r.path} ${r.privilegeId}`).sort())
-      .toEqual(['GET / 6', 'GET /:id 6', 'PUT /:id/interfaces/:interfaceId 2'])      // D-PV34: uma marca por vez
+      .toEqual(['GET / 6', 'GET /:id 6'])      // AUTH.E7.P2 (D-AU25): a marca (PUT …/interfaces/:interfaceId, D-PV34) é gravada pela auth-api
   })
   it('exceção nomeada nunca é guardada por engano (as duas listas não se cruzam)', () => {
     expect(listGatedModules().filter(k => EXCEPTIONS.has(k))).toEqual([])

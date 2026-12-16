@@ -3,11 +3,8 @@ import {
   PRIVILEGE_VISUALIZAR, PRIVILEGE_CANCELAR, PRIVILEGE_DESCONTO, PRIVILEGE_TRANSMITIR,
   PRIVILEGE_CATALOGAR, PRIVILEGE_CONFIGURAR, PRIVILEGE_CONSULTAR,
 } from '@shared/auth/privileges'
-import { listGatedRoutes, GatedRoute } from '@shared/auth/module-privilege-gate'
-import { APP_INTERFACE_ROUTE_KEYS } from '@shared/auth/app-interface-routes'
-import { HttpError } from '@shared/errors/http-error'
 import { INTERFACE_KEY_FORM } from '@shared/access'
-import { ErrorCodes } from '@shared/errors/error-codes'
+import { REGISTRY_DECLARATION } from '@shared/auth/registry-declaration'
 
 /**
  * O que o CÓDIGO opera de cada interface — D-PV9 (= Q-PV9 (a), Valdo 2026-10-18) fundida com a guarda por roteador (D-PV2) pela
@@ -16,21 +13,21 @@ import { ErrorCodes } from '@shared/errors/error-codes'
  * registro esconde o botão e nega a ação até do admin (o C1: o "trocar a cobrança" da Baixa ficou invisível de 2026-09-13 a 2026-10-18
  * sem nenhum gate perceber); par registrado que nenhum código opera é promessa falsa na tela de permissões (D-PV51).
  *
- * O conjunto OPERADO (`consumedPrivileges()`) tem duas fontes, uma verdade por par:
- *  - a TABELA DO ROTEADOR (`listGatedRoutes()` — a MESMA que a guarda usa em produção, D-PV14): verbo HTTP → VISUALIZAR/INSERIR/
- *    ALTERAR/EXCLUIR, `privilegeAct` nas rotas de ato; interface dinâmica = todas as possíveis; `openRoute` fica fora;
- *  - a LISTA À MÃO (`CONSUMED_PRIVILEGES`): o que não se deriva — o RAMO do billing (`requirePrivilegeFor`), as políticas de controller
- *    (desconto, reaplicar), as guardas da nfse-api (o verbo pelo NOME — D-PV53) e os botões do setes-app (`CurrentInterface.can`). A
- *    cerca confere os consumidores EXATOS de cada entrada; a guarda por roteador NÃO entra aqui (ela se lê sozinha).
- * O conjunto REGISTRADO tem de ser IGUAL, por interface (D-PV51), a: operados (menos os "ausentes por decisão") ∪ REGRA do menu
- * (VISUALIZAR em toda tela) ∪ REGRA do CONFIGURAR (toda interface com config ou campo no catálogo + `general-configs` — D-PV25) ∪
- * RESERVADOS (`RESERVED_PRIVILEGES`, com motivo). Quem confere:
- *  - a CERCA (`src/__tests__/privilege-catalog-fence.test.ts`, predicado em `src/test-setup/privilege-fence.ts`): código ↔ lista;
- *  - o TESTE AO VIVO (`privilege-catalog-live.test.ts`, D-PV41) e o roteiro de publicação (D-PV16): lista ↔ registro, nos dois sentidos;
- *  - o BOOT (`assert-privilege-catalog.ts`): a mesma igualdade, só ALARMA — nunca recusa subir (D-PV52);
- *  - as telas do Super Interfaces/Privilégios (D-PV15/D-PV42): recusam o que quebraria um par operado ou uma chave usada.
+ * setes-api:AUTH.E7.P2.T7 (D-AU38, D-AU41): o conjunto OPERADO (`consumedPrivileges()`) é a DECLARAÇÃO do pacote da auth-api
+ * (`auth-api/registry-declaration.json`, pelo adaptador `registry-declaration.ts`) — a guarda por roteador (`listGatedRoutes()`, D-PV14),
+ * o RAMO do billing, as políticas de controller, as guardas da nfse-api e da nfe-api (o verbo pelo NOME — D-PV53) e os botões do
+ * setes-app, com os consumidores fundidos por par. Saiu a lista à mão e saiu a fusão com a tabela do roteador: os pares do roteador
+ * deixam de ser MONTADOS aqui e passam a ser CONFERIDOS contra a declaração pela cerca.
+ * O conjunto REGISTRADO tem de ser IGUAL, por interface (D-PV51), a: operados (menos os "ausentes por decisão" e os DERIVADOS — D-AU39)
+ * ∪ REGRA do menu (VISUALIZAR em toda tela) ∪ REGRA do CONFIGURAR (toda interface com config ou campo no catálogo + `general-configs` —
+ * D-PV25; com config/campo o par é derivado, D-AU29) ∪ RESERVADOS (`RESERVED_PRIVILEGES`, com motivo). Quem confere:
+ *  - a CERCA (`src/__tests__/privilege-catalog-fence.test.ts`, predicado em `src/test-setup/privilege-fence.ts` e
+ *    `src/test-setup/registry-declaration-fence.ts`): código ↔ declaração, nos dois sentidos;
+ *  - o TESTE AO VIVO (`privilege-catalog-live.test.ts`, D-PV41) e o roteiro de publicação (D-PV16): declaração ↔ registro;
+ *  - o BOOT (`assert-privilege-catalog.ts`): a mesma igualdade, só ALARMA — nunca recusa subir (D-PV52).
  *
- * Tela nova: o seed dos pares vai ao banco ANTES do app (skill `setes-api/skills/novo-modulo.md`, "Interface e privilégios").
+ * Par novo: entra na declaração pelo passo da auth-api que regera o pacote, e o seed dos pares vai ao banco ANTES do app (skill
+ * `setes-api/skills/novo-modulo.md`, "Interface e privilégios").
  */
 
 /** Nome do privilégio = `tb_privilege.description` — o app compara POR ESTE NOME e a view também (D-PV53). */
@@ -84,11 +81,14 @@ export const CONFIGURE_PRIVILEGE: PrivilegeName = 'CONFIGURAR'
 export const CONFIGURE_RULE_KEYS: readonly string[] = Object.freeze(['general-configs'])
 
 /**
- * Quem consome: guarda/política do setes-api ('api'), guarda da API da NFS-e ('nfse' — ela lê o veredito pela view do schema do
- * cliente, D-F13/D-AU6), botão do setes-app ('app'). A cerca confere o conjunto EXATO. O rótulo é só o nome: o setes-api é PASSIVO e
- * nunca fala com a API fiscal (D-F4 — a cerca da F2a reprova URL/nome dela em literal do src/).
+ * Quem consome: guarda/política do setes-api ('api'), guarda da API da NFS-e ('nfse') e da NF-e ('nfe' — as duas leem o veredito pela
+ * view do schema do cliente, D-F13/D-AU6), botão do setes-app ('app'). A cerca daqui confere o conjunto EXATO de 'api', 'nfse' e 'app';
+ * o 'nfe' é conferido pela cerca da auth-api, que lê a nfe-api (D-AU38). O rótulo é só o nome: o setes-api é PASSIVO e nunca fala com as
+ * APIs fiscais (D-F4 — a cerca da F2a reprova URL/nome delas em literal do src/).
  */
-export type PrivilegeConsumer = 'api' | 'nfse' | 'app'
+export type PrivilegeConsumer = 'api' | 'nfse' | 'nfe' | 'app'
+/** Os consumidores na ordem da declaração da auth-api (`PRIVILEGE_CONSUMERS` de lá). */
+export const PRIVILEGE_CONSUMERS: readonly PrivilegeConsumer[] = Object.freeze(['api', 'nfse', 'nfe', 'app'] as PrivilegeConsumer[])
 
 export interface ConsumedPrivilege {
   /** `tb_interface.i18n_key`. */
@@ -102,7 +102,15 @@ export interface ConsumedPrivilege {
    * grita por ele; se o par aparecer no catálogo, o boot avisa para tirar a marca.
    */
   absentBy?: string
+  /**
+   * Par DERIVADO (D-AU39 — o CONFIGURAR da engrenagem do app, que só aparece com config no catálogo): o código o opera (a cerca o
+   * confere), mas o registro NÃO o exige — quem o dá é a `vw_interface_privilege` (D-AU29). Só em CONFIGURAR consumido só pelo app.
+   */
+  derivedBy?: string
 }
+
+/** O par operado que o REGISTRO exige: nem ausente por decisão (`absentBy`, que não vale para botão) nem derivado (D-AU39). */
+export const registryRequires = (c: ConsumedPrivilege): boolean => !absentMarkHolds(c) && !c.derivedBy
 
 /**
  * Par REGISTRADO que nenhum código opera hoje e que uma DECISÃO manda manter (D-PV51: "salvo marca 'reservado' com motivo") — a mesma
@@ -116,146 +124,22 @@ export interface ReservedPrivilege {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-// A LISTA À MÃO (o que não se deriva do roteador)
+// A DECLARAÇÃO da auth-api (setes-api:AUTH.E7.P2.T7 — D-AU38): o que o código opera, os reservados e as chaves de rota do app
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-const BRANCH_WHERE = 'guarda pelo RAMO do pedido (vw_order_interface)'
-const FACTORY = 'app: fábrica de cadastros (CrudPrivileges — "Novo"/salvar o novo = INSERIR, salvar a edição = ALTERAR, excluir = EXCLUIR)'
-const GEAR = 'app: engrenagem da tela (RegisterConfigButton — só aparece com configs no catálogo; D-PV25)'
-
-/** Cadastros da FÁBRICA (lista + ficha `RegisterFormPage`/`RegisterFormShell` + engrenagem): os pares do app vêm do grafo de import. */
-const FACTORY_SCREENS: readonly string[] = [
-  'bank-accounts', 'bank-charge-agreements', 'banks', 'carriers', 'categories', 'cfop', 'cities', 'collaborators', 'contracts',
-  'countries', 'customers', 'financial-plans', 'interfaces', 'merchandise', 'modules', 'payment-types', 'price-lists', 'privileges',
-  'providers',
-  'salesmen', 'service-list', 'service-tax-rules', 'services', 'settlement-rules', 'states', 'tax-rules',
-]
-
-const app = (k: string, privilege: PrivilegeName, where: string): ConsumedPrivilege =>
-  ({ interface: k, privilege, consumers: ['app'], where })
-
-const factoryPairs = (k: string): ConsumedPrivilege[] => [
-  app(k, 'INSERIR', k === 'categories' || k === 'financial-plans' ? `${FACTORY} · "Novo"/"adicionar filho" da árvore` : FACTORY),
-  app(k, 'ALTERAR', FACTORY),
-  app(k, 'EXCLUIR', FACTORY),
-  app(k, 'CONFIGURAR', GEAR),
-]
-
-export const CONSUMED_PRIVILEGES: readonly ConsumedPrivilege[] = Object.freeze([
-  // ── Pedido de venda (orders) ────────────────────────────────────────────────────────────────────────────────────────────
-  { interface: 'orders', privilege: 'FATURAR', consumers: ['api', 'app'],
-    where: `POST /api/billing/validate, /invoice (${BRANCH_WHERE}) · botão "Validar e Faturar" (order_page)` },
-  { interface: 'orders', privilege: 'CANCELAR', consumers: ['api', 'nfse', 'app'],
-    where: `POST /api/billing/cancel, /cancel-waiver, GET /:orderId/cancel-plan · API da NFS-e: reconferir/cancelar (${BRANCH_WHERE}) · ` +
-      'botão "Cancelar nota" (order_page)' },
-  // NFE.E1.P10.T1 (PM-38; Q-NFE-P1-4 do setes-app, D-PV51): o app consome TRANSMITIR e CONSULTAR da NF-e no pedido faturado.
-  { interface: 'orders', privilege: 'TRANSMITIR', consumers: ['nfse', 'app'],
-    where: `API da NFS-e: transmitir a nota (${BRANCH_WHERE}) · "Transmitir" no fisco (order_page)` },
-  { interface: 'orders', privilege: 'CONSULTAR', consumers: ['nfse', 'app'],
-    where: `API da NFS-e: atualizar a nota no fisco e a passada do rodízio (${BRANCH_WHERE} — D-PV40) · "Consultar" no fisco ` +
-      '(order_page)' },
-  app('orders', 'INSERIR', 'app: "Novo pedido" (order_page)'),
-  app('orders', 'ALTERAR', 'app: itens, edição e negociação do pedido (order_page, order_negotiation_section — D-PV21)'),
-  app('orders', 'EXCLUIR', 'app: excluir o pedido aberto (order_page)'),
-  app('orders', 'CONFIGURAR', GEAR),
-
-  // ── Ordem de serviço (service-orders) ───────────────────────────────────────────────────────────────────────────────────
-  { interface: 'service-orders', privilege: 'FATURAR', consumers: ['api', 'app'],
-    where: `POST /api/billing/validate, /invoice (${BRANCH_WHERE}) · botões Faturar / Faturar em lote / rotina mensal (service_order_page)` },
-  { interface: 'service-orders', privilege: 'CANCELAR', consumers: ['api', 'nfse', 'app'],
-    where: `POST /api/billing/cancel… · API da NFS-e: reconferir/cancelar (${BRANCH_WHERE}) · "Cancelar nota" (service_order_page, ` +
-      'service_order_fiscal_section)' },
-  { interface: 'service-orders', privilege: 'TRANSMITIR', consumers: ['nfse', 'app'],
-    where: `API da NFS-e: transmitir (${BRANCH_WHERE}) · "Transmitir" no fisco (service_order_page, service_order_fiscal_section)` },
-  { interface: 'service-orders', privilege: 'CONSULTAR', consumers: ['nfse', 'app'],
-    where: `API da NFS-e: atualizar a nota e a passada do rodízio (${BRANCH_WHERE} — D-PV40) · "Consultar" no fisco ` +
-      '(service_order_fiscal_section)' },
-  app('service-orders', 'INSERIR', 'app: "Nova OS" (service_order_page)'),
-  app('service-orders', 'ALTERAR', 'app: itens e edição da OS (service_order_page — D-PV21)'),
-  app('service-orders', 'EXCLUIR', 'app: excluir a OS aberta (service_order_page)'),
-  app('service-orders', 'CONFIGURAR', GEAR),
-
-  // ── Devolução (order-returns) ───────────────────────────────────────────────────────────────────────────────────────────
-  { interface: 'order-returns', privilege: 'FATURAR', consumers: ['api', 'app'],
-    where: `POST /api/billing/validate, /invoice (${BRANCH_WHERE}) · botão Faturar (order_return_page)` },
-  // NFE.E1.P11.T2 (PM-38; Q-NFE-P1-3 do setes-app — troca a A-PV12 no último par da devolução): a devolução faturada cancela no
-  // local com a barreira da NF-e da venda (D-NE270) — o par passa a EXISTIR no catálogo (seed 84, aplicado ANTES do app — D-PV9). O app
-  // NÃO consome o par: a tela Devoluções sai do menu quando o Pedido de Ajuste nascer (SETES-APP#35), e o privilégio da tela que sai é
-  // da ficha desse passo (Valdo 2026-12-06, Q-P11-2: "nao teremos tela de devlucao e sim pedido de ajuste de estoque").
-  { interface: 'order-returns', privilege: 'CANCELAR', consumers: ['api', 'nfse'],
-    where: 'POST /api/billing/cancel, /cancel-waiver, GET /:orderId/cancel-plan · API fiscal do ramo: cancelar a NF-e de devolução ' +
-      `(${BRANCH_WHERE})` },
-  // NFE.E1.P4.T2 (D-E14, D-NE25 — troca a A-PV12 só neste par): a devolução é NF-e de mercadoria e o 1º release a transmite — o par
-  // passa a EXISTIR no catálogo (seed 79, aplicado ANTES do app — D-PV9). Quem confere é a API fiscal do ramo, pela `vw_user_access`
-  // (D-F13); a cerca enxerga hoje a guarda por ramo da API da NFS-e (a API da NF-e ainda não é varrida por ela).
-  // NFE.E1.P10.T1 (PM-38; Q-NFE-P1-3 do setes-app — troca a A-PV12 também no CONSULTAR): a devolução consulta a NF-e no fisco — o par
-  // passa a EXISTIR no catálogo (seed 83, aplicado ANTES do app — D-PV9), como o TRANSMITIR; e o app consome os dois (Q-NFE-P1-4, D-PV51).
-  { interface: 'order-returns', privilege: 'TRANSMITIR', consumers: ['nfse', 'app'],
-    where: `API fiscal do ramo: transmitir a NF-e de devolução (${BRANCH_WHERE} — D-NE25) · "Transmitir" no fisco (order_return_page)` },
-  { interface: 'order-returns', privilege: 'CONSULTAR', consumers: ['nfse', 'app'],
-    where: `API fiscal do ramo: consultar a NF-e de devolução (${BRANCH_WHERE} — D-PV40) · "Consultar" no fisco ` +
-      '(order_return_page)' },
-  app('order-returns', 'ALTERAR', 'app: itens e edição da devolução (order_return_page — D-PV21)'),
-  app('order-returns', 'EXCLUIR', 'app: excluir a devolução aberta (order_return_page)'),
-  app('order-returns', 'CONFIGURAR', GEAR),
-
-  // ── Baixas (settlements) ────────────────────────────────────────────────────────────────────────────────────────────────
-  app('settlements', 'ALTERAR', 'app: ícone ⇄ "trocar a cobrança" da linha (settlement_page) — o C1'),
-  app('settlements', 'INSERIR', 'app: baixar os títulos selecionados (settlement_page)'),
-  app('settlements', 'EXCLUIR', 'app: estornar a baixa (settlement_page)'),
-  { interface: 'settlements', privilege: 'DESCONTO', consumers: ['api', 'app'],
-    where: 'política assertDiscountPolicy na baixa (D-G32) · campo de desconto (settlement_page)' },
-  app('settlements', 'CONFIGURAR', GEAR),
-
-  // ── Carteira de cobrança (bank-charge-agreements) — além da fábrica ─────────────────────────────────────────────────────
-  { interface: 'bank-charge-agreements', privilege: 'DESCONTO', consumers: ['api'],
-    where: 'política assertDiscountAliquot no POST/PUT da carteira (D-G36)' },
-
-  // ── Boletos (bank-slips) ────────────────────────────────────────────────────────────────────────────────────────────────
-  { interface: 'bank-slips', privilege: 'ALTERAR', consumers: ['api', 'app'],
-    where: 'política do reaplicar a voz R = liquidação (bank-slips.reapply-policy — D-PV27) · "Liquidar"/"Reaplicar" (bank_slip_detail_view)' },
-  { interface: 'bank-slips', privilege: 'CANCELAR', consumers: ['api', 'app'],
-    where: 'política do reaplicar a voz C/V = cancelamento (D-PV27) · "Cancelar"/"Estornar"/"Reaplicar" (bank_slip_detail_view)' },
-  app('bank-slips', 'INSERIR', 'app: "Emitir boleto" (bank_slip_page)'),
-  app('bank-slips', 'TRANSMITIR', 'app: "Registrar no banco" (bank_slip_detail_view — D-PV40)'),
-  app('bank-slips', 'CONSULTAR', 'app: consulta ao abrir, "Atualizar com o banco" e "Consultar" (bank_slip_page, bank_slip_detail_view — D-PV40)'),
-  app('bank-slips', 'IMPRIMIR', 'app: PDF do boleto (bank_slip_detail_view)'),
-  app('bank-slips', 'CONFIGURAR', GEAR),
-
-  // ── Cheques, Caixa, Estabelecimento ─────────────────────────────────────────────────────────────────────────────────────
-  app('checks', 'ALTERAR', 'app: depositar/descontar/retornar/pagar/devolver (check_detail_view)'),
-  app('checks', 'CANCELAR', 'app: estornar o cheque (check_detail_view)'),
-  app('checks', 'CONFIGURAR', GEAR),
-  app('cashier', 'INSERIR', 'app: abrir o caixa (cashier_page)'),
-  app('cashier', 'ALTERAR', 'app: sangria/transferência e fechar o caixa (cashier_page)'),
-  app('establishment', 'CONFIGURAR', GEAR),
-
-  // ── Telas do Super com consumo próprio ──────────────────────────────────────────────────────────────────────────────────
-  app('institution-interfaces', 'ALTERAR', 'app: marcar/desmarcar a interface do cliente (institution_interfaces_page — D-PV11/D-PV34)'),
-  app('institution-interfaces', 'CONFIGURAR', GEAR),
-  app('institutions', 'INSERIR', 'app: "Novo" da lista de estabelecimentos (fábrica — RegisterSearchPage)'),
-  app('institutions', 'CONFIGURAR', GEAR),
-  app('users', 'INSERIR', FACTORY),
-  app('users', 'ALTERAR', FACTORY),
-  app('users', 'CONFIGURAR', GEAR),
-
-  // ── Cadastros da fábrica ────────────────────────────────────────────────────────────────────────────────────────────────
-  ...FACTORY_SCREENS.flatMap(factoryPairs),
-] as ConsumedPrivilege[])
+/**
+ * Os pares OPERADOS pelo código das três APIs e do app (`consumed` da declaração): a guarda por roteador, o RAMO do billing, as
+ * políticas de controller, as guardas fiscais e os botões, com os consumidores fundidos por par e o CONFIGURAR da engrenagem marcado
+ * como derivado (`derivedBy`, D-AU39). Saiu daqui a lista à mão (`FACTORY_SCREENS` e as entradas por tela): a mesma informação mora
+ * na declaração, e a cerca confere código ↔ declaração.
+ */
+export const CONSUMED_PRIVILEGES: readonly ConsumedPrivilege[] = REGISTRY_DECLARATION.consumed
 
 /**
- * RESERVADOS (D-PV51): registrados por DECISÃO sem código que os opere hoje — o motivo diz qual. Marca nova só com decisão citada;
- * nunca para o teste passar.
+ * RESERVADOS (D-PV51): registrados por DECISÃO sem código que os opere hoje — o motivo diz qual (`reserved` da declaração). Marca nova
+ * só com decisão citada, pelo passo da auth-api que regera o pacote; nunca para o teste passar.
  */
-export const RESERVED_PRIVILEGES: readonly ReservedPrivilege[] = Object.freeze([
-  { interface: 'institutions', privilege: 'ALTERAR',
-    reason: 'D-PV3/A-PV3 (Valdo 2026-10-18): as telas do Super têm o CRUD no catálogo — servem aos botões do super e ao dia em que a ' +
-      'tela for vendida/delegada; em institutions, emitir a chave do sync = ALTERAR. A ficha do Estabelecimento não pergunta o verbo ' +
-      '(superGuard) — a fábrica só dá o "Novo" da lista' },
-  { interface: 'institutions', privilege: 'EXCLUIR',
-    reason: 'D-PV3/A-PV3 (Valdo 2026-10-18): o CRUD das telas do Super fica no catálogo para os botões do super e a futura ' +
-      'delegação — a ficha do Estabelecimento não pergunta o verbo (superGuard)' },
-] as ReservedPrivilege[])
+export const RESERVED_PRIVILEGES: readonly ReservedPrivilege[] = REGISTRY_DECLARATION.reserved
 
 /** `interface|id` — a chave dos conjuntos da cerca, do boot e da guarda. */
 export const pairKey = (interfaceKey: string, privilegeId: number): string => `${interfaceKey}|${privilegeId}`
@@ -277,56 +161,16 @@ export const INTERFACE_KEY_PATTERN: RegExp = INTERFACE_KEY_FORM
 export const absentMarkHolds = (c: ConsumedPrivilege): boolean => !!c.absentBy && !c.consumers.includes('app')
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-// D-PV14 — o adaptador da guarda por roteador + a fusão
+// O conjunto operado = a declaração (D-AU38). A guarda por roteador (D-PV2) continua lida pela MESMA tabela que ela usa
+// (`listGatedRoutes()` — D-PV14), mas pela CERCA, que confere os pares dela contra a declaração (`src/test-setup/registry-declaration-fence.ts`).
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-const MAX_ROUTES_IN_WHERE = 4
-
 /**
- * Os pares da guarda POR ROTEADOR (D-PV2), lidos da MESMA tabela que ela usa (`listGatedRoutes()` — D-PV14): cada rota com privilégio
- * dá (interface, verbo) para cada interface que ela pode conferir (dinâmica = todas as possíveis); `openRoute` (privilégio null) fica
- * fora. Consumidor 'api'. Id fora do vocabulário não vira par (a cerca reprova a rota).
+ * O conjunto OPERADO pelo código: a declaração do pacote da auth-api (D-AU38). Lista nova a cada chamada (cópia rasa por par: quem
+ * a recebe pode mexer sem tocar a declaração congelada). Não depende mais do gateway montado.
  */
-export function routerConsumedPrivileges(routes: readonly GatedRoute[] = listGatedRoutes()): ConsumedPrivilege[] {
-  const byPair = new Map<string, { interface: string; privilege: PrivilegeName; routes: string[] }>()
-  for (const r of routes) {
-    if (r.privilegeId === null) continue
-    const privilege = privilegeNameById(r.privilegeId)
-    if (!privilege) continue
-    const route = `${r.method} /api/${r.moduleKey}${r.path === '/' ? '' : r.path}`
-    for (const k of r.interfaces) {
-      const key = pairKey(k, PRIVILEGE_ID[privilege])
-      if (!byPair.has(key)) byPair.set(key, { interface: k, privilege, routes: [] })
-      const entry = byPair.get(key)!
-      if (!entry.routes.includes(route)) entry.routes.push(route)
-    }
-  }
-  return [...byPair.values()].map(p => ({
-    interface: p.interface, privilege: p.privilege, consumers: ['api'] as const,
-    where: `guarda por roteador (D-PV2): ${p.routes.slice(0, MAX_ROUTES_IN_WHERE).join(', ')}` +
-      (p.routes.length > MAX_ROUTES_IN_WHERE ? ` (+${p.routes.length - MAX_ROUTES_IN_WHERE})` : ''),
-  }))
-}
-
-/**
- * O conjunto OPERADO pelo código (D-PV14): a lista à mão ∪ a tabela do roteador, com os consumidores FUNDIDOS por par. Em execução o
- * roteador já está montado (o gateway é importado antes de qualquer requisição e do boot); o script e o teste ao vivo importam o
- * gateway antes de chamar. Lista nova a cada chamada (a tabela é estática depois do boot; nada de cache que envelheça nos testes).
- */
-export function consumedPrivileges(routes: readonly GatedRoute[] = listGatedRoutes()): ConsumedPrivilege[] {
-  const out = new Map<string, ConsumedPrivilege>()
-  for (const c of CONSUMED_PRIVILEGES) out.set(pairKey(canonicalKey(c.interface), PRIVILEGE_ID[c.privilege]), { ...c, consumers: [...c.consumers] })
-  for (const r of routerConsumedPrivileges(routes)) {
-    const key = pairKey(canonicalKey(r.interface), PRIVILEGE_ID[r.privilege])
-    const prev = out.get(key)
-    if (!prev) { out.set(key, r); continue }
-    out.set(key, {
-      ...prev,
-      consumers: prev.consumers.includes('api') ? prev.consumers : [...prev.consumers, 'api'],
-      where: `${prev.where} · ${r.where}`,
-    })
-  }
-  return [...out.values()]
+export function consumedPrivileges(): ConsumedPrivilege[] {
+  return CONSUMED_PRIVILEGES.map(c => ({ ...c, consumers: [...c.consumers] }))
 }
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -410,7 +254,11 @@ export function privilegeCatalogProblems(
   consumed: readonly ConsumedPrivilege[] = consumedPrivileges(),
   reserved: readonly ReservedPrivilege[] = RESERVED_PRIVILEGES,
 ): PrivilegeCatalogProblems {
-  const present = new Set(facts.catalog.map(r => pairKey(canonicalKey(r.interfaceKey), Number(r.privilegeId))))
+  const registered = new Set(facts.catalog.map(r => pairKey(canonicalKey(r.interfaceKey), Number(r.privilegeId))))
+  // D-AU29 (setes-api:AUTH.E7.P2): o CONFIGURAR de interface com config ou campo vivo é DERIVADO (`vw_interface_privilege`) — conta como
+  // presente sem linha no registro; o registrado segue valendo (o par exigido pelo código, e os guardados por config até a janela)
+  const derivedConfigure = facts.configurable.map(k => pairKey(canonicalKey(k), PRIVILEGE_ID[CONFIGURE_PRIVILEGE]))
+  const present = new Set([...registered, ...derivedConfigure])
   const rows = facts.privileges.map(p => ({ id: Number(p.id), description: p.description == null ? null : String(p.description) }))
   const byId = new Map(rows.map(p => [p.id, p.description]))
   const out: PrivilegeCatalogProblems = {
@@ -444,6 +292,9 @@ export function privilegeCatalogProblems(
     const key = pairKey(canonicalKey(c.interface), id)
     const has = present.has(key)
     if (absentMarkHolds(c)) { absent.add(key); if (has) out.absentButPresent.push({ interface: c.interface, privilege: c.privilege }); continue }
+    // D-AU39: o CONFIGURAR da engrenagem é DERIVADO — nem exigido nem esperado por ele mesmo (a REGRA do CONFIGURAR acima já espera o
+    // par da interface com config/campo; sem config, a engrenagem nem aparece e o par registrado SOBRA)
+    if (!registryRequires(c)) continue
     const ruleTold = expected.has(key)
     expected.add(key)
     if (!has && !ruleTold) out.missing.push({ interface: c.interface, privilege: c.privilege, id })
@@ -513,8 +364,9 @@ const CONFIGURE_BY = 'regra do CONFIGURAR (config/campo da tela no catálogo ou 
 export interface InterfaceRules { screen: boolean; configurable?: boolean }
 
 /**
- * O que o catálogo NÃO pode perder nesta interface: os pares que o código opera (fora os ausentes por decisão) + VISUALIZAR se é tela +
- * CONFIGURAR se tem config/campo (ou é das que o têm sempre) + os reservados.
+ * O que o catálogo NÃO pode perder nesta interface: os pares que o código opera (fora os ausentes por decisão e os derivados — D-AU39:
+ * a engrenagem do app só aparece com config) + VISUALIZAR se é tela + CONFIGURAR se tem config/campo (ou é das que o têm sempre) + os
+ * reservados.
  */
 export function requiredPairsOf(
   interfaceKey: string | null | undefined, rules: InterfaceRules,
@@ -526,7 +378,7 @@ export function requiredPairsOf(
     if (!out.some(r => r.privilege === privilege)) out.push({ privilegeId: PRIVILEGE_ID[privilege], privilege, by })
   }
   if (k !== null) {
-    for (const c of consumed) if (!absentMarkHolds(c) && canonicalKey(c.interface) === k) add(c.privilege, c.where)
+    for (const c of consumed) if (registryRequires(c) && canonicalKey(c.interface) === k) add(c.privilege, c.where)
   }
   if (rules.screen) add(MENU_PRIVILEGE, MENU_BY)
   if (rules.configurable || (k !== null && CONFIGURE_RULE_KEYS.map(canonicalKey).includes(k))) add(CONFIGURE_PRIVILEGE, CONFIGURE_BY)
@@ -534,155 +386,5 @@ export function requiredPairsOf(
   return out
 }
 
-/**
- * D-PV42 (1): os usos que CONGELAM a chave — a rota do app (`APP_INTERFACE_ROUTE_KEYS`, comparada EXATA como o app procura),
- * configs/campos presos à chave, a "Configurações Gerais", os pares que o código opera e os reservados. Vazio = nenhum código usa.
- */
-export function interfaceKeyUses(
-  interfaceKey: string | null | undefined, configurable: boolean,
-  consumed: readonly ConsumedPrivilege[] = consumedPrivileges(), reserved: readonly ReservedPrivilege[] = RESERVED_PRIVILEGES,
-): string[] {
-  if (interfaceKey == null || interfaceKey === '') return []
-  const k = canonicalKey(interfaceKey)
-  const out: string[] = []
-  if (APP_INTERFACE_ROUTE_KEYS.includes(interfaceKey)) out.push(`o app abre a tela por /home/${interfaceKey}/`)
-  if (CONFIGURE_RULE_KEYS.includes(interfaceKey)) out.push('o menu abre o painel de configurações nela (Configurações Gerais)')
-  if (configurable) out.push('configurações/campos do catálogo presos à chave')
-  const pairs = consumed.filter(c => !absentMarkHolds(c) && canonicalKey(c.interface) === k).map(c => c.privilege)
-  if (pairs.length) out.push(`o código opera ${[...new Set(pairs)].join(', ')}`)
-  const kept = reserved.filter(r => canonicalKey(r.interface) === k).map(r => r.privilege)
-  if (kept.length) out.push(`reservados por decisão: ${kept.join(', ')}`)
-  return out
-}
-
-/** Quem consome o privilégio PELO NOME (app e view comparam a descrição) — vazio = livre para renomear/apagar. */
-export function privilegeConsumersOf(privilegeId: number, consumed: readonly ConsumedPrivilege[] = consumedPrivileges()): string[] {
-  const out = consumed.filter(c => !absentMarkHolds(c) && PRIVILEGE_ID[c.privilege] === privilegeId).map(c => `${c.interface}: ${c.where}`)
-  if (PRIVILEGE_ID[MENU_PRIVILEGE] === privilegeId) out.push(MENU_BY)
-  if (PRIVILEGE_ID[CONFIGURE_PRIVILEGE] === privilegeId) out.push(CONFIGURE_BY)
-  return out
-}
-
-/** O nome canônico de um id consumido (VISUALIZAR/FATURAR/…) — null se o id não é consumido. */
-function consumedNameOf(privilegeId: number, consumed: readonly ConsumedPrivilege[]): PrivilegeName | null {
-  if (!privilegeConsumersOf(privilegeId, consumed).length) return null
-  return privilegeNameById(privilegeId)
-}
-
-/** Os primeiros consumidores (a mensagem do 409 não vira um livro: o roteador põe dezenas por verbo). */
-const brief = (items: readonly string[], max = 3): string =>
-  items.slice(0, max).join(' · ') + (items.length > max ? ` (e mais ${items.length - max})` : '')
-
-export interface CatalogViolation {
-  // os três últimos: o nome do catálogo é único no banco (script 77 — D-PV63/A-PV28); a tela nunca revive linha excluída
-  code: 'CATALOG_PAIR_IN_USE' | 'INTERFACE_KEY_IN_USE' | 'PRIVILEGE_IN_USE'
-    | 'INTERFACE_KEY_RETIRED' | 'PRIVILEGE_NAME_TAKEN' | 'PRIVILEGE_NAME_RETIRED'
-  field: string
-  message: string
-}
-
-/** O estado de uma interface no catálogo (antes ou depois da mudança). */
-export interface InterfaceCatalogState {
-  i18nKey: string | null | undefined
-  kind: string | null | undefined
-  groupDefault: string | null | undefined
-  privilegeIds: readonly number[]
-  /** Tem config ou campo no catálogo (o service lê do banco; ausente = não). */
-  configurable?: boolean
-}
-
-/**
- * A mudança numa interface (`before` null = criação; `after` null = exclusão) recria o C1 ou quebra uma chave usada? Recusa:
- * (1) trocar a chave de uma interface que JÁ TEM chave — sempre (D-PV42 (2): identificador técnico, não se renomeia; dar a 1ª chave a
- * uma interface sem chave é o nascimento dela, não renomear); (2) excluir a interface cuja chave o código usa (D-PV42 (1)); (3) tela
- * do menu do cliente que o código usa virar recurso (R) ou ir ao grupo Super; (4) o estado novo sem um par exigido. A chave REPETIDA
- * em outra interface viva é conferida pelo service (precisa do banco).
- */
-export function interfaceCatalogViolations(
-  before: InterfaceCatalogState | null, after: InterfaceCatalogState | null,
-  consumed: readonly ConsumedPrivilege[] = consumedPrivileges(), reserved: readonly ReservedPrivilege[] = RESERVED_PRIVILEGES,
-): CatalogViolation[] {
-  const out: CatalogViolation[] = []
-  if (before) {
-    const beforeKey = before.i18nKey ?? ''
-    const uses = interfaceKeyUses(before.i18nKey, before.configurable ?? false, consumed, reserved)
-    const usedBy = uses.length ? `: ${brief(uses)}` : ''
-    // EXATA (gate adversarial do delta da D-PV15): o app procura a rota com a chave exata — trocar só a caixa, o acento ou o espaço do
-    // fim já esconde a tela; a colação do banco fica para a chave REPETIDA
-    if (after && beforeKey !== '' && beforeKey !== (after.i18nKey ?? '')) {
-      out.push({
-        code: 'INTERFACE_KEY_IN_USE', field: 'i18nKey',
-        message: `A chave "${beforeKey}" é identificador técnico e não se renomeia (D-PV42) — mudar uma chave é código + seed ` +
-          `coordenados${usedBy}`,
-      })
-    }
-    if (!after && uses.length) {
-      out.push({ code: 'INTERFACE_KEY_IN_USE', field: 'id', message: `A interface "${beforeKey}" é usada pelo código — não pode ser excluída${usedBy}` })
-    }
-    // tela do menu que o código usa não vira recurso (R) nem vai ao grupo Super: ficaria inalcançável para todos os clientes
-    if (uses.length && after && isMenuScreen(before.kind, before.groupDefault) && !isMenuScreen(after.kind, after.groupDefault)) {
-      out.push({
-        code: 'INTERFACE_KEY_IN_USE', field: isScreen(after.kind) ? 'groupDefault' : 'kind',
-        message: `A interface "${beforeKey}" é tela do menu e o código a usa — não pode virar recurso (R) nem ir ao grupo Super${usedBy}`,
-      })
-    }
-  }
-  if (after) {
-    const have = new Set(after.privilegeIds.map(Number))
-    const rules: InterfaceRules = { screen: isScreen(after.kind), configurable: after.configurable ?? false }
-    for (const r of requiredPairsOf(after.i18nKey, rules, consumed, reserved)) {
-      if (have.has(r.privilegeId)) continue
-      out.push({
-        code: 'CATALOG_PAIR_IN_USE', field: 'privilegeIds',
-        message: `${r.privilege} (${r.privilegeId}) não pode sair do catálogo de "${after.i18nKey ?? '(sem chave)'}" — usado por: ${r.by}`,
-      })
-    }
-  }
-  return out
-}
-
-/**
- * A mudança num privilégio (`id` null = criação; `description` null = exclusão) recria o C1? Recusa: apagar ou renomear um
- * privilégio que o código consome pelo NOME — EXATO, nem a caixa muda (view + biblioteca — D-PV53/A-PV26) — e dar a OUTRA linha o nome
- * de um privilégio consumido, na comparação mais frouxa (caixa e espaços das pontas não contam — um 2º verbo confundido com o 1º).
- */
-export function privilegeCatalogViolations(
-  id: number | null, description: string | null, consumed: readonly ConsumedPrivilege[] = consumedPrivileges(),
-): CatalogViolation[] {
-  const out: CatalogViolation[] = []
-  const own = id === null ? null : consumedNameOf(id, consumed)
-  if (own && (description === null || !exactName(description, own))) {
-    out.push({
-      code: 'PRIVILEGE_IN_USE', field: description === null ? 'id' : 'description',
-      message: `O privilégio ${own} (${id}) é consumido pelo NOME — ${description === null ? 'não pode ser excluído' : `o nome tem de ser "${own}"`}: ` +
-        brief(privilegeConsumersOf(id!, consumed)),
-    })
-  }
-  if (description !== null) {
-    for (const name of Object.keys(PRIVILEGE_ID) as PrivilegeName[]) {
-      const pid = PRIVILEGE_ID[name]
-      // A-PV27 (gate adversarial do delta da costura A1): TODO o vocabulário fechado da biblioteca (`PRIVILEGE_NAMES`), consumido ou não
-      // — a view e a biblioteca leem QUALQUER linha com esse nome como o verbo (ex.: um 2º CATALOGAR antes do seed 66 da `merchandise`)
-      if (pid === id || !collidesWith(description, name)) continue
-      out.push({
-        code: 'PRIVILEGE_IN_USE', field: 'description',
-        message: `"${description}" é o nome do privilégio ${name} (${pid}) do vocabulário do veredito — outra linha com o mesmo nome seria ` +
-          'lida como ele',
-      })
-    }
-  }
-  return out
-}
-
-const VIOLATION_PRIORITY: readonly CatalogViolation['code'][] = [
-  'INTERFACE_KEY_IN_USE', 'INTERFACE_KEY_RETIRED', 'PRIVILEGE_IN_USE', 'PRIVILEGE_NAME_TAKEN', 'PRIVILEGE_NAME_RETIRED', 'CATALOG_PAIR_IN_USE',
-]
-
-/** 409 com TODAS as violações em `fields[]` (a tela mostra a primeira; o código do erro é o da mais grave). */
-export function assertNoCatalogViolation(violations: readonly CatalogViolation[]): void {
-  if (!violations.length) return
-  const code = VIOLATION_PRIORITY.find(c => violations.some(v => v.code === c))!
-  const first = violations.find(v => v.code === code)!
-  throw new HttpError(409, violations.length === 1 ? first.message : `${first.message} (e mais ${violations.length - 1})`,
-    violations.map(v => ({ field: v.field, message: v.message })), ErrorCodes[code])
-}
+// AUTH.E7.P2 (D-AU25, 2026-12-14): as guardas do REGISTRO (D-PV42 — chave congelada, privilégio consumido) saíram com as escritas do
+// catálogo (POST/PUT/DELETE de interfaces e privilégios); o registro é escrito pela auth-api.

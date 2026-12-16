@@ -1,8 +1,8 @@
 /// <reference types="jest" />
 // CONFERÊNCIA do catálogo de privilégios (D-PV9 — Valdo 2026-10-18; IGUALDADE por interface da D-PV51, 2026-10-27; alarme sem recusar
-// subir — D-PV52): o registro vivo e ativo (`setes_central.tb_interface_has_privilege`) tem de ser IGUAL a o que o código opera (lista à
-// mão ∪ tabela do roteador — D-PV14) ∪ VISUALIZAR em toda tela ∪ CONFIGURAR em toda interface com config/campo (+ general-configs — D-PV25)
-// ∪ reservados. Par faltando ou sobrando = ALARME no log, o servidor sobe assim mesmo. Provas sem banco (o pool é dublado).
+// subir — D-PV52): o registro vivo e ativo (`setes_central.tb_interface_has_privilege`) tem de ser IGUAL a o que o código opera (a
+// declaração do pacote da auth-api — D-AU38, fora o CONFIGURAR derivado da engrenagem — D-AU39) ∪ VISUALIZAR em toda tela ∪ CONFIGURAR
+// em toda interface com config/campo (+ general-configs — D-PV25) ∪ reservados. Par faltando ou sobrando = ALARME no log, o servidor sobe assim mesmo. Provas sem banco (o pool é dublado).
 jest.mock('@shared/db/connection', () => ({
   __esModule: true, default: { query: jest.fn(), getConnection: jest.fn(), on: jest.fn(), end: jest.fn() },
 }))
@@ -10,18 +10,15 @@ jest.mock('@shared/logger/logger', () => ({ __esModule: true, default: { info: j
 
 import pool from '@shared/db/connection'
 import logger from '@shared/logger/logger'
-import router from '../gateway/router'
 import {
   privilegeCatalogProblems, consumedPrivileges, CONSUMED_PRIVILEGES, RESERVED_PRIVILEGES, PRIVILEGE_ID, CONFIGURE_RULE_KEYS, pairKey,
-  absentMarkHolds, CatalogPairRow, PrivilegeDefinitionRow, ConsumedPrivilege, CatalogFacts, PrivilegeCatalogProblems,
+  absentMarkHolds, registryRequires, CatalogPairRow, PrivilegeDefinitionRow, ConsumedPrivilege, CatalogFacts, PrivilegeCatalogProblems,
 } from '@shared/auth/privilege-catalog'
 import { APP_INTERFACE_ROUTE_KEYS } from '@shared/auth/app-interface-routes'
 import {
   assertPrivilegeCatalog, privilegeCatalogAlarms, CATALOG_PAIRS_SQL, PRIVILEGES_SQL, SCREEN_INTERFACES_SQL, CONFIGURABLE_INTERFACES_SQL,
   INTERFACE_KEYS_SQL,
 } from '@shared/auth/assert-privilege-catalog'
-
-void router                                                     // montar o gateway registra as guardas (a tabela da D-PV14)
 
 const query = (pool as unknown as { query: jest.Mock }).query
 const warn = (logger as unknown as { warn: jest.Mock }).warn
@@ -44,11 +41,11 @@ const ALL_KEYS = [...SCREENS, ...RESOURCES]
 
 const CONSUMED = consumedPrivileges()
 
-/** O registro EXATAMENTE como a D-PV51 pede (operados fora os ausentes ∪ VISUALIZAR nas telas ∪ CONFIGURAR da regra ∪ reservados). */
+/** O registro EXATAMENTE como a D-PV51 pede (operados fora os ausentes e os derivados ∪ VISUALIZAR nas telas ∪ CONFIGURAR da regra ∪ reservados). */
 function expectedCatalog(consumed: readonly ConsumedPrivilege[] = CONSUMED, configurable: readonly string[] = CONFIGURABLE): CatalogPairRow[] {
   const out = new Map<string, CatalogPairRow>()
   const add = (k: string, id: number): void => { out.set(pairKey(k, id), { interfaceKey: k, privilegeId: id }) }
-  for (const c of consumed) if (!absentMarkHolds(c)) add(c.interface, PRIVILEGE_ID[c.privilege])
+  for (const c of consumed) if (registryRequires(c)) add(c.interface, PRIVILEGE_ID[c.privilege])
   for (const s of SCREENS) add(s, PRIVILEGE_ID.VISUALIZAR)
   for (const k of [...configurable, ...CONFIGURE_RULE_KEYS]) add(k, PRIVILEGE_ID.CONFIGURAR)
   for (const r of RESERVED_PRIVILEGES) add(r.interface, PRIVILEGE_ID[r.privilege])
@@ -65,10 +62,13 @@ const EMPTY: PrivilegeCatalogProblems = {
 }
 
 describe('D-PV51 — conferência do catálogo, igualdade por interface (pura)', () => {
-  it('o conjunto operado inclui a tabela do roteador (D-PV14): o CRUD de um cadastro guardado vem só dela', () => {
-    expect(CONSUMED.length).toBeGreaterThan(CONSUMED_PRIVILEGES.length)
+  it('o conjunto operado é a declaração do pacote (D-AU38), com o CRUD da guarda por roteador e o CONFIGURAR derivado (D-AU39)', () => {
+    expect(CONSUMED).toEqual(CONSUMED_PRIVILEGES.map(c => ({ ...c, consumers: [...c.consumers] })))
     const customers = CONSUMED.filter(c => c.interface === 'customers' && c.consumers.includes('api')).map(c => c.privilege).sort()
     expect(customers).toEqual(['ALTERAR', 'EXCLUIR', 'INSERIR', 'VISUALIZAR'])
+    const derived = CONSUMED.filter(c => c.derivedBy)
+    expect(derived.length).toBeGreaterThan(0)
+    expect(derived.filter(c => c.privilege !== 'CONFIGURAR' || c.consumers.join() !== 'app' || registryRequires(c))).toEqual([])
   })
 
   it('o registro IGUAL ao esperado: nenhum problema, nenhum alarme', () => {
@@ -113,10 +113,10 @@ describe('D-PV51 — conferência do catálogo, igualdade por interface (pura)',
       .map(m => `${m.interface}|${m.privilege}`)).toEqual(['partnerships|VISUALIZAR'])
   })
 
-  it('REGRA do CONFIGURAR: interface com config/campo (inclusive recurso) e general-configs sem o par gritam UMA vez', () => {
+  it('REGRA do CONFIGURAR: com config/campo o par é DERIVADO (D-AU29 — sem linha no registro, sem alarme); general-configs sem o par grita', () => {
     const cut = without(without(without(expectedCatalog(), 'billing', 11), 'general-configs', 11), 'customers', 11)
     const p = privilegeCatalogProblems(facts(cut))
-    expect(p.configureMissing).toEqual(['billing', 'customers', 'general-configs'])
+    expect(p.configureMissing).toEqual(['general-configs'])
     expect({ ...p, configureMissing: [] }).toEqual(EMPTY)
     // general-configs só é exigida se existir (a regra fala das interfaces vivas)
     const noGeneral = privilegeCatalogProblems(facts(without(expectedCatalog(), 'general-configs', 11),
@@ -125,6 +125,23 @@ describe('D-PV51 — conferência do catálogo, igualdade por interface (pura)',
     // CONFIGURAR registrado numa interface SEM config nem campo e sem engrenagem que o pergunte SOBRA
     const extra = privilegeCatalogProblems(facts([...expectedCatalog(), { interfaceKey: 'cashier', privilegeId: 11 }]))
     expect(extra.surplus.map(s => `${s.interface}|${s.privilege}`)).toEqual(['cashier|CONFIGURAR'])
+  })
+
+  it('D-AU39: o CONFIGURAR DERIVADO da engrenagem não é exigido; sem config nem campo, registrado SOBRA (a engrenagem nem aparece)', () => {
+    // countries: a engrenagem do app pergunta o CONFIGURAR (derivado na declaração) e o recorte não tem config nela
+    expect(CONSUMED.find(c => c.interface === 'countries' && c.privilege === 'CONFIGURAR')?.derivedBy).toBeTruthy()
+    expect(CONFIGURABLE).not.toContain('countries')
+    const bare = privilegeCatalogProblems(facts(expectedCatalog()))
+    expect(bare).toEqual(EMPTY)                                     // sem linha e sem config: nenhum alarme
+    const registered = privilegeCatalogProblems(facts([...expectedCatalog(), { interfaceKey: 'countries', privilegeId: 11 }]))
+    expect(registered.surplus.map(s => `${s.interface}|${s.privilege}`)).toEqual(['countries|CONFIGURAR'])
+    expect({ ...registered, surplus: [] }).toEqual(EMPTY)
+    // com config (settlements no recorte): o par vem da REGRA do CONFIGURAR (derivado — D-AU29), registrado ou não
+    expect(privilegeCatalogProblems(facts(without(expectedCatalog(), 'settlements', 11)))).toEqual(EMPTY)
+    // a MESMA linha sem a marca derivedBy voltaria a ser exigida — a marca é o que solta o par
+    const unmarked = CONSUMED.map(c => (c.interface === 'countries' && c.privilege === 'CONFIGURAR' ? { ...c, derivedBy: undefined } : c))
+    expect(privilegeCatalogProblems(facts(expectedCatalog()), unmarked).missing.map(m => `${m.interface}|${m.privilege}`))
+      .toEqual(['countries|CONFIGURAR'])
   })
 
   it('o nome é EXATO (A-PV26 — view + biblioteca decidem pelo nome binário): caixa, espaço, nome trocado ou privilégio morto grita', () => {
@@ -211,8 +228,9 @@ describe('D-PV9/D-PV52 — conferência no boot (alarme, nunca derruba)', () => 
   it('registro igual ao esperado: OK, sem nenhum aviso', async () => {
     query.mockImplementation(answer(expectedCatalog()))
     const absent = CONSUMED.filter(absentMarkHolds).length
-    expect(await assertPrivilegeCatalog()).toBe(
-      `OK — ${CONSUMED.length - absent} par(es) operado(s) no catálogo (${absent} ausente(s) por decisão, ${RESERVED_PRIVILEGES.length} reservado(s))`)
+    const derived = CONSUMED.filter(c => c.derivedBy).length
+    expect(await assertPrivilegeCatalog()).toBe(`OK — ${CONSUMED.length - absent - derived} par(es) operado(s) no catálogo (${absent} ` +
+      `ausente(s) por decisão, ${derived} derivado(s) — D-AU39, ${RESERVED_PRIVILEGES.length} reservado(s))`)
     expect(warn).not.toHaveBeenCalled()
   })
 
@@ -234,15 +252,17 @@ describe('D-PV9/D-PV52 — conferência no boot (alarme, nunca derruba)', () => 
     expect(warn.mock.calls.map(c => String(c[0])).some(l => l.includes('sem CONFIGURAR'))).toBe(true)
   })
 
-  it('a tabela do roteador vazia (gateway não montado) é alarme próprio', async () => {
+  it('D-AU38: a conferência não depende do gateway montado — sem nenhum módulo da guarda, o registro igual dá OK sem aviso', async () => {
     await jest.isolateModulesAsync(async () => {
-      // registro novo de módulos: a peça da guarda nasce sem nenhum módulo montado
+      // registro novo de módulos: a peça da guarda nasce sem nenhum módulo montado (a tabela do roteador VAZIA)
       const isolatedPool = (await import('@shared/db/connection')).default as unknown as { query: jest.Mock }
       const isolatedLog = (await import('@shared/logger/logger')).default as unknown as { warn: jest.Mock }
       isolatedPool.query.mockImplementation(answer(expectedCatalog(CONSUMED_PRIVILEGES)))
       const { assertPrivilegeCatalog: isolated } = await import('@shared/auth/assert-privilege-catalog')
-      await isolated()
-      expect(isolatedLog.warn.mock.calls.map(c => String(c[0]))).toContainEqual(expect.stringContaining('tabela da guarda por roteador está VAZIA'))
+      const { listGatedModules } = await import('@shared/auth/module-privilege-gate')
+      expect(listGatedModules()).toEqual([])
+      await expect(isolated()).resolves.toMatch(/^OK — /)
+      expect(isolatedLog.warn).not.toHaveBeenCalled()
     })
   })
 

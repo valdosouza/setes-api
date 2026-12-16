@@ -1,9 +1,8 @@
 import pool from '@shared/db/connection'
 import logger from '@shared/logger/logger'
-import { listGatedModules } from '@shared/auth/module-privilege-gate'
 import {
-  PRIVILEGE_ID, MENU_PRIVILEGE, CONFIGURE_PRIVILEGE, RESERVED_PRIVILEGES, privilegeCatalogProblems, absentMarkHolds, consumedPrivileges,
-  CatalogPairRow, PrivilegeDefinitionRow, PrivilegeCatalogProblems, PrivilegeName, ConsumedPrivilege,
+  PRIVILEGE_ID, MENU_PRIVILEGE, CONFIGURE_PRIVILEGE, RESERVED_PRIVILEGES, privilegeCatalogProblems, absentMarkHolds, registryRequires,
+  consumedPrivileges, CatalogPairRow, PrivilegeDefinitionRow, PrivilegeCatalogProblems, PrivilegeName, ConsumedPrivilege,
 } from '@shared/auth/privilege-catalog'
 
 /**
@@ -11,8 +10,9 @@ import {
  * recusar subir — D-PV52, Valdo 2026-10-27: "manter o alarme no boot; o gate é o teste e a publicação"; conhecimento negativo: não
  * "endurecer" o boot depois). A IGUALDADE da D-PV51, por interface: o registro VIVO e ATIVO (`setes_central.tb_interface_has_privilege`,
  * pelo MESMO predicado da view `vw_user_access` — vínculo `active='S'`/`deleted='N'` + `tb_privilege` viva + interface viva) tem de ser
- * igual a: o que o código opera (`consumedPrivileges()` — a lista à mão ∪ a tabela do roteador, D-PV14) ∪ VISUALIZAR em toda tela (o
- * menu) ∪ CONFIGURAR em toda interface com config/campo + `general-configs` (D-PV25) ∪ os reservados. Uma linha `[ALARME D-PV9]` por
+ * igual a: o que o código opera (`consumedPrivileges()` — a DECLARAÇÃO do pacote da auth-api, D-AU38, que a cerca confere contra o
+ * código; o CONFIGURAR derivado da engrenagem não é exigido, D-AU39) ∪ VISUALIZAR em toda tela (o menu) ∪ CONFIGURAR em toda
+ * interface com config/campo + `general-configs` (D-PV25) ∪ os reservados. Uma linha `[ALARME D-PV9]` por
  * classe: par faltando, par SOBRANDO (D-PV51), nome trocado/repetido (app e view comparam pelo NOME), tela sem VISUALIZAR, interface sem
  * CONFIGURAR, reservado fora do catálogo, marca `absentBy` desatualizada, `i18n_key` repetida ou fora da forma (D-PV42). Falha de leitura
  * = alarme, nunca derruba o boot. Só SELECT no `setes_central`. É a ÚLTIMA linha: antes dela vêm a cerca (jest), o teste ao vivo e a
@@ -59,7 +59,7 @@ export function privilegeCatalogAlarms(p: PrivilegeCatalogProblems): string[] {
   if (p.surplus.length) {
     out.push(`${ALARM} ${p.surplus.length} par(es) REGISTRADO(S) que nenhum código opera (D-PV51) — promessa falsa na tela de permissões: ` +
       `${p.surplus.map(s => `${s.interface} × ${s.privilege ?? s.description ?? '?'} (${s.privilegeId})`).join(', ')}. ` +
-      'Retirar do catálogo (soft delete — D-PR37) ou marcar como reservado COM a decisão (RESERVED_PRIVILEGES).')
+      'Retirar do catálogo (soft delete — D-PR37) ou marcar como reservado COM a decisão (`reserved` da declaração da auth-api — D-AU38).')
   }
   if (p.misnamed.length) {
     out.push(`${ALARM} privilégio consumido sem linha viva ou com nome trocado em tb_privilege — app e view comparam pelo NOME: ` +
@@ -78,8 +78,8 @@ export function privilegeCatalogAlarms(p: PrivilegeCatalogProblems): string[] {
       `${CONFIGURE_PRIVILEGE} — a engrenagem some e o valor da institution não se grava (D-PV25): ${p.configureMissing.join(', ')}.`)
   }
   if (p.reservedAbsent.length) {
-    out.push(`${ALARM} par RESERVADO por decisão fora do catálogo — falta o seed, ou a marca apodreceu (RESERVED_PRIVILEGES em ` +
-      `src/shared/auth/privilege-catalog.ts): ${p.reservedAbsent.map(a => pairText(a.interface, a.privilege)).join(', ')}.`)
+    out.push(`${ALARM} par RESERVADO por decisão fora do catálogo — falta o seed, ou a marca apodreceu ("reserved" da ` +
+      `declaração do pacote auth-api — D-AU38): ${p.reservedAbsent.map(a => pairText(a.interface, a.privilege)).join(', ')}.`)
   }
   if (p.duplicateKeys.length) {
     out.push(`${ALARM} i18n_key repetida em interfaces vivas — a resolução por chave pega uma linha sem ordem e o menu pelo id; o par pode ` +
@@ -90,15 +90,15 @@ export function privilegeCatalogAlarms(p: PrivilegeCatalogProblems): string[] {
       `colação do banco, mas o app e esta conferência comparam exato: ${p.nonCanonicalKeys.join(', ')}.`)
   }
   if (p.absentButPresent.length) {
-    out.push(`${ALARM} par marcado "ausente por decisão" na lista já está no catálogo — tirar o par do catálogo ou a marca absentBy de ` +
-      `src/shared/auth/privilege-catalog.ts: ${p.absentButPresent.map(a => pairText(a.interface, a.privilege)).join(', ')}.`)
+    out.push(`${ALARM} par marcado "ausente por decisão" na lista já está no catálogo — tirar o par do catálogo ou a marca absentBy da ` +
+      `declaração do pacote auth-api (D-AU38): ${p.absentButPresent.map(a => pairText(a.interface, a.privilege)).join(', ')}.`)
   }
   return out
 }
 
 /**
  * Lê o catálogo e devolve os problemas (sem log) — usada pelo boot, pelo `scripts/check-privilege-catalog.ts` e pelo teste ao vivo.
- * `consumed` padrão = `consumedPrivileges()`: o gateway tem de estar montado (no boot está; o script e o teste o importam antes).
+ * `consumed` padrão = `consumedPrivileges()` (a declaração do pacote — não depende do gateway montado, D-AU38).
  */
 export async function readPrivilegeCatalogProblems(
   consumed: readonly ConsumedPrivilege[] = consumedPrivileges(),
@@ -128,18 +128,16 @@ const warnSafely = (line: string): void => { try { logger.warn(line) } catch { /
 /** Boot: confere, grita cada problema no log e devolve o resumo. NUNCA lança (D-PV9/D-PV52: alarme, sem recusar subir). */
 export async function assertPrivilegeCatalog(): Promise<string> {
   try {
-    // a tabela do roteador vazia = o gateway não foi montado: os pares da guarda por roteador não seriam conferidos (D-PV14)
-    if (listGatedModules().length === 0) {
-      warnSafely(`${ALARM} a tabela da guarda por roteador está VAZIA — os pares dela (D-PV2/D-PV14) não foram conferidos`)
-    }
     const consumed = consumedPrivileges()
     const problems = await readPrivilegeCatalogProblems(consumed)
     const alarms = privilegeCatalogAlarms(problems)
     for (const a of alarms) warnSafely(a)
     const absent = consumed.filter(absentMarkHolds).length
-    const required = consumed.length - absent
+    const derived = consumed.filter(c => !absentMarkHolds(c) && !registryRequires(c)).length
+    const required = consumed.filter(registryRequires).length
     if (alarms.length === 0) {
-      return `OK — ${required} par(es) operado(s) no catálogo (${absent} ausente(s) por decisão, ${RESERVED_PRIVILEGES.length} reservado(s))`
+      return `OK — ${required} par(es) operado(s) no catálogo (${absent} ausente(s) por decisão, ${derived} derivado(s) — D-AU39, ` +
+        `${RESERVED_PRIVILEGES.length} reservado(s))`
     }
     return `ALARME — ${problems.missing.length} par(es) faltando, ${problems.surplus.length} sobrando, ` +
       `${problems.misnamed.length + problems.duplicateNames.length} nome(s) trocado(s)/repetido(s), ` +

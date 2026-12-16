@@ -28,7 +28,8 @@ describe('seed 83 — CONSULTAR em order-returns e o app na lista (NFE.E1.P10.T1
   it('a lista diz que o app consome TRANSMITIR e CONSULTAR em orders e em order-returns; o CANCELAR só no pedido', () => {
     for (const k of ['orders', 'order-returns']) {
       for (const p of ['TRANSMITIR', 'CONSULTAR']) {
-        expect([k, p, [...of(k, p)!.consumers].sort()]).toEqual([k, p, ['app', 'nfse']])
+        // a API da NF-e também (a declaração da auth-api lê a nfe-api — D-AU38, setes-api:AUTH.E7.P2.T7)
+        expect([k, p, [...of(k, p)!.consumers].sort()]).toEqual([k, p, ['app', 'nfe', 'nfse']])
         expect([k, p, of(k, p)!.absentBy]).toEqual([k, p, undefined])
       }
     }

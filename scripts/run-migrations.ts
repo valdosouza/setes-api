@@ -7,11 +7,12 @@ import dotenv from 'dotenv'
 dotenv.config()
 
 import { runMigrationsForAllInstitutions } from '../src/migrations/runner'
-import pool from '@shared/db/connection'
+import { endMigrationPool } from '../src/migrations/migration-pool'
 
+// AUTH.E7.P2.T3: pela conta de MIGRAÇÃO (DB_MIGRATION_USER) — o runner não usa a conta do app
 async function main() {
   await runMigrationsForAllInstitutions()
-  await pool.end()
+  await endMigrationPool()
 }
 
 main().catch(err => {

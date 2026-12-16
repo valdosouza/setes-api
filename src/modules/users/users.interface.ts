@@ -39,33 +39,16 @@ export interface UserRow {
   invite?:       'pending' | 'withdrawn' | 'accepted' | null
 }
 
+/** AUTH.E7.P2 (D-AU25/D-AU33): o cadastro grava só a pessoa e o e-mail de login — senha, ativo e vínculo são da auth-api. */
 export interface UserInput {
   nameCompany: string
   nickTrade:   string
   /** D-PV19/D-UC1: o e-mail de LOGIN é imutável — no PUT tem de ser o atual (409 LOGIN_EMAIL_IMMUTABLE se diferir). */
   email:       string
-  /** null/ausente no PUT = mantém a senha atual. */
-  password?:   string | null
-  /** D-PV19/D-UC2: ativo do VÍNCULO com o estabelecimento alvo; ausente no PUT = não mexe. */
-  active?:     'S' | 'N'
 }
 
-/** PUT: o alvo do "ativo" — super informa `institutionId`; admin tem o alvo forçado ao JWT. */
-export interface UserUpdateInput extends UserInput {
-  institutionId?: number | null
-}
-
-/**
- * POST pode já vincular a uma institution (workflow 2026-07-12):
- * super → institutionId do body (aba Usuários do Estabelecimento);
- * admin do cliente → SEMPRE a institution do JWT (o service força).
- */
-export interface UserCreateInput extends UserInput {
-  /** Na criação o ativo da credencial é obrigatório (o DTO dá 'S' por padrão); o vínculo nasce vivo. */
-  active:         'S' | 'N'
-  institutionId?: number | null
-  kind?:          string | null   // perfil do vínculo (default 'user')
-}
+export type UserUpdateInput = UserInput
+export type UserCreateInput = UserInput
 
 /** Quem opera o cadastro (derivado do JWT no controller). */
 /** Linha do lookup de instituições do critério "instituição" (só Super — D-BA24). */

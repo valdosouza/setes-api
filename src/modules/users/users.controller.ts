@@ -5,15 +5,12 @@ import { parseListQuery, pagedEnvelope } from '@shared/list'
 import { assertClientRequired } from '@shared/field-config'
 import { isSuper } from '@shared/auth/roles'
 import { UserScope } from './users.interface'
-import {
-  userCreateDto, userUpdateDto, userInstitutionsDto, userPrivilegesDto, userInviteWithdrawDto,
-} from './users.dto'
+import { userCreateDto, userUpdateDto, USERS_CATALOG_FIELDS } from './users.dto'
 import {
   fetchUsers, fetchUser, createUser, editUser,
-  fetchInstitutionLinks, saveInstitutionLinks,
-  fetchUserPrivileges, saveUserPrivileges,
+  fetchInstitutionLinks,
+  fetchUserPrivileges,
   userSearchCriteriaFor, fetchUserSearchCriteria, fetchInstitutionLookup,
-  withdrawUserInvite,
 } from './users.service'
 
 /** Escopo derivado do JWT: super opera qualquer institution; admin, a sua. */
@@ -77,7 +74,7 @@ export async function create(req: Request, res: Response): Promise<void> {
   const body = parseBody(userCreateDto, req, res)
   if (body === null) return
   try {
-    await assertClientRequired(req.institution!, 'users', body)
+    await assertClientRequired(req.institution!, 'users', body, {}, USERS_CATALOG_FIELDS)
     const result = await createUser(scopeOf(req), body)
     logger.info('Usuário criado', result)
     res.status(201).json({ ok: true, data: result })
@@ -92,7 +89,7 @@ export async function update(req: Request, res: Response): Promise<void> {
   const body = parseBody(userUpdateDto, req, res)
   if (body === null) return
   try {
-    await assertClientRequired(req.institution!, 'users', body)
+    await assertClientRequired(req.institution!, 'users', body, {}, USERS_CATALOG_FIELDS)
     await editUser(scopeOf(req), id, body)
     res.json({ ok: true })
   } catch (err) {
@@ -115,30 +112,6 @@ export async function getPrivileges(req: Request, res: Response): Promise<void> 
   }
 }
 
-export async function putPrivileges(req: Request, res: Response): Promise<void> {
-  const id = parseId(req, res)
-  if (id === null) return
-  const interfaceId = Number(req.params.interfaceId)
-  if (!Number.isInteger(interfaceId) || interfaceId <= 0) {
-    res.status(400).json({ error: 'interfaceId inválido' })
-    return
-  }
-  const body = parseBody(userPrivilegesDto, req, res)
-  if (body === null) return
-  try {
-    await saveUserPrivileges(
-      scopeOf(req), id, interfaceId, body.privilegeIds, body.institutionId ?? null)
-    // trilha (gate socrático da D-PV11): quem concedeu o quê a quem — inclusive a liberação da tela delegável
-    logger.info('Privilégios do usuário atualizados', {
-      userId: id, interfaceId, privilegeIds: body.privilegeIds,
-      byInstitutionId: req.institution!.institutionId, byUserId: req.institution!.userId, byRole: req.institution!.role,
-    })
-    res.json({ ok: true })
-  } catch (err) {
-    handleError(res, err, 'users/:id/privileges/:interfaceId PUT')
-  }
-}
-
 export async function listInstitutions(req: Request, res: Response): Promise<void> {
   const id = parseId(req, res)
   if (id === null) return
@@ -149,30 +122,3 @@ export async function listInstitutions(req: Request, res: Response): Promise<voi
   }
 }
 
-export async function putInstitutions(req: Request, res: Response): Promise<void> {
-  const id = parseId(req, res)
-  if (id === null) return
-  const body = parseBody(userInstitutionsDto, req, res)
-  if (body === null) return
-  try {
-    await saveInstitutionLinks(scopeOf(req), id, body.links)
-    logger.info('Vínculos do usuário atualizados', { userId: id, total: body.links.length })
-    res.json({ ok: true })
-  } catch (err) {
-    handleError(res, err, 'users/:id/institutions PUT')
-  }
-}
-
-/** POST /api/users/:id/invite/withdraw — D-UC15 (CONV.E2.P2.T4): retira o convite ainda não aceito. */
-export async function withdrawInvite(req: Request, res: Response): Promise<void> {
-  const id = parseId(req, res)
-  if (id === null) return
-  const body = parseBody(userInviteWithdrawDto, req, res)
-  if (body === null) return
-  try {
-    await withdrawUserInvite(scopeOf(req), id, body.institutionId ?? null)   // o service registra o alvo RESOLVIDO (gate P6)
-    res.json({ ok: true })
-  } catch (err) {
-    handleError(res, err, 'users/:id/invite/withdraw POST')
-  }
-}

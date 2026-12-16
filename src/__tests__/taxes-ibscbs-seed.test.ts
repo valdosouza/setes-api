@@ -23,7 +23,7 @@ const sqlOnly = seed.split('\n').filter(l => !l.trimStart().startsWith('--')).ma
 const flat = sqlOnly.replace(/\s+/g, ' ')
 
 describe('seed 86 — interface taxes-ibscbs', () => {
-  it('o código opera o CRUD da interface pela guarda por roteador (VISUALIZAR, INSERIR, ALTERAR, EXCLUIR) — nada à mão', () => {
+  it('o código opera o CRUD da interface pela guarda por roteador (VISUALIZAR, INSERIR, ALTERAR, EXCLUIR) — e a declaração o traz (D-AU38)', () => {
     const rows = listGatedRoutes().filter(r => r.moduleKey === KEY)
     expect(rows.map(r => [r.method, r.path, r.privilegeId, r.interfaces.join('|')])).toEqual([
       ['GET', '/', PRIVILEGE_VISUALIZAR, KEY],
@@ -34,7 +34,8 @@ describe('seed 86 — interface taxes-ibscbs', () => {
       ['DELETE', '/:id', PRIVILEGE_EXCLUIR, KEY],
     ])
     expect([PRIVILEGE_INSERIR, PRIVILEGE_ALTERAR, PRIVILEGE_EXCLUIR, PRIVILEGE_VISUALIZAR, PRIVILEGE_CONFIGURAR]).toEqual([1, 2, 3, 6, 11])
-    expect(CONSUMED_PRIVILEGES.filter(c => c.interface === KEY)).toEqual([])
+    expect(CONSUMED_PRIVILEGES.filter(c => c.interface === KEY).map(c => `${c.privilege}:${c.consumers.join('+')}`).sort())
+      .toEqual(['ALTERAR:api', 'EXCLUIR:api', 'INSERIR:api', 'VISUALIZAR:api'])
   })
 
   it('A-CLS8: a chave fica FORA das rotas do app até o setes-app:IBS.E5.P1 ter a tela (ao contrário do seed 82)', () => {

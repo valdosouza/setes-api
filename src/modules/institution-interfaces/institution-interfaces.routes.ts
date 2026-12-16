@@ -56,39 +56,4 @@ router.get('/', controller.list)
  */
 router.get('/:id', controller.getOne)
 
-/**
- * @swagger
- * /api/institution-interfaces/{id}/interfaces/{interfaceId}:
- *   put:
- *     summary: UMA marca do contrato (D-PV34) — concede ou revoga uma interface do estabelecimento; idempotente
- *     tags: [InstitutionInterfaces]
- *     security:
- *       - BearerAuth: []
- *     parameters:
- *       - in: path
- *         name: id
- *         required: true
- *         schema: { type: integer }
- *       - in: path
- *         name: interfaceId
- *         required: true
- *         schema: { type: integer }
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             required: [linked]
- *             properties:
- *               linked: { type: boolean, description: 'true concede, false revoga (soft)' }
- *     responses:
- *       200: { description: '{ ok, data: { interfaceId, linked, changed } } — linked = estado DEPOIS da marca; changed = false quando já estava assim' }
- *       400: { description: 'Corpo inválido, interface fora do catálogo, ou não vendável (INTERFACE_NOT_SELLABLE — D-PV35)' }
- *       403: { description: 'Sem a liberação do Super (ALTERAR), fora da Setes, ou o estabelecimento é a própria Setes (SETES_INTERFACES_SUPER_ONLY)' }
- *       404: { description: Estabelecimento não encontrado }
- *       409: { description: 'Revogar interface ESTRUTURAL pela porta delegada (INTERFACE_STRUCTURAL_LOCKED — D-PV35)' }
- */
-router.put('/:id/interfaces/:interfaceId', controller.putLink)
-
 export default router

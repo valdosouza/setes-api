@@ -21,15 +21,11 @@ import 'dotenv/config'
 import fs from 'fs'
 import path from 'path'
 import mysql from 'mysql2/promise'
-import router from '../src/gateway/router'
-import { listGatedModules } from '../src/shared/auth/module-privilege-gate'
 import {
   CATALOG_PAIRS_SQL, PRIVILEGES_SQL, SCREEN_INTERFACES_SQL, CONFIGURABLE_INTERFACES_SQL, INTERFACE_KEYS_SQL, privilegeCatalogAlarms,
 } from '../src/shared/auth/assert-privilege-catalog'
 import { consumedPrivileges, privilegeCatalogProblems, RESERVED_PRIVILEGES } from '../src/shared/auth/privilege-catalog'
 import { stripCatalogUnique, copyCatalogRows } from './catalog-probe-copy'
-
-void router                                                     // montar o gateway registra as guardas (a tabela da D-PV14)
 
 const PROBE = 'prova_cat_central'
 const SQL_DIR = process.env.SQL_DIR ?? path.resolve(__dirname, '../../sql')
@@ -64,7 +60,6 @@ async function alarmsOf(conn: mysql.Connection): Promise<string[]> {
 }
 
 async function main(): Promise<void> {
-  if (listGatedModules().length === 0) { console.error('a tabela da guarda por roteador está vazia — o gateway não montou'); process.exit(2) }
   const conn = await mysql.createConnection({
     host: process.env.DB_HOST, port: Number(process.env.DB_PORT ?? 3306), user: process.env.DB_USER, password: process.env.DB_PASSWORD,
     multipleStatements: true,                                   // o seed vai INTEIRO (há ';' dentro de literal — o 65 tem '10=10;25=25…')

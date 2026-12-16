@@ -1,16 +1,17 @@
 /// <reference types="jest" />
 // D-GE3 (frente do grupo de estabelecimentos, Rodada 1, Valdo 2026-10-18 — passo setes-api:GRUPO.E3.P1): o privilégio é POR
 // ESTABELECIMENTO. Com duas institutions no MESMO schema (o grupo), a concessão dada na matriz NÃO vale na filial — nem na leitura do
-// cadastro de privilégios, nem na escrita (conceder e revogar numa não toca a outra), nem no veredito (a `vw_user_access` da 076).
+// cadastro de privilégios, nem no veredito (a `vw_user_access` da 076). setes-api:AUTH.E7.P2 (D-AU25, 2026-12-14): a ESCRITA da concessão
+// (conceder e revogar numa sem tocar a outra) saiu com o `setUserPrivileges` — a concessão é gravada pela auth-api; ficam a leitura e o veredito.
 // O pool é MOCKADO pela fixture `two-institutions`: só os predicados de institution que o PRÓPRIO SQL expressa são aplicados — sem o
 // predicado o leitor recebe o schema inteiro, como o MySQL faria. A prova contra o banco real é o `scripts/prove-user-access-views.ts`.
 import fs from 'fs'
 import path from 'path'
 import pool from '../shared/db/connection'
 import {
-  listUserPrivileges, listDelegableSuperPrivileges, setUserPrivileges,
+  listUserPrivileges, listDelegableSuperPrivileges,
 } from '../modules/users/users.repository'
-import { GROUP_SCHEMA, MATRIZ, FILIAL, normalizeSql, paramOf, scopedByInstitution } from '../test-setup/two-institutions'
+import { GROUP_SCHEMA, MATRIZ, FILIAL, paramOf, scopedByInstitution } from '../test-setup/two-institutions'
 
 jest.mock('../shared/db/connection', () => {
   const conn = { query: jest.fn(), beginTransaction: jest.fn(), commit: jest.fn(), rollback: jest.fn(), release: jest.fn() }
@@ -68,22 +69,6 @@ describe('T3 — o privilégio dado na matriz NÃO vale na filial (duas institut
     mockQuery.mockImplementation(async (sql: string, params: unknown[]) => catalogAnswer(sql, params))
     expect(grantedOf(await listDelegableSuperPrivileges(GROUP_SCHEMA, MATRIZ, USER, ['orders']))).toEqual(['TRANSMITIR', 'VISUALIZAR'])
     expect(grantedOf(await listDelegableSuperPrivileges(GROUP_SCHEMA, FILIAL, USER, ['orders']))).toEqual([])
-  })
-
-  it('conceder na filial grava a linha DA FILIAL e revogar o resto só mexe na filial (a matriz fica como estava)', async () => {
-    await setUserPrivileges(GROUP_SCHEMA, FILIAL, USER, IFACE, [VISUALIZAR])
-    const [insert, revoke] = mockConn.query.mock.calls
-    expect(normalizeSql(insert[0])).toMatch(/INSERT INTO setes_acme\.tb_user_has_privilege \(tb_user_id, tb_institution_id, tb_interface_id, tb_privilege_id,/)
-    expect(insert[1]).toEqual([USER, FILIAL, IFACE, VISUALIZAR])
-    expect(normalizeSql(revoke[0])).toMatch(/^UPDATE setes_acme\.tb_user_has_privilege SET active = 'N'/)
-    expect(paramOf(revoke[0], revoke[1], 'tb_institution_id')).toBe(FILIAL)
-  })
-
-  it('revogar tudo na filial não toca a matriz', async () => {
-    await setUserPrivileges(GROUP_SCHEMA, FILIAL, USER, IFACE, [])
-    const [revoke] = mockConn.query.mock.calls
-    expect(normalizeSql(revoke[0])).toMatch(/^UPDATE setes_acme\.tb_user_has_privilege SET active = 'N'/)
-    expect(paramOf(revoke[0], revoke[1], 'tb_institution_id')).toBe(FILIAL)
   })
 })
 

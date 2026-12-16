@@ -79,10 +79,9 @@ export async function create(req: Request, res: Response): Promise<void> {
   const body = parseBody(institutionCreateDto, req, res)
   if (body === null) return
   try {
-    const { schemaName, admin, ...input } = body
-    const result = await createInstitution(
-      input, schemaName, admin, req.institution?.userId ?? null)
-    logger.info('Estabelecimento criado e provisionado', result)
+    const { schemaName, ...input } = body
+    const result = await createInstitution(input, schemaName, req.institution?.userId ?? null)
+    logger.info('Estabelecimento criado e provisionado (inativo até o admin — AUTH.E7.P2)', result)
     res.status(201).json({ ok: true, data: result })
   } catch (err) {
     handleError(res, err, 'institutions POST')

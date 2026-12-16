@@ -26,7 +26,7 @@ jest.mock('../feature-flags/flag.service', () => ({ __esModule: true, isModuleEn
 import pool from '../shared/db/connection'
 import app from '../app'
 import { accessVerdict } from '@shared/access'
-import { privilegeCatalogViolations, privilegeCatalogProblems } from '../shared/auth/privilege-catalog'
+import { privilegeCatalogProblems } from '../shared/auth/privilege-catalog'
 import { PRIVILEGE_FATURAR } from '../shared/auth/privileges'
 
 const q = (pool as any).query as jest.Mock
@@ -243,9 +243,7 @@ describe('[ACHADO MEDIUM] o NOME do verbo: a guarda do catálogo (D-PV15) compar
   // clientes, e o menu perde o botão (accessRows descarta verbo fora do vocabulário exato). Antes da A1 a API decidia pelo ID e o app
   // comparava sem caixa — a guarda `sameName` (toLowerCase) e a conferência do boot foram escritas para ESSA regra. A tela Privilégios
   // (PUT /api/privileges/:id, só o Super) aceita o rename; o boot também não acusa.
-  it("PUT do privilégio FATURAR (consumido) com o nome 'faturar' → 409 PRIVILEGE_IN_USE", () => {
-    expect(privilegeCatalogViolations(PRIVILEGE_FATURAR, 'faturar').map(v => v.code)).toContain('PRIVILEGE_IN_USE')
-  })
+  // AUTH.E7.P2 (D-AU25): a guarda da tela Privilégios (rename) saiu com a escrita do registro; fica a conferência do boot.
   it("a conferência do boot acusa o FATURAR gravado como 'faturar' (misnamed)", () => {
     const problems = privilegeCatalogProblems({ catalog: [], privileges: [{ id: PRIVILEGE_FATURAR, description: 'faturar' } as any], screens: [], configurable: [] })
     expect(problems.misnamed.map(m => m.privilege)).toContain('FATURAR')
@@ -254,20 +252,8 @@ describe('[ACHADO MEDIUM] o NOME do verbo: a guarda do catálogo (D-PV15) compar
     const problems = privilegeCatalogProblems({ catalog: [], privileges: [{ id: PRIVILEGE_FATURAR, description: 'FATURAMENTO' } as any], screens: [], configurable: [] })
     expect(problems.misnamed.map(m => m.privilege)).toContain('FATURAR')
   })
-  it('[RESISTIU] renomear o consumido para OUTRO nome, ou com espaço no fim, é recusado', () => {
-    expect(privilegeCatalogViolations(PRIVILEGE_FATURAR, 'FATURAMENTO').map(v => v.code)).toContain('PRIVILEGE_IN_USE')
-    expect(privilegeCatalogViolations(PRIVILEGE_FATURAR, 'FATURAR ').map(v => v.code)).toContain('PRIVILEGE_IN_USE')
-  })
 })
-
-describe("[ACHADO LOW] um 2º privilégio 'FATURAR ' (espaço no fim) passa na guarda e vale como FATURAR no veredito (PAD SPACE)", () => {
-  // Provado ao vivo (scripts/adv-a1-probe.ts views, item (g)): privilégio novo 'FATURAR ' (outro id, sem UNIQUE na description), registrado
-  // em orders e concedido ao regular → accessVerdict(…, 'FATURAR') = 'ok' (o `privilege = ?` do utf8mb4_bin é PAD SPACE), mas o menu NÃO
-  // mostra o botão (o JS compara exato). Sem escalada além do que o admin já concede; é um 2º verbo que o sistema confunde com o FATURAR.
-  it("POST /api/privileges com 'FATURAR ' → 409 (nome PAD-igual a um verbo consumido)", () => {
-    expect(privilegeCatalogViolations(null, 'FATURAR ').map(v => v.code)).toContain('PRIVILEGE_IN_USE')
-  })
-})
+// AUTH.E7.P2 (D-AU25): o caso do 2º privilégio 'FATURAR ' pela tela Privilégios saiu com a escrita do registro (é da auth-api).
 
 describe('[CORRIGIDO — re-gate socrático L1] UM classificador da falha de ler a sessão: o mesmo 503 no middleware e na seleção', () => {
   it('banco fora na troca do token de SELEÇÃO → 503 SESSION_UNAVAILABLE com o código (era 500 "Erro interno")', async () => {

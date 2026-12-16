@@ -1,11 +1,11 @@
 import pool from '@shared/db/connection'
 import { PoolConnection } from 'mysql2/promise'
 import { nextEntityId, insertEntity } from '@shared/entity/entity.repository'
-import { passwordSetAt, PASSWORD_AUTHOR_ADMIN } from '@shared/auth/password'
 
 /**
- * Peça `user` — nascimento de uma CREDENCIAL (entity + tb_user + e-mail de
- * login + vínculo com a institution), em transação única.
+ * Peça `user` — nascimento da PESSOA e do ATOR (entity + tb_user sem senha + e-mail de
+ * login), em transação única. setes-api:AUTH.E7.P2 (D-AU25): a credencial e o vínculo
+ * nascem na auth-api, chamada pelo app depois deste cadastro.
  *
  * Promovida de `modules/users/users.repository` em 2026-08-15, quando o
  * onboarding do Estabelecimento passou a criar o primeiro admin do cliente
@@ -13,9 +13,7 @@ import { passwordSetAt, PASSWORD_AUTHOR_ADMIN } from '@shared/auth/password'
  * (ARQUITETURA_MODULOS_API.md). Consumidores: `users` (cadastro) e
  * `institutions` (onboarding).
  *
- * Garantias exigidas pelo módulo auth (análise 2026-07-12): e-mail de login
- * ÚNICO no grupo 2, id = MAX+1 da tb_entity, senha JÁ hasheada pelo chamador
- * (@shared/auth/password — nunca na query).
+ * Garantias: e-mail de login ÚNICO no grupo 2, id = MAX+1 da tb_entity.
  */
 
 /** tb_mailing_group 'sistema' — o grupo que o login consulta. */
@@ -25,15 +23,6 @@ export interface UserCascadeInput {
   nameCompany: string
   nickTrade:   string
   email:       string
-  active:      'S' | 'N'
-}
-
-/** Vínculo criado na MESMA transação; `kind` vira o role do JWT. */
-export interface UserInstitutionLink {
-  institutionId: number
-  kind:          string
-  /** D-UC14 (script 75): quem opera o ato que cria o vínculo — `tb_user_inviter_id`; ausente/null = desconhecido (onboarding). */
-  inviterId?:    number | null
 }
 
 /**
@@ -105,14 +94,11 @@ export async function syncLoginEmail(
 }
 
 /**
- * entity + user + e-mail de login em transação única. [link] cria o vínculo
- * tb_institution_has_user na MESMA transação (workflow 2026-07-12 — o
- * primeiro admin do cliente nasce já vinculado). Devolve o id.
+ * entity + ATOR + e-mail de login em transação única (setes-api:AUTH.E7.P2 — D-AU25/D-AU33): o ator nasce VIVO e SEM senha (a credencial
+ * é da auth-api — D-AU5) e SEM vínculo (o vínculo é da auth-api — D-AU27). O e-mail do grupo LOGIN fica no cadastro: a 2ª chamada do
+ * `admitUser` da auth-api o confere. Devolve o id.
  */
-export async function insertUserCascade(
-  input: UserCascadeInput, passwordHash: string,
-  link: UserInstitutionLink | null
-): Promise<number> {
+export async function insertUserCascade(input: UserCascadeInput): Promise<number> {
   const conn = await pool.getConnection()
   try {
     await conn.beginTransaction()
@@ -120,25 +106,12 @@ export async function insertUserCascade(
     await insertEntity(conn, id, {
       nameCompany: input.nameCompany, nickTrade: input.nickTrade,
     })
-    // D-EA7: a criação da credencial grava o instante T junto do hash (o par)
-    // D-UC19 (script 76): a senha da criação é definida por TERCEIRO — o administrador (D-UC8): papel 'A' no MESMO comando do hash
     await conn.query(
       `INSERT INTO setes_central.tb_user (id, password, password_set_at, password_author_role, active, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, NOW(), NOW())`,
-      [id, passwordHash, passwordHash ? passwordSetAt() : null, passwordHash ? PASSWORD_AUTHOR_ADMIN : null, input.active]
+       VALUES (?, NULL, NULL, NULL, 'S', NOW(), NOW())`,
+      [id]
     )
     await syncLoginEmail(conn, id, input.email)
-    if (link !== null) {
-      // D-UC14 (script 75): a criação no 1º estabelecimento grava convite e aceite no MESMO instante (o CHECK
-      // ck_ihu_accept_after_invite exige o convite para o aceite) — o vínculo nasce ativo e já aceito, nunca pendente
-      await conn.query(
-        `INSERT INTO setes_central.tb_institution_has_user
-           (tb_institution_id, tb_user_id, kind, active, created_at, updated_at, deleted,
-            tb_user_inviter_id, invited_at, accepted_at)
-         VALUES (?, ?, ?, 'S', NOW(), NOW(), 'N', ?, NOW(), NOW())`,
-        [link.institutionId, id, link.kind, link.inviterId ?? null]
-      )
-    }
     await conn.commit()
     return id
   } catch (err) {

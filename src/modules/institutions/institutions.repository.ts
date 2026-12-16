@@ -3,7 +3,7 @@ import { HttpError } from '@shared/errors/http-error'
 import { ListQuery, PagedRows, SearchCriterion, escapeLike } from '@shared/list'
 import { entityRoleSearchCriteria, roleStatusSearchCriteria, saveEntityFiscalChain, getEntityFiscalFull } from '@shared/entity'
 import { SETES_INSTITUTION_ID, SETES_SCHEMA } from '@shared/auth/roles'
-import { STRUCTURAL_INTERFACE_KEYS, ensureStructuralInterfaces } from '@shared/institution-interfaces'
+import { pendingInviteSql } from '@shared/user/invite'
 import { assertSchema } from '@shared/db/schema'
 import { lockInstitutionCounters } from '@shared/db/counters'
 import { ensureDefaultCategories, CategoryKind } from '@shared/category-kind'
@@ -311,13 +311,6 @@ export async function updateInstitutionCascade(
   }
 }
 
-export async function setInstitutionActive(id: number, active: 'S' | 'N'): Promise<void> {
-  await pool.query(
-    `UPDATE setes_central.tb_institution SET active = ?, updated_at = NOW() WHERE id = ?`,
-    [active, id]
-  )
-}
-
 /** Soft delete da institution — a cadeia entity permanece. */
 export async function deleteInstitution(id: number): Promise<void> {
   await pool.query(
@@ -393,25 +386,16 @@ export async function insertDefaultFlags(institutionId: number): Promise<void> {
 }
 
 /**
- * Telas ESTRUTURAIS do cliente (decisão do Valdo, 2026-08-15 — A2): não são
- * produto vendável, são o mínimo para o admin se virar sozinho. Todo o resto
- * do catálogo continua venda explícita do Super (tela de Interfaces do
- * Estabelecimento). Sem isto o menu de um cliente novo nasce VAZIO — o
- * getMenus faz INNER JOIN com o contrato.
- *
- * Ids resolvidos por i18n_key, nunca literais (lição do seed 25).
- * Roda DEPOIS das migrations: a tabela vive no schema do cliente.
+ * AUTH.E7.P2 (D-AU25): o setes-api não escreve mais acesso — o 1º admin chega pela auth-api. Ativar o estabelecimento pede, na
+ * PASSAGEM N → S, um vínculo `admin` vivo: ativo, ou convite aguardando aceite (A-UC6). Só leitura.
  */
-// D-PV35 (2026-10-20): a lista é UMA constante na peça `@shared/institution-interfaces` (o onboarding concede; a porta delegada não
-// revoga). Re-exportada aqui para os consumidores do módulo (testes do onboarding).
-export { STRUCTURAL_INTERFACE_KEYS }
-
-// D-TM29/D-TM31 (2026-11-15): a regra é UMA, na peça (`ensureStructuralInterfaces`) — o onboarding e o passo do boot a usam. Cria só
-// a concessão que falta (a institution nova não tem nenhuma). Devolve quantas estruturais o catálogo tem (o contrato de antes).
-export async function grantStructuralInterfaces(
-  schemaName: string, institutionId: number
-): Promise<number> {
-  return (await ensureStructuralInterfaces(schemaName, institutionId)).catalog
+export async function institutionHasAdmin(institutionId: number): Promise<boolean> {
+  const [rows] = await pool.query<any[]>(
+    `SELECT 1 FROM setes_central.tb_institution_has_user
+     WHERE tb_institution_id = ? AND kind = 'admin' AND deleted = 'N'
+       AND (active = 'S' OR ${pendingInviteSql()})
+     LIMIT 1`, [institutionId])
+  return rows.length > 0
 }
 
 // ---------------------------------------------------------------------

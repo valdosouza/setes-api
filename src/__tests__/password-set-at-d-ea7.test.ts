@@ -49,7 +49,8 @@ const REHASH_SQL = 'UPDATE setes_central.tb_user SET password = ? WHERE id = ? A
 describe('D-EA7 — o par (hash, T): quem grava a senha grava o instante junto', () => {
   it('todo SQL de produção que grava tb_user.password grava password_set_at no MESMO comando', () => {
     const writes = passwordWrites()
-    expect(writes.length).toBeGreaterThanOrEqual(3)                         // criação, 1ª senha (A-PV23), troca pelo código/script do Super
+    // criação do ator (senha NULA — AUTH.E7.P2: a credencial é da auth-api), troca pelo código/script do Super; a 1ª senha (A-PV23) saiu
+    expect(writes.length).toBeGreaterThanOrEqual(3)
     // a ÚNICA exceção: o texto EXATO da regravação, só no auth.repository, só uma vez (nenhum outro escritor "sem T" passa por ela)
     const exceptions = writes.filter(w => w.sql.slice(1, -1) === REHASH_SQL)
     expect(exceptions.map(w => w.file)).toEqual(['modules/auth/auth.repository.ts'])
@@ -58,7 +59,7 @@ describe('D-EA7 — o par (hash, T): quem grava a senha grava o instante junto',
     expect(writes.filter(w => w.sql.slice(1, -1) !== REHASH_SQL && !/\bpassword_set_at\b/.test(w.sql))
       .map(w => `${w.file}: ${w.sql.slice(0, 120)}`)).toEqual([])
     expect(writes.filter(w => w.sql.slice(1, -1) !== REHASH_SQL).map(w => w.file).sort()).toEqual(
-      ['modules/auth/auth.repository.ts', 'modules/users/users.repository.ts', 'shared/user/index.ts'])
+      ['modules/auth/auth.repository.ts', 'shared/user/index.ts'])
   })
 
   it('o instante é o do relógio de quem assina o token, em UTC, ao segundo (nunca NOW() do banco)', () => {

@@ -2,10 +2,9 @@ import { Request, Response } from 'express'
 import logger from '@shared/logger/logger'
 import { handleError, parseBody, parseId } from '@shared/http/controller-utils'
 import { parseListQuery, pagedEnvelope } from '@shared/list'
-import { assertClientRequired } from '@shared/field-config'
-import { interfaceDto, interfaceConfigDto } from './interfaces.dto'
+import { interfaceConfigDto } from './interfaces.dto'
 import {
-  fetchInterfaces, fetchInterface, createInterface, editInterface, removeInterface,
+  fetchInterfaces, fetchInterface,
   fetchInterfaceConfigs, saveInterfaceConfig, removeInterfaceConfig,
   INTERFACE_SEARCH_CRITERIA, fetchInterfaceSearchCriteria,
 } from './interfaces.service'
@@ -37,46 +36,6 @@ export async function getById(req: Request, res: Response): Promise<void> {
     res.json({ ok: true, data: await fetchInterface(id) })
   } catch (err) {
     handleError(res, err, 'interfaces/:id GET')
-  }
-}
-
-export async function create(req: Request, res: Response): Promise<void> {
-  const body = parseBody(interfaceDto, req, res)
-  if (body === null) return
-  try {
-    await assertClientRequired(req.institution!, 'interfaces', body)
-    const { privilegeIds, ...input } = body
-    const result = await createInterface(input, privilegeIds ?? [])
-    logger.info('Interface criada', result)
-    res.status(201).json({ ok: true, data: result })
-  } catch (err) {
-    handleError(res, err, 'interfaces POST')
-  }
-}
-
-export async function update(req: Request, res: Response): Promise<void> {
-  const id = parseId(req, res)
-  if (id === null) return
-  const body = parseBody(interfaceDto, req, res)
-  if (body === null) return
-  try {
-    await assertClientRequired(req.institution!, 'interfaces', body)
-    const { privilegeIds, ...input } = body
-    await editInterface(id, input, privilegeIds ?? [])
-    res.json({ ok: true })
-  } catch (err) {
-    handleError(res, err, 'interfaces/:id PUT')
-  }
-}
-
-export async function remove(req: Request, res: Response): Promise<void> {
-  const id = parseId(req, res)
-  if (id === null) return
-  try {
-    await removeInterface(id)
-    res.json({ ok: true })
-  } catch (err) {
-    handleError(res, err, 'interfaces/:id DELETE')
   }
 }
 

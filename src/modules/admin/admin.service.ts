@@ -1,16 +1,15 @@
 import {
-  getInstitutionSchemaName, listInterfacesWithGrant, setInstitutionInterfaceLink,
+  getInstitutionSchemaName, listInterfacesWithGrant,
   upsertFeatureFlag, InterfaceGrantRow,
 } from './admin.repository'
 import { HttpError } from '@shared/errors/http-error'
-import type { InterfaceLinkChange } from '@shared/institution-interfaces'
 
 // O onboarding de institution foi ABSORVIDO pelo cadastro de Estabelecimento
 // (POST /api/institutions — módulo institutions, decisão do Valdo 2026-07-11).
 // O antigo POST /api/admin/institutions foi aposentado.
 
 // ---------------------------------------------------------------------
-// setes-app Fase 1 — licenciamento de interfaces pelo Super (decisão 23):
+// setes-app Fase 1 — leitura do licenciamento de interfaces pelo Super (decisão 23; a escrita é da auth-api — AUTH.E7.P2):
 // resolve o schema do cliente ALVO via tb_institution.schema_name.
 // ---------------------------------------------------------------------
 
@@ -23,14 +22,6 @@ async function resolveTargetSchema(institutionId: number): Promise<string> {
 export async function getInstitutionInterfaces(institutionId: number): Promise<InterfaceGrantRow[]> {
   const schemaName = await resolveTargetSchema(institutionId)
   return listInterfacesWithGrant(schemaName, institutionId)
-}
-
-/** D-PV34 (2026-10-20): UMA marca por vez — a aba do Super grava a diferença de cada clique pela peça única. */
-export async function setInstitutionInterface(
-  institutionId: number, interfaceId: number, linked: boolean
-): Promise<InterfaceLinkChange> {
-  const schemaName = await resolveTargetSchema(institutionId)
-  return setInstitutionInterfaceLink(schemaName, institutionId, interfaceId, linked)
 }
 
 // Gate técnico (decisão 17): a tela de cliente do Super chama este endpoint

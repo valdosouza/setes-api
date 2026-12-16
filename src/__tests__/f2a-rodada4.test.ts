@@ -63,9 +63,11 @@ describe('D-F135 — o boot confere os gatilhos de TRAVA da F2a pelo NOME (a lis
   })
   it('o boot roda a conferência DEPOIS das migrations e ANTES de subir a porta, dentro do try que derruba o processo', () => {
     const src = fs.readFileSync(path.join(__dirname, '..', 'server.ts'), 'utf8')
-    const mig = src.indexOf('await runMigrationsForAllInstitutions()'), chk = src.indexOf('await assertF2aFreezeTriggers()'), listen = src.indexOf('app.listen(')
+    // setes-api:AUTH.E7.P2.T3: a conferência vai pela conta de MIGRAÇÃO (o information_schema.TRIGGERS só mostra o gatilho a quem tem TRIGGER)
+    const CALL = 'await assertF2aFreezeTriggers(migrationPool())'
+    const mig = src.indexOf('await runMigrationsForAllInstitutions()'), chk = src.indexOf(CALL), listen = src.indexOf('app.listen(')
     expect(mig).toBeGreaterThan(0); expect(chk).toBeGreaterThan(mig); expect(listen).toBeGreaterThan(chk)
-    expect(src.slice(src.indexOf('try {'), src.indexOf('} catch (err)'))).toContain('assertF2aFreezeTriggers()')
+    expect(src.slice(src.indexOf('try {'), src.indexOf('} catch (err)'))).toContain(CALL)
   })
 })
 

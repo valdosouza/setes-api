@@ -9,13 +9,16 @@ import dotenv from 'dotenv'
 dotenv.config()
 import mysql from 'mysql2/promise'
 import { ErrorCatalog } from '../src/shared/errors/error-codes'
+import { migrationAccount } from '../src/migrations/migration-pool'
 
 async function main() {
+  // AUTH.E7.P2.T3: pela conta de MIGRAÇÃO — a conta do app (`ops/grants.sql`) não escreve no `tb_error_catalog`
+  const { user, password } = migrationAccount()
   const conn = await mysql.createConnection({
     host: process.env.DB_HOST,
     port: Number(process.env.DB_PORT),
-    user: process.env.DB_USER,
-    password: process.env.DB_PASSWORD,
+    user,
+    password,
   })
   try {
     const codes = Object.keys(ErrorCatalog)

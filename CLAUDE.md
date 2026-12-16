@@ -71,11 +71,13 @@ src/
 │   ├── countries/     # countries.{interface,dto,repository,service,controller,routes}.ts
 │   ├── states/        # idem (JOIN devolve countryName)
 │   ├── cities/        # idem (JOIN devolve stateName)
-│   ├── interfaces/    # idem + tb_interface_has_privilege (N:N pertence a este módulo)
-│   ├── privileges/    # idem
+│   ├── interfaces/    # SÓ LEITURA do registro (tb_interface_has_privilege é escrito pela auth-api — AUTH.E7.P2); a config
+│   │                  # da tela segue aqui (o CONFIGURAR é DERIVADO de ter config/campo — D-AU29)
+│   ├── privileges/    # SÓ LEITURA (o registro é da auth-api — AUTH.E7.P2)
 │   ├── institutions/  # cadeia de entidade fiscal (skill cadastro-entidade-fiscal.md):
 │   │                  # cascade em transação única; POST absorveu o onboarding
-│   │                  # (cadeia → runMigrationsForSchema → active='S')
+│   │                  # (cadeia → runMigrationsForSchema → active='N', sem admin nem estruturais — AUTH.E7.P2;
+│   │                  # a passagem N→S exige vínculo admin ativo ou convite pendente, senão 422 INSTITUTION_WITHOUT_ADMIN)
 │   ├── taxes-ibscbs/  # Registro da reforma tributária do estabelecimento (IBS.E10.P2, migration 090): tb_taxes_ibscbs +
 │   │                  # diferimento por tributo (tb_taxes_ibscbs_deferral); a regra aponta por tb_tax_rule.tb_taxes_ibscbs_id
 │   │                  # (só registro vivo do mesmo estabelecimento — 422); com regra viva ligada não exclui (409)
@@ -194,11 +196,41 @@ toda rota (401 `SESSION_REVOKED`; o `role` do token é trocado pelo perfil vivo 
 (`assertAccessViews`). Prova da semântica: `scripts/prove-user-access-views.ts` (banco descartável). Na suíte, a leitura da sessão é
 dublada globalmente (`src/test-setup/access-session.mock.ts`) e o veredito responde por `src/test-setup/access-model.ts`.
 
+**Desde o AUTH.E7.P2 (T6)** o texto das views POR SCHEMA (`vw_user_reach`/`vw_user_access`) é da auth-api: o runner aplica o
+`tenantViewStatements` de `auth-api/access-views` em TODO schema a CADA execução (`CREATE OR REPLACE`, depois das `.sql`, também sem
+migration pendente — `applyTenantViews`), e o boot (`assertAccessSchemaViews`) confere as colunas pelo `VIEW_COLUMNS` do pacote. As
+migrations 075/076 ficam no histórico; o vetor `auth-api/access-views-vector.json` é o texto de referência (provas em
+`auth-e7-p2-tenant-views.test.ts` e `.live.test.ts`).
+
 **Privilégio POR ESTABELECIMENTO (D-GE3, migration 076 — setes-api:GRUPO.E3.P1)**: `tb_user_has_privilege` tem `tb_institution_id` na
 chave (usuário, institution, interface, privilégio) e a `vw_user_access` só aceita a concessão da MESMA institution do alcance: com o
 grupo (filial no mesmo schema), o privilégio da matriz NÃO vale na filial. Todo SQL de produto que toca a tabela nomeia a institution
 (cerca `grupo-e3-privilegio-por-estabelecimento.test.ts`). A 076 preenche a concessão antiga com a ÚNICA institution viva do schema e
 PARA (erro 1242) se houver duas — escolher seria decisão do Valdo.
+
+### A escrita de acesso é da auth-api (setes-api:AUTH.E7.P2 — janela A2; D-AU25…D-AU41)
+
+- **Escritores fora (T1)**: o setes-api não grava o registro (`tb_interface`, `tb_privilege`, `tb_interface_has_privilege`), o vínculo
+  (`tb_institution_has_user`), a licença (`tb_institution_has_interface`) nem a concessão (`tb_user_has_privilege`); as rotas de
+  LEITURA ficam. O cadastro de usuário grava só a pessoa e o e-mail de login (D-AU33). A cerca `auth-e7-p2-access-write-fence.test.ts`
+  reprova SQL do `src` que escreva nessas tabelas; a exceção é `src/modules/auth/` até a janela (o aceite do convite no 1º login — o
+  `/auth/*` sai no `auth-api:AUTH.E2.P7.T4`), com os escritores de hoje contados (um novo ali também é vermelho).
+- **CONFIGURAR derivado (T2, D-AU29)**: salvar/apagar config não toca o registro; o par vem da `vw_interface_privilege` (config ou campo
+  vivo ⇒ CONFIGURAR).
+- **Duas contas (T3)**: o app conecta com `DB_USER`; migrations, gatilhos e scripts de banco pela conta de MIGRAÇÃO
+  (`DB_MIGRATION_USER`/`DB_MIGRATION_PASSWORD`, só em `src/migrations/migration-pool.ts` — sem ela o boot NÃO sobe, nunca cai para
+  `DB_USER`). O GRANT documentado é `ops/grants.sql` (por schema de cliente e por tabela no central; o schema novo recebe o GRANT no
+  onboarding; os que já existem, por `scripts/grant-tenant-schemas.ts` no ato da janela). A migration `091_access_write_freeze.sql`
+  cria em cada schema os gatilhos de lista POSITIVA (`auth_api`, `setes_migration`) na licença e na concessão (errno 1644
+  `AUTH_A2_ACCESS_FROZEN` para as outras contas); o boot confere o corpo (`assertAccessFreezeTriggers`) pela conta de migração.
+- **A declaração do que o código opera é da auth-api (T7, D-AU38)**: `CONSUMED_PRIVILEGES`, `RESERVED_PRIVILEGES` e
+  `APP_INTERFACE_ROUTE_KEYS` SÃO o `auth-api/registry-declaration.json` do pacote (lido só por `src/shared/auth/registry-declaration.ts`).
+  Par novo, consumidor novo ou tela nova no app = a auth-api regera a declaração e publica o pacote; aqui só se troca o `vendor/`. A
+  cerca `privilege-catalog-fence` confere o código (a tabela do roteador, as primitivas, a nfse-api e o app) CONTRA a declaração, par a
+  par e com os consumidores `api`/`nfse`/`app` exatos (o `nfe` é da cerca da auth-api); o CONFIGURAR da engrenagem do app é `derivedBy`
+  (D-AU39): o registro não o exige (`registryRequires`).
+- **Testes AO VIVO** (`*.live.test.ts`, fora do `npm test`): `npm run test:live -- <arquivo>` e `npm run test:grants`, só em
+  descartáveis (`setes_adv_e7p2_*`, `auth_api_adv_e7p2`, conta `setes_adv_e7p2_app`) — o servidor do dev é o mesmo do banco vivo.
 
 ### Recuperação de senha, aviso ao dono e SMTP (Q-PV38 / D-RS4 / D-RS5 — 2026-10-18/21)
 
@@ -348,6 +380,8 @@ DB_HOST=localhost
 DB_PORT=3306
 DB_USER=root
 DB_PASSWORD=password
+DB_MIGRATION_USER=setes_migration   # conta de MIGRAÇÃO (runner, gatilhos, scripts de banco) — AUTH.E7.P2; sem ela o boot não sobe
+DB_MIGRATION_PASSWORD=...
 DB_NAME=setes_central
 FLAG_CACHE_TTL_MS=60000
 ```

@@ -23,9 +23,9 @@ describe('seed 82 — interface invoice-sequence-control', () => {
     const rows = listGatedRoutes().filter(r => r.moduleKey === KEY)
     expect(rows.map(r => [r.method, r.path, r.privilegeId, r.interfaces.join('|')])).toEqual([['GET', '/', PRIVILEGE_VISUALIZAR, KEY]])
     expect(PRIVILEGE_VISUALIZAR).toBe(6)
-    // nada à mão: a guarda por roteador se lê sozinha; e a chave está nas rotas do app, que ganhou a tela no setes-app:NFE.E1.P3
-    // (D-PV42; setes-api:NFE.E1.P12) — a guarda do catálogo a congela como tela
-    expect(CONSUMED_PRIVILEGES.filter(c => c.interface === KEY)).toEqual([])
+    // a declaração da auth-api (D-AU38 — setes-api:AUTH.E7.P2.T7) traz o par da guarda por roteador, só da API; e a chave está nas rotas
+    // do app, que ganhou a tela no setes-app:NFE.E1.P3 (D-PV42; setes-api:NFE.E1.P12) — a guarda do catálogo a congela como tela
+    expect(CONSUMED_PRIVILEGES.filter(c => c.interface === KEY).map(c => [c.privilege, [...c.consumers]])).toEqual([['VISUALIZAR', ['api']]])
     expect((APP_INTERFACE_ROUTE_KEYS as readonly string[]).includes(KEY)).toBe(true)
   })
 

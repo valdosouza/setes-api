@@ -106,41 +106,30 @@ router.get('/:id', controller.getById)
  * @swagger
  * /api/institutions:
  *   post:
- *     summary: Cria estabelecimento (cadeia em transação única) + provisiona o schema + contrata as telas estruturais + cria o admin inicial; active='S' só se tudo passar
+ *     summary: Cria estabelecimento (cadeia em transação única) + provisiona o schema; nasce e fica active='N'
  *     tags: [Institutions]
  *     description: >
- *       Onboarding completo (A2, 2026-08-15). Além da cadeia fiscal e do
- *       provisionamento do schema, concede o contrato das telas ESTRUTURAIS
- *       (Usuários, Módulos de Menu, Configurações das Interfaces — sem elas o
- *       menu do cliente nasce vazio) e cria o PRIMEIRO ADMIN, com vínculo
- *       kind='admin'. O bloco `admin` é OBRIGATÓRIO: cliente nunca existe sem
- *       dono. Qualquer falha pós-commit deixa a institution active='N'.
+ *       Onboarding sem escrita de acesso (AUTH.E7.P2 — D-AU25/D-AU29): a cadeia fiscal, as flags padrão e o
+ *       provisionamento do schema. As telas estruturais, o 1º admin e a credencial são da auth-api. A ativação
+ *       (PUT com active='S') pede um vínculo admin ativo ou convidado (422 INSTITUTION_WITHOUT_ADMIN).
  *     requestBody:
  *       required: true
  *       content:
  *         application/json:
  *           schema:
  *             type: object
- *             required: [entity, personType, schemaName, admin, sourceKind]
+ *             required: [entity, personType, schemaName, sourceKind]
  *             properties:
  *               schemaName: { type: string, example: setes_alpha, description: 'Padrão setes_<nome>; IMUTÁVEL depois' }
  *               sourceKind:
  *                 type: string
  *                 enum: [W, D]
  *                 description: 'ORIGEM DOS CADASTROS (D-PR47/D-OI10): W a web é dona do catálogo · D o ERP Desktop é dono (não é trava — D-PR77: o app orienta o usuário). Declarado pelo Super — SEM default; depois só a troca D → W no PUT, com a chave do sincronizador bloqueada (D-PR73/D-PR76).'
- *               admin:
- *                 type: object
- *                 required: [nameCompany, nickTrade, email, password]
- *                 properties:
- *                   nameCompany: { type: string, example: 'Fulano de Tal' }
- *                   nickTrade:   { type: string, example: 'Fulano' }
- *                   email:       { type: string, format: email, description: 'Login do admin — ÚNICO no grupo 2' }
- *                   password:    { type: string, minLength: 8, maxLength: 100, description: 'Texto puro (hash no service). Política D-EA5: mínimo 8, nunca só espaços, fora da lista de senhas comuns, sem o trecho antes do @ do e-mail (4+ letras)' }
  *     responses:
- *       201: { description: '{ ok, data: { id, schemaName, active, adminUserId } }' }
+ *       201: { description: "{ ok, data: { id, schemaName, active: 'N' } }" }
  *       400: { description: 'Validação — inclusive sourceKind ausente/fora de W,D (fields[sourceKind])' }
- *       409: { description: 'schemaName em uso, CPF/CNPJ duplicado ou e-mail já usado como login' }
- *       500: { description: 'Provisionamento ou admin falhou — institution permanece INATIVA' }
+ *       409: { description: 'schemaName em uso ou CPF/CNPJ duplicado' }
+ *       500: { description: 'Provisionamento falhou — institution permanece INATIVA' }
  */
 router.post('/', controller.create)
 
@@ -157,6 +146,7 @@ router.post('/', controller.create)
  *     responses:
  *       200: { description: '{ ok }' }
  *       404: { description: Estabelecimento não encontrado }
+ *       422: { description: "INSTITUTION_WITHOUT_ADMIN — active='S' na passagem N → S sem vínculo admin ativo nem convite admin pendente (AUTH.E7.P2); nada gravado" }
  *       409: { description: 'SOURCE_KIND_IMMUTABLE — W → D (nunca volta); SOURCE_KIND_SYNC_KEY_ACTIVE — D → W com a chave do sincronizador ativa ou bloqueada há menos de 5 min (o cache do setes-sync — D-PR78; fields[sourceKind] traz o tempo que falta); CPF/CNPJ duplicado' }
  */
 router.put('/:id', controller.update)

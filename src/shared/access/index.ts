@@ -1,6 +1,7 @@
 import pool from '@shared/db/connection'
 import logger from '@shared/logger/logger'
 import * as lib from 'fiscal-api/access'
+import { VIEW_COLUMNS } from 'auth-api/access-views'
 import { InstitutionPayload } from '@shared/types/express'
 import { HttpError } from '@shared/errors/http-error'
 import { assertSchema } from '@shared/db/schema'
@@ -135,8 +136,8 @@ export async function assertAccessViews(
 }
 
 /**
- * Boot, DEPOIS das migrations (gate socrático da costura A1): as views POR SCHEMA do veredito (migration 075) em CADA institution ativa,
- * pelas colunas que a biblioteca lê. Faltando num schema, o setes-api NÃO sobe — sem elas toda guarda daquele cliente viraria 500 na 1ª
+ * Boot, DEPOIS das migrations (gate socrático da costura A1): as views POR SCHEMA do veredito em CADA institution ativa, pelas colunas do
+ * CONTRATO da auth-api (`VIEW_COLUMNS` de `auth-api/access-views` — AUTH.E7.P2.T6: o texto é dela; o runner o aplica a cada execução). Faltando num schema, o setes-api NÃO sobe — sem elas toda guarda daquele cliente viraria 500 na 1ª
  * leitura (o molde da conferência dos gatilhos da F2a). As centrais (sql/70) são conferidas antes, por `assertAccessViews`.
  */
 export async function assertAccessSchemaViews(): Promise<string> {
@@ -176,9 +177,9 @@ export async function assertAccessSchemaViews(): Promise<string> {
     else if (!GRANT_BY_INSTITUTION.test(definition)) bad.push(`${schema}.vw_user_access (sem a institution na concessão)`)
   }
   if (bad.length) {
-    throw new Error(`veredito de acesso ausente ou desatualizado: ${bad.join(', ')} — as migrations 075 e 076 não rodaram nesses schemas `
-      + '(ou o script sql/70 foi aplicado depois e a view ficou inválida: reaplique a 075 E a 076 no schema, nesta ordem) — costura A1 '
-      + '(D-AU3) e privilégio por estabelecimento (D-GE3)')
+    throw new Error(`veredito de acesso ausente ou desatualizado: ${bad.join(', ')} — o runner não aplicou nesses schemas as views do `
+      + 'pacote auth-api/access-views (ou as views do central foram trocadas depois e a do schema ficou inválida: rode as migrations — o '
+      + 'runner reaplica o texto a cada execução) — costura A1 (D-AU3), privilégio por estabelecimento (D-GE3) e o texto da auth-api (D-AU35)')
   }
   if (unreadable.length) {
     logger.warn('Definição da vw_user_access ilegível (sem SHOW VIEW): a linha da D-GE3 não foi conferida nesses schemas', { schemas: unreadable })
@@ -189,8 +190,6 @@ export async function assertAccessSchemaViews(): Promise<string> {
 /** A linha da D-GE3 na `vw_user_access` (076), como o MariaDB guarda a definição: a concessão `g` pela institution do alcance `r`. */
 export const GRANT_BY_INSTITUTION = /`g`\.`tb_institution_id`\s*=\s*`r`\.`tb_institution_id`/
 
-/** As colunas que a biblioteca `fiscal-api/access` lê de cada view por schema (a 075). */
-const SCHEMA_VIEW_COLUMNS: readonly [string, string][] = [
-  ['vw_user_reach', 'tb_user_id, tb_institution_id, tb_interface_id, interface_key, profile, delegable'],
-  ['vw_user_access', 'tb_user_id, tb_institution_id, tb_interface_id, interface_key, tb_privilege_id, privilege, profile, delegable'],
-]
+/** As colunas de cada view por schema, na ordem do CONTRATO da auth-api (`VIEW_COLUMNS` — o que os leitores leem). */
+const SCHEMA_VIEW_COLUMNS: readonly [string, string][] = ['vw_user_reach', 'vw_user_access']
+  .map((view): [string, string] => [view, VIEW_COLUMNS[view].join(', ')])

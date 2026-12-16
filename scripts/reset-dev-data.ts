@@ -27,7 +27,8 @@
  *   npx tsx --require tsconfig-paths/register scripts/reset-dev-data.ts        # DRY-RUN (só lista)
  *   npx tsx --require tsconfig-paths/register scripts/reset-dev-data.ts --yes  # EXECUTA
  */
-import pool from '@shared/db/connection'
+// AUTH.E7.P2.T3: pela conta de MIGRAÇÃO (DB_MIGRATION_USER) — o reset apaga também o que a conta do app não escreve
+import { migrationPool, endMigrationPool } from '../src/migrations/migration-pool'
 
 const EXECUTE = process.argv.includes('--yes')
 
@@ -43,7 +44,7 @@ const SCHEMA_KEEP = new Set([
 ])
 
 async function main() {
-  const conn = await pool.getConnection()
+  const conn = await migrationPool().getConnection()
   const run = async (sql: string, params: any[] = []) => {
     if (!EXECUTE) return console.log('  [dry-run]', sql.replace(/\s+/g, ' ').trim(), params.length ? params : '')
     const [r]: any = await conn.query(sql, params)
@@ -112,7 +113,7 @@ async function main() {
     }
   } finally {
     conn.release()
-    await pool.end()
+    await endMigrationPool()
   }
 }
 
