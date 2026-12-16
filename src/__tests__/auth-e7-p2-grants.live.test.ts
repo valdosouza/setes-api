@@ -84,8 +84,9 @@ afterAll(async () => {
         `SELECT (SELECT COUNT(*) FROM mysql.user WHERE User = ?) AS u,
                 (SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME IN (?, ?, ?)) AS s`, [ACCOUNT, CENTRAL, TENANT, TWIN])
       if (Number(left[0].u) || Number(left[0].s)) throw new Error(`a suíte deixou sobra: ${JSON.stringify(left[0])}`)
-      // a conta de verdade NÃO foi tocada
-      expect(await grantsOf('setes_api')).toEqual(setesApiGrantsBefore)
+      // a conta de verdade NÃO foi tocada: o MESMO conjunto de linhas. A ordem do SHOW GRANTS muda entre duas leituras (visto no dev
+      // em 2026-12-16, no ato da janela, com as 59 linhas da `setes_api`), então a comparação é sem ordem.
+      expect((await grantsOf('setes_api')).sort()).toEqual([...setesApiGrantsBefore].sort())
     }
   } finally {
     await endMigrationPool()
