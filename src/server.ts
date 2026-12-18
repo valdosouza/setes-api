@@ -46,11 +46,18 @@ async function bootstrap() {
     logger.info(`Fuso da sessão do banco: ${await assertSessionTimeZoneUtc()}`)          // Q-TZ1
     logger.info(`CHECK do banco: ${await assertCheckConstraintsEnforced()}`)           // D-IB26
     logger.info(`Catálogo IBS/CBS (scripts 63/73): ${await assertIbscbsCatalogSchema()}`)   // D-IB36 · D-IB113
-    logger.info(`Convite no vínculo (script 75): ${await assertInviteSchema()}`)                // D-UC14/D-UC15 · A-UC8
-    logger.info(`Papel de quem definiu a senha (script 76): ${await assertPasswordAuthorSchema()}`)   // D-UC19
+    // AUTH.E7.P2.T3 (P-1/P-10): a conta de MIGRAÇÃO (DDL, gatilhos, GRANT) — sem ela o setes-api NÃO sobe (nunca cai para DB_USER).
+    // AUTH.E7.P4 (PM-57): conferida ANTES das sondas do central, que leem por ela — sem a conta, o erro é o dela, não o de uma sonda
+    logger.info(`Conta de migração: ${await assertMigrationAccount()}`)
+    // AUTH.E7.P4 (PM-57): as sondas de METADADO do setes_central leem pela conta de MIGRAÇÃO. No MariaDB 10.4 o
+    // information_schema.CHECK_CONSTRAINTS só mostra o banco a quem tem privilégio NO BANCO, e no central a conta do app só tem privilégio
+    // por tabela (ops/grants.sql §central): por ela o boot veria 0 CHECKs e não subiria (cerca auth-e7-p4-central-probes)
+    logger.info(`Convite no vínculo (script 75): ${await assertInviteSchema(migrationPool())}`)                // D-UC14/D-UC15 · A-UC8
+    logger.info(`Papel de quem definiu a senha (script 76): ${await assertPasswordAuthorSchema(migrationPool())}`)   // D-UC19
     logger.info(`Nomes únicos do catálogo (script 77): ${await assertCatalogUniqueNames()}`)          // D-PV43/D-PV63
-    // D-CJ4/D-CJ31 (CNPJ.E4.P2): a forma canônica do CNPJ tem a guarda BINÁRIA do banco central (script 85) — faltando, NÃO sobe
-    logger.info(`Forma do CNPJ (script 85): ${await assertCompanyCnpjFormCheck(pool)}`)
+    // D-CJ4/D-CJ31 (CNPJ.E4.P2): a forma canônica do CNPJ tem a guarda BINÁRIA do banco central (script 85) — faltando, NÃO sobe.
+    // Pela conta de migração (AUTH.E7.P4, PM-57)
+    logger.info(`Forma do CNPJ (script 85): ${await assertCompanyCnpjFormCheck(migrationPool())}`)
     // Costura A1 da auth-api (D-AU3/D-UC9): as views centrais do veredito (script 70) — sem elas NENHUMA rota autentica
     logger.info(`Veredito de acesso (script 70): ${await assertAccessViews(SETES_INSTITUTION_ID, DELEGABLE_SUPER_INTERFACES)}`)
     // NODE_ENV (A-2 da ficha do setes-api:AUTH.E7.P3): o aviso da grafia. O SMTP (D-RS5) e o e-mail da operação (D-EA4) saíram com o
@@ -68,8 +75,6 @@ async function bootstrap() {
     // setes-api:IBS.E9.P2 (D-IB125, D-IB146): os valores de IBS/CBS que o fisco calculou para a NFS-e, lidos pelo leitor do núcleo na
     // conferência dos títulos. Sem a view 008 da nfse-api ou sem o GRANT do bloco 2b ao setes_api, o setes-api NÃO sobe.
     logger.info(`Valores do fisco da NFS-e (view): ${await assertServiceAuthorityReadable(pool)}`)
-    // AUTH.E7.P2.T3 (P-1/P-10): a conta de MIGRAÇÃO (DDL, gatilhos, GRANT) — sem ela o setes-api NÃO sobe (nunca cai para DB_USER)
-    logger.info(`Conta de migração: ${await assertMigrationAccount()}`)
     logger.info('Iniciando migrations...')
     await runMigrationsForAllInstitutions()
     // D-F135 (F2a): os gatilhos de TRAVA da f2a_fiscal_passivo conferidos pelo NOME em cada schema — faltando, o setes-api NÃO sobe.
@@ -78,7 +83,8 @@ async function bootstrap() {
     // AUTH.E7.P2.T3 (D-AU27, P-2/P-7): os gatilhos de LISTA POSITIVA da licença e da concessão (091) em cada schema, pelo CORPO — faltando
     // ou diferentes, o setes-api NÃO sobe (a escrita de acesso do schema ficaria aberta à conta do app)
     logger.info(`Gatilhos da escrita de ACESSO: ${await assertAccessFreezeTriggers(migrationPool())}`)
-    logger.info(`Origem dos cadastros W/D (072 + 081, D-PR47, D-OI10): ${await assertInstitutionSourceKindSchema()}`)
+    // AUTH.E7.P4 (PM-57): pela conta de migração — lê os CHECKs do central, e as sondas que gravam recuam na transação da mesma conexão
+    logger.info(`Origem dos cadastros W/D (072 + 081, D-PR47, D-OI10): ${await assertInstitutionSourceKindSchema(migrationPool())}`)
     // D-IB100 (D-IB26): o domínio da opção de apuração do IBS/CBS tem a guarda BINÁRIA do banco em cada schema — faltando, NÃO sobe
     logger.info(`Opção de apuração IBS/CBS (migration 077): ${await assertIbscbsAssessmentChecks()}`)
     // D-IB138 (IBS.E9.P5): as guardas do IBS/CBS do Simples (mês, faixa do percentual, atividade 01-04 — migration 084) existem em cada schema

@@ -71,8 +71,9 @@ describe('PRIV.E7.P1 — a sonda do boot (script 77)', () => {
   it('o server.ts chama a sonda no boot, depois da do script 76', () => {
     const s = fs.readFileSync(path.join(__dirname, '..', 'server.ts'), 'utf8')
     const at = s.indexOf('await assertCatalogUniqueNames()')
-    expect(at).toBeGreaterThan(s.indexOf('await assertPasswordAuthorSchema()'))
-    expect(s.indexOf('await assertPasswordAuthorSchema()')).toBeGreaterThan(-1)
+    // AUTH.E7.P4 (PM-57): a sonda do 76 recebe a conta de migração
+    expect(at).toBeGreaterThan(s.indexOf('await assertPasswordAuthorSchema(migrationPool())'))
+    expect(s.indexOf('await assertPasswordAuthorSchema(migrationPool())')).toBeGreaterThan(-1)
   })
 })
 

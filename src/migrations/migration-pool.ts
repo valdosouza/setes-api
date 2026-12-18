@@ -8,7 +8,9 @@ dotenv.config()
  * A conta de MIGRAÇÃO (setes-api:AUTH.E7.P2.T3 — P-1, P-7, P-10; ficha §6 item 5; PADROES_BANCO §11 regra 5). Dois pools no processo:
  * o do app (`@shared/db/connection`, `DB_USER` — a conta própria `setes_api` depois da janela, só DML) e ESTE, que roda o que pede DDL,
  * gatilho e GRANT: o runner das migrations (o `CREATE SCHEMA` do onboarding e o GRANT do schema novo à conta do app), a conferência dos
- * gatilhos da F2a no boot (o `information_schema.TRIGGERS` só mostra o corpo a quem tem TRIGGER) e os scripts de banco.
+ * gatilhos da F2a no boot (o `information_schema.TRIGGERS` só mostra o corpo a quem tem TRIGGER), as sondas de METADADO do central no
+ * boot (o `information_schema.CHECK_CONSTRAINTS` do 10.4 só mostra o central a quem tem privilégio NO BANCO — AUTH.E7.P4, PM-57) e os
+ * scripts de banco.
  *
  * - Sem `DB_MIGRATION_USER`/`DB_MIGRATION_PASSWORD` o setes-api NÃO sobe — nunca cai para `DB_USER` (a conta do app não tem DDL depois
  *   da janela; cair para ela esconderia a falta até a 1ª migration). A MESMA conta nos dois papéis também é recusada.

@@ -36,7 +36,9 @@ export async function companyCnpjFormProblem(q: Queryable, schema: string): Prom
 /**
  * Boot (D-CJ4 — "provado no boot pelo NOME"; PADROES §11 regra 11), ANTES das migrations: em `setes_central`, o CHECK existe com o corpo
  * BINÁRIO esperado. Faltando ou diferente (um corpo sem o COLLATE aceitaria a minúscula; um `[0-9a-z]` aceitaria só ela), o setes-api NÃO
- * sobe — sem ele, o setes-sync ou um SQL direto gravaria um CNPJ que a UNIQUE `_ci` igualaria a outro.
+ * sobe — sem ele, o setes-sync ou um SQL direto gravaria um CNPJ que a UNIQUE `_ci` igualaria a outro. O boot passa a conta de
+ * MIGRAÇÃO (setes-api:AUTH.E7.P4, PM-57): no MariaDB 10.4 o `information_schema.CHECK_CONSTRAINTS` só mostra o central a quem tem
+ * privilégio NO BANCO, e a conta do app só tem privilégio por tabela — por ela a sonda veria 0 CHECKs.
  */
 export async function assertCompanyCnpjFormCheck(q: Queryable, schema = 'setes_central'): Promise<string> {
   const problem = await companyCnpjFormProblem(q, schema)
