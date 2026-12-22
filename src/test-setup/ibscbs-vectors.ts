@@ -12,6 +12,7 @@ export const IBSCBS_VECTOR_SHA256: Readonly<Record<string, string>> = Object.fre
   'conta-por-dentro.json': '483beb564ce7e8b90067a5f5afced23433958ced3cffe1a247acbd6756d3ffef',
   'nfe-diversos.json': '2619786d47b70427e869f6e7d24a8ba03f3fb6c43fa94d5e8791c854bb7d85db',
   'ibscbs-item.json': 'f7334d3b975bb80e8ca36a72556df329bd0b6e536f41a1bdffd6b420ac6277f2',
+  'nfse-vtotnf.json': '2b56a9ea8fed3ea8569d07259df762c48fa52390026b6fa3afac734222df12be',   // setes-api:IBS.E9.P2 (RF-PRC-08)
 })
 
 export interface VectorCase<I = Record<string, string>, O = Record<string, unknown>> {
