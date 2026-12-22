@@ -61,3 +61,34 @@ describe('seed 78 — configurações do e-mail e do DANFE da NF-e na interface 
     }
   })
 })
+
+// setes-api:IBS.E9.P2 (D-IB148, D-IB149): a chave que escolhe o tratamento da diferença para MAIS na conferência da NFS-e.
+describe('seed 88 — service_total_divergence na interface billing', () => {
+  const seed88 = fs.readFileSync(path.join(SQL_DIR, '88_service_total_divergence_config_seed.sql'), 'utf8').replace(/\r\n/g, '\n')
+  const keys = keysOf(seed88)
+
+  it('semeia EXATAMENTE a chave decidida: Options A/B, padrão A (só avisar), por empresa', () => {
+    expect(keys.map(k => [k.name, k.kind, k.options, k.default, k.scope, k.interfaceKey, k.guardName])).toEqual([
+      ['service_total_divergence', 'Options', 'A=Só avisar;B=Permitir título complementar', 'A', 'I', 'billing', 'service_total_divergence'],
+    ])
+    expect((seed88.match(/INSERT INTO `tb_interface_has_config`/g) ?? []).length).toBe(1)
+    expect(seed88).toMatch(/^USE `setes_central`;$/m)
+    expect(seed88).not.toMatch(/tb_interface_id`?\s*=\s*\d|VALUES\s*\(\s*\d/)
+  })
+
+  it('o padrão é aceito pela validação do framework, e B também; C não', () => {
+    const k = keys[0]
+    expect(validateConfigContent(k.kind, k.options, 'A')).toBeNull()
+    expect(validateConfigContent(k.kind, k.options, 'B')).toBeNull()
+    expect(validateConfigContent(k.kind, k.options, 'C')).not.toBeNull()
+    expect(k.description.length).toBeLessThanOrEqual(255)
+  })
+
+  it('a chave não existe em outro arquivo da pasta (sem colisão de nome)', () => {
+    const others = fs.readdirSync(SQL_DIR).filter(f => f.endsWith('.sql') && !f.startsWith('88_'))
+    expect(others.length).toBeGreaterThan(20)
+    for (const f of others) {
+      expect([f, fs.readFileSync(path.join(SQL_DIR, f), 'utf8').includes("'service_total_divergence'")]).toEqual([f, false])
+    }
+  })
+})
