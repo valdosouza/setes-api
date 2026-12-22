@@ -1,6 +1,6 @@
 /**
  * Dublê do VEREDITO de acesso para os testes de rota/guarda (costura A1 da auth-api — D-AU3/D-AU6, 2026-10-31). Responde às leituras que a
- * biblioteca `fiscal-api/access` faz nas views (`vw_user_link`, `vw_user_reach`, `vw_user_access`) a partir de um MODELO pequeno — perfil,
+ * biblioteca `auth-api/access` faz nas views (`vw_user_link`, `vw_user_reach`, `vw_user_access`) a partir de um MODELO pequeno — perfil,
  * contrato, pares registrados, concessões. A regra aqui ESPELHA o SQL das views (sql/70 + migration 075) para o teste montar o cenário; a
  * semântica REAL das views é provada ao vivo em banco descartável (`scripts/prove-user-access-views.ts`).
  *

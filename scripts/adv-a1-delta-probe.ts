@@ -10,7 +10,7 @@ import fs from 'fs'
 import path from 'path'
 import mysql from 'mysql2/promise'
 import pool from '../src/shared/db/connection'
-import { accessVerdict, reachableKeys, grantedKeys, accessRows, sessionOf } from 'fiscal-api/access'
+import { accessVerdict, reachableKeys, grantedKeys, accessRows, sessionOf } from 'auth-api/access'
 import { stripCatalogUnique, copyCatalogRows } from './catalog-probe-copy'
 import { institutionSourceKind } from './lib/institution-source-kind'
 

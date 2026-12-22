@@ -153,7 +153,7 @@ export const canonicalKey = (k: string): string => String(k).normalize('NFD').re
 /**
  * D-PV42 (Valdo 2026-10-20): a `i18n_key` é identificador TÉCNICO, em inglês, no formato da rota do app (`/home/<chave>/`):
  * `^[a-z][a-z0-9-]*$` — aqui sem hífen repetido nem no fim (a forma que o DTO já exigia desde a D-PV15). É a forma da BIBLIOTECA do
- * veredito (`fiscal-api/access` · `INTERFACE_KEY_FORM`, pelo adaptador): uma cópia só — a guarda do catálogo e o veredito julgam igual.
+ * veredito (`auth-api/access` · `INTERFACE_KEY_FORM`, pelo adaptador): uma cópia só — a guarda do catálogo e o veredito julgam igual.
  */
 export const INTERFACE_KEY_PATTERN: RegExp = INTERFACE_KEY_FORM
 
@@ -236,7 +236,7 @@ export interface PrivilegeCatalogProblems {
 
 /**
  * O nome do privilégio consumido é EXATO (A-PV26, gate adversarial da costura A1): quem DECIDE é a `vw_user_access` + a biblioteca
- * `fiscal-api/access` — binário, sem PAD SPACE (migration 075) e o vocabulário fechado `PRIVILEGE_NAMES` (D-PV53). O app só recebe o que
+ * `auth-api/access` — binário, sem PAD SPACE (migration 075) e o vocabulário fechado `PRIVILEGE_NAMES` (D-PV53). O app só recebe o que
  * passou por esse filtro (`accessRows`). Antes da A1 a API decidia pelo ID e o app comparava sem caixa — por isso a regra antiga aceitava
  * 'faturar'; hoje 'faturar' tiraria o FATURAR de todos, inclusive do super.
  */

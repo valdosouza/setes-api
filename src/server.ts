@@ -17,7 +17,7 @@ import { ibscbsRateAlerts, loadIbscbsAliqTable } from '@shared/ibscbs-rate'
 import { todayIn, DEFAULT_TIME_ZONE } from '@shared/time-zone'
 import { assertJwtKeys } from '@shared/auth/product-token'
 import { nodeEnvWarning } from '@shared/env/node-env'
-import { assertFiscalVoiceReadable, assertVoidedRangesReadable } from '@shared/fiscal-voice'
+import { assertFiscalVoiceReadable, assertVoidedRangesReadable, assertServiceAuthorityReadable } from '@shared/fiscal-voice'
 import { awaitingFamiliesBootNote } from '@shared/invoice/invoice-fiscal-effect'
 import { assertInstitutionSourceKindSchema } from '@shared/catalog-owner'
 import pool from '@shared/db/connection'
@@ -65,6 +65,9 @@ async function bootstrap() {
     // NFE-API#9 (setes-api:NFE.E1.P8, S8): a leitura das faixas inutilizadas que o fisco ACEITOU (copiadas para a tabela de controle de
     // sequência ao abrir a consulta — D-NE309). Sem a view 003 da nfe-api ou sem o GRANT ao setes_api, o setes-api NÃO sobe.
     logger.info(`Faixas inutilizadas aceitas (view): ${await assertVoidedRangesReadable(pool)}`)
+    // setes-api:IBS.E9.P2 (D-IB125, D-IB146): os valores de IBS/CBS que o fisco calculou para a NFS-e, lidos pelo leitor do núcleo na
+    // conferência dos títulos. Sem a view 008 da nfse-api ou sem o GRANT do bloco 2b ao setes_api, o setes-api NÃO sobe.
+    logger.info(`Valores do fisco da NFS-e (view): ${await assertServiceAuthorityReadable(pool)}`)
     // AUTH.E7.P2.T3 (P-1/P-10): a conta de MIGRAÇÃO (DDL, gatilhos, GRANT) — sem ela o setes-api NÃO sobe (nunca cai para DB_USER)
     logger.info(`Conta de migração: ${await assertMigrationAccount()}`)
     logger.info('Iniciando migrations...')

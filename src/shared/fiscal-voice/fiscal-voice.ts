@@ -1,6 +1,7 @@
 import {
   readFamilyTransmissions, readFamilyTransmissionsMany, assertFamilyViewsReadable, SERVICE_VOICE_READING,
   invoiceRef, WEB_TERMINAL, MERCHANDISE_VOICE_READING, readVoidedRanges, assertVoidedRangesViewReadable, VOIDED_RANGES_VIEW,
+  assertServiceAuthorityIbscbsViewReadable, SERVICE_AUTHORITY_IBSCBS_VIEW,
 } from 'fiscal-api/reading'
 import type {
   ServiceTransmissionView, InvoiceLifeRef, ReadQueryable, MerchandiseTransmissionView, VoidedRange, WithdrawnRangeScope,
@@ -187,4 +188,18 @@ export async function assertVoidedRangesReadable(q: ReadQueryable): Promise<stri
   const db = fiscalDbName()
   await assertVoidedRangesViewReadable(q, db)
   return `${db}.${VOIDED_RANGES_VIEW} — conferida`
+}
+
+/* ─────────── valores de IBS/CBS que o fisco calculou para a NFS-e (setes-api:IBS.E9.P2 — D-IB125, D-IB126, D-IB146) ─────────── */
+
+/**
+ * Conferência do BOOT da leitura dos valores do fisco (mudança 0b da ficha do IBS.E9.P2): a view `vw_invoice_service_transmission_ibscbs`
+ * da nfse-api responde ao SELECT publicado pelo núcleo, com todas as colunas. Sem a view, uma coluna ou o GRANT de SELECT à conta do app
+ * (bloco 2b do `ops/grants.sql` da nfse-api), o setes-api NÃO sobe — nunca 503 na 1ª conferência dos títulos (molde da D-F113). Os
+ * valores do fisco NÃO são voz (não entram em `READ_FAMILIES`): são o fato da tentativa que a conferência lê. Devolve o que conferiu.
+ */
+export async function assertServiceAuthorityReadable(q: ReadQueryable): Promise<string> {
+  const db = fiscalDbName()
+  await assertServiceAuthorityIbscbsViewReadable(q, db)
+  return `${db}.${SERVICE_AUTHORITY_IBSCBS_VIEW} — conferida`
 }

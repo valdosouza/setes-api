@@ -128,7 +128,7 @@ const ALLOWED_GRANT_SQL: Record<string, { count: number; reason: string }> = {
  */
 const GRANT_READERS: Record<string, Record<string, string>> = {
   accessRows: {
-    'src/shared/access/index.ts': 'declaração (adaptador da `fiscal-api/access`)',
+    'src/shared/access/index.ts': 'declaração (adaptador da `auth-api/access`)',
     'src/modules/core/core.service.ts': 'o MENU: VISUALIZAR dá o item, os verbos dão os botões (REGRA do menu, costura A1)',
   },
   listUserPrivileges: {
@@ -323,7 +323,7 @@ describe('D-PV9/D-PV51 — o código é coerente com o que a cerca lê', () => {
 
   it('D-PV53: o vocabulário do núcleo fiscal = os nomes de PRIVILEGE_ID; o domínio do ramo é o mesmo (o núcleo NÃO guardar número de privilégio é conferido na suíte dele — D-F228)', () => {
     // D-F228 ("Cada um no seu"): o CONTRATO entre os dois lados é lido do pacote INSTALADO — o vocabulário é o valor que RODA (o adaptador
-    // `@shared/access` o reexporta de `fiscal-api/access`) e o domínio do ramo é o tipo PUBLICADO (`dist/erp/facts.d.ts`, o que o compilador
+    // `@shared/access` o reexporta de `auth-api/access`) e o domínio do ramo é o tipo PUBLICADO (`dist/erp/facts.d.ts`, o que o compilador
     // lê). "Nenhum `PRIVILEGE_<NOME> = <número>` no núcleo" mora em `fiscal-api/src/__tests__/cercas-portadas-dos-consumidores.test.ts`, bloco H
     const facts = fs.readFileSync(path.join(CORE, 'dist', 'erp', 'facts.d.ts'), 'utf8')
     expect([...PRIVILEGE_NAMES].sort()).toEqual(Object.keys(PRIVILEGE_ID).sort())

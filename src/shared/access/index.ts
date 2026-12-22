@@ -1,6 +1,6 @@
 import pool from '@shared/db/connection'
 import logger from '@shared/logger/logger'
-import * as lib from 'fiscal-api/access'
+import * as lib from 'auth-api/access'
 import { VIEW_COLUMNS } from 'auth-api/access-views'
 import { InstitutionPayload } from '@shared/types/express'
 import { HttpError } from '@shared/errors/http-error'
@@ -12,7 +12,7 @@ import {
 
 /**
  * `@shared/access` — o ADAPTADOR do setes-api para o veredito de acesso (costura A1 da frente auth-api — D-AU3/D-AU6/D-AU8, Valdo
- * 2026-10-31; `Infra-IA/prompts/prompt_frente_auth_api.md`). A REGRA não mora aqui: é a biblioteca ÚNICA `fiscal-api/access` (a pilha de
+ * 2026-10-31; `Infra-IA/prompts/prompt_frente_auth_api.md`). A REGRA não mora aqui: é a biblioteca ÚNICA `auth-api/access` (a pilha de
  * views `vw_user_link` → `vw_user_reach` → `vw_user_access`, publicada no banco — sql/70 + migration 075), a MESMA que a nfse-api lê.
  * Aqui só: o pool do setes-api, a identidade do token e a tradução id → NOME do verbo.
  *
@@ -21,8 +21,8 @@ import {
  * é protegido pela guarda do catálogo (D-PV15 — a tela Privilégios recusa renomear). SEM cache (D-AU8): toda pergunta lê a view viva.
  */
 
-export type { PrivilegeName, AccessVerdict, AccessProfile, AccessRow } from 'fiscal-api/access'
-export { PRIVILEGE_NAMES, isPrivilegeName } from 'fiscal-api/access'
+export type { PrivilegeName, AccessVerdict, AccessProfile, AccessRow } from 'auth-api/access'
+export { PRIVILEGE_NAMES, isPrivilegeName } from 'auth-api/access'
 
 /** id do catálogo → NOME do verbo (`tb_privilege.description`). Conferido contra o banco pelo teste ao vivo da cerca. */
 export const PRIVILEGE_NAME_BY_ID: Readonly<Record<number, lib.PrivilegeName>> = Object.freeze({

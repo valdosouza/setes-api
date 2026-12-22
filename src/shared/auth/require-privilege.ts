@@ -7,7 +7,7 @@ import { accessVerdict, reachableKeys } from '@shared/access'
 
 /**
  * Guardas de privilégio de AÇÃO e de LICENÇA nas rotas — ADAPTADOR Express do veredito único (costura A1 da frente auth-api, D-AU3/D-AU6/
- * D-AU8, Valdo 2026-10-31 — `Infra-IA/prompts/prompt_frente_auth_api.md`). A REGRA saiu daqui: é a biblioteca `fiscal-api/access`, lida
+ * D-AU8, Valdo 2026-10-31 — `Infra-IA/prompts/prompt_frente_auth_api.md`). A REGRA saiu daqui: é a biblioteca `auth-api/access`, lida
  * por `@shared/access` (a pilha de views `vw_user_link` → `vw_user_reach` → `vw_user_access`), a MESMA da nfse-api e do menu. Aqui fica só
  * a borda HTTP: o envelope do 403 e a resolução da interface por requisição.
  *

@@ -66,7 +66,7 @@ export const API_PRIMITIVES: readonly Primitive[] = [
  */
 export const API_IMPL_REASONS: Readonly<Record<string, string>> = {
   'src/shared/auth/require-privilege.ts': 'as primitivas (adaptador Express do veredito único — costura A1)',
-  'src/shared/access/index.ts': 'o adaptador do veredito único (`fiscal-api/access` — a pilha de views; o verbo pelo NOME)',
+  'src/shared/access/index.ts': 'o adaptador do veredito único (`auth-api/access` — a pilha de views; o verbo pelo NOME)',
   'src/shared/auth/module-privilege-gate.ts': 'a guarda POR ROTEADOR (D-PV2): os pares vêm da tabela `listGatedRoutes()` (D-PV14)',
   'src/shared/auth/configure-privilege.ts': 'a REGRA do CONFIGURAR (D-PV25): CONFIGURAR na interface ALVO, dinâmica — o conjunto (toda ' +
     'interface com config ou campo no catálogo + general-configs) é conferido contra o banco pelo boot e pelo teste ao vivo (D-PV51)',
@@ -88,7 +88,7 @@ export const RESOLVER_FILE = 'src/modules/billing/billing.interface-resolver.ts'
 export const NFSE_PRIMITIVES: readonly Primitive[] = [
   { name: 'requireBranchPrivilege', key: { keys: ORDER_BRANCH_INTERFACES }, priv: { arg: 3 } },
   { name: 'passScope',              key: { arg: 2 },                        priv: { arg: 3 } },
-  // o veredito do núcleo (`fiscal-api/access`) chamado DIRETO fora de guards.ts é uma guarda nova: lida como as outras
+  // o veredito do núcleo (`auth-api/access`) chamado DIRETO fora de guards.ts é uma guarda nova: lida como as outras
   { name: 'accessVerdict',          key: { arg: 2 },                        priv: { arg: 3 } },
   { name: 'grantedKeys',            key: { arg: 2 },                        priv: { arg: 3 } },
 ]

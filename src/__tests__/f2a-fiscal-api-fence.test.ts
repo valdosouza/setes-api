@@ -39,14 +39,15 @@ const AUTH_API_ALLOWED_ONLY_IN: Readonly<Record<string, readonly string[]>> = {
   'auth-api/access-views': ['src/migrations/runner.ts', 'src/shared/access/index.ts', 'src/__tests__/auth-e7-p2-tenant-views.test.ts',
     'src/__tests__/auth-e7-p2-tenant-views.live.test.ts'],
   'auth-api/access-views-vector.json': ['src/__tests__/auth-e7-p2-tenant-views.test.ts', 'src/__tests__/auth-e7-p2-tenant-views.live.test.ts'],
-}
-// Costura A1 da auth-api (D-AU6, Valdo 2026-10-31): o 3º subpath é o LEITOR do veredito de acesso `fiscal-api/access` (a pilha de views
-// publicada — nada de escrita). Só o ADAPTADOR o importa (`@shared/access` — um leitor no setes-api) e a prova das views em banco descartável.
-const ALLOWED_ONLY_IN: Readonly<Record<string, readonly string[]>> = {
-  // as provas em banco DESCARTÁVEL leem a biblioteca direto (a prova das views, a sonda do gate adversarial e a medição da D-AU8)
-  'fiscal-api/access': ['src/shared/access/index.ts', 'scripts/prove-user-access-views.ts', 'scripts/adv-a1-probe.ts',
+  // IBS.E9.P2 (P-IBS-23, D-AU40, D-AU43): o leitor do veredito de acesso saiu do núcleo no 8.0.0 e mora em `auth-api/access`, com o mesmo
+  // contrato; os mesmos cinco arquivos que liam `fiscal-api/access` (o adaptador e as provas em banco descartável) o leem agora.
+  'auth-api/access': ['src/shared/access/index.ts', 'scripts/prove-user-access-views.ts', 'scripts/adv-a1-probe.ts',
     'scripts/adv-a1-delta-probe.ts', 'scripts/measure-access-reads.ts'],
 }
+// Costura A1 da auth-api (D-AU6, Valdo 2026-10-31): o LEITOR do veredito de acesso era `fiscal-api/access`, só no adaptador e nas provas.
+// IBS.E9.P2 (P-IBS-23): o núcleo 8.x não o publica mais (D-AU43) e ele passou a `auth-api/access` (AUTH_API_ALLOWED_ONLY_IN); nenhum
+// subpath do núcleo fica restrito a arquivo, e `fiscal-api/access` é recusado em todo arquivo.
+const ALLOWED_ONLY_IN: Readonly<Record<string, readonly string[]>> = {}
 
 /**
  * Os nomes de módulo que um fonte importa: `import`/`export … from`, `import x = require()`, `typeof import()`, `require()` e `import()`,
@@ -83,7 +84,7 @@ function refused(rel: string, spec: string): boolean {
   return !(onlyIn && onlyIn.includes(rel))
 }
 
-describe('cerca F2a — o setes-api só importa `fiscal-api/reading`, `fiscal-api/federal-id`, `fiscal-api/ibscbs-assessment`, `fiscal-api/merchandise-total`, (só no adaptador) `fiscal-api/access` e, da auth-api, `auth-api/fields`, (só no leitor da declaração) `auth-api/registry-declaration.json` e (só no runner, no adaptador e na prova) `auth-api/access-views`', () => {
+describe('cerca F2a — o setes-api só importa `fiscal-api/reading`, `fiscal-api/federal-id`, `fiscal-api/ibscbs-assessment`, `fiscal-api/merchandise-total` e, da auth-api, `auth-api/fields`, (só no adaptador e nas provas) `auth-api/access`, (só no leitor da declaração) `auth-api/registry-declaration.json` e (só no runner, no adaptador e na prova) `auth-api/access-views`', () => {
   it('nenhum import/require/import() de `fiscal-api` (raiz) ou de outro subpath dele, nem de `auth-api` fora do `auth-api/fields` e dos subpaths nos seus arquivos', () => {
     const bad: string[] = []
     for (const f of ROOTS.flatMap(walk)) {
@@ -95,7 +96,7 @@ describe('cerca F2a — o setes-api só importa `fiscal-api/reading`, `fiscal-ap
     }
     expect(bad).toEqual([])
   })
-  it('o leitor da cerca, com fontes sintéticos: vê aspas e crases, `import x = require()` e `typeof import()`; `auth-api/fields` em qualquer arquivo e `fiscal-api/fields` em nenhum (AUTH.E7.P1), `fiscal-api/access` só no adaptador', () => {
+  it('o leitor da cerca, com fontes sintéticos: vê aspas e crases, `import x = require()` e `typeof import()`; `auth-api/fields` em qualquer arquivo e `fiscal-api/fields` em nenhum (AUTH.E7.P1), `auth-api/access` só no adaptador e `fiscal-api/access` em nenhum (IBS.E9.P2)', () => {
     const refusedIn = (rel: string, code: string): string[] => moduleSpecs('sintetico.ts', code).filter(s => refused(rel, s))
     const anyFile = 'src/modules/x/x.service.ts'
     // aceitos em qualquer arquivo
@@ -139,8 +140,12 @@ describe('cerca F2a — o setes-api só importa `fiscal-api/reading`, `fiscal-ap
     expect(refusedIn('src/shared/auth/registry-declaration.ts', "import v from 'auth-api/access-views-vector.json'"))
       .toEqual(['auth-api/access-views-vector.json'])
     expect(refusedIn(anyFile, "import p from 'auth-api/package.json'")).toEqual(['auth-api/package.json'])
-    // o leitor do veredito de acesso: só no adaptador
-    expect(refusedIn('src/shared/access/index.ts', "import { a } from 'fiscal-api/access'")).toEqual([])
+    // o leitor do veredito de acesso: `auth-api/access` só no adaptador e nas provas; `fiscal-api/access` saiu do núcleo (8.0.0) e é
+    // recusado em todo arquivo, inclusive no adaptador (IBS.E9.P2, P-IBS-23)
+    expect(refusedIn('src/shared/access/index.ts', "import * as lib from 'auth-api/access'")).toEqual([])
+    expect(refusedIn('scripts/adv-a1-probe.ts', "import { accessVerdict } from 'auth-api/access'")).toEqual([])
+    expect(refusedIn(anyFile, "import { a } from 'auth-api/access'")).toEqual(['auth-api/access'])
+    expect(refusedIn('src/shared/access/index.ts', "import { a } from 'fiscal-api/access'")).toEqual(['fiscal-api/access'])
     expect(refusedIn(anyFile, "import { a } from 'fiscal-api/access'")).toEqual(['fiscal-api/access'])
   })
   it('a dependência existe e aponta para o PACOTE versionado do núcleo, guardado no repositório (D-F221/D-F222 — nunca a pasta irmã)', () => {

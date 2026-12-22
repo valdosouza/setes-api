@@ -89,12 +89,12 @@ describe('cerca F2a A3 — o setes-api é PASSIVO', () => {
     }
     expect(bad).toEqual([])
   })
-  it('(b) o leitor da voz do núcleo (readFamilyTransmissions*, assertFamilyViewsReadable) só é chamado pela porta', () => {
+  it('(b) o leitor da voz do núcleo (readFamilyTransmissions*, assertFamilyViewsReadable) e o dos valores do fisco da NFS-e (IBS.E9.P2) só são chamados pela porta', () => {
     const bad: string[] = []
     for (const f of FILES) {
       if (inPort(f)) continue
       const visit = (n: ts.Node): void => {
-        if (ts.isIdentifier(n) && /^(readFamilyTransmissions|readFamilyTransmissionsMany|assertFamilyViewsReadable)$/.test(n.text)) bad.push(`${rel(f)}: ${n.text}`)
+        if (ts.isIdentifier(n) && /^(readFamilyTransmissions|readFamilyTransmissionsMany|assertFamilyViewsReadable|readServiceAuthorityIbscbs|assertServiceAuthorityIbscbsViewReadable)$/.test(n.text)) bad.push(`${rel(f)}: ${n.text}`)
         ts.forEachChild(n, visit)
       }
       visit(sourceOf(f))

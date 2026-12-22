@@ -5,7 +5,7 @@
  *
  *  1. Cria `prova_ua_central` (cópia vazia das tabelas centrais) e `setes_zprova_ua` (schema de cliente descartável) e aplica o SQL REAL
  *     de `sql/70_user_access_central_views.sql` e da migration `075_user_access_views.sql` (o nome do central trocado pelo descartável).
- *  2. Cenários por perfil lidos pela PRÓPRIA biblioteca (`fiscal-api/access`): super (só na Setes), admin (licença × registrado, sem a
+ *  2. Cenários por perfil lidos pela PRÓPRIA biblioteca (`auth-api/access`): super (só na Setes), admin (licença × registrado, sem a
  *     delegável), regular (licença ∩ concessão ∩ registrado), tela delegável (só usuário da Setes, nunca pela licença), vínculo/credencial/
  *     estabelecimento inativos (D-UC9), `kind` com outra caixa, par registrado inativo, concessão sobre par NÃO registrado.
  *  3. FUNDÍVEL (D-AU8 / PADROES §11.3): EXPLAIN das leituras da biblioteca sem DERIVED/MATERIALIZED.
@@ -28,7 +28,7 @@ import path from 'path'
 import crypto from 'crypto'
 import mysql from 'mysql2/promise'
 import pool from '../src/shared/db/connection'
-import { accessVerdict, reachableKeys, accessRows } from 'fiscal-api/access'
+import { accessVerdict, reachableKeys, accessRows } from 'auth-api/access'
 import { stripCatalogUnique } from './catalog-probe-copy'
 import { institutionSourceKind, InstitutionSourceKind } from './lib/institution-source-kind'
 

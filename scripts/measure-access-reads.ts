@@ -16,7 +16,7 @@ import 'dotenv/config'
 import fs from 'fs'
 import path from 'path'
 import mysql from 'mysql2/promise'
-import { accessVerdict, accessRows } from 'fiscal-api/access'
+import { accessVerdict, accessRows } from 'auth-api/access'
 import { copyCatalogRows } from './catalog-probe-copy'
 import { institutionSourceKind } from './lib/institution-source-kind'
 

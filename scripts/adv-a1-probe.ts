@@ -11,7 +11,7 @@ import path from 'path'
 import crypto from 'crypto'
 import mysql from 'mysql2/promise'
 import pool from '../src/shared/db/connection'
-import { accessVerdict, reachableKeys, grantedKeys, accessRows, iatAsUtcDatetime } from 'fiscal-api/access'
+import { accessVerdict, reachableKeys, grantedKeys, accessRows, iatAsUtcDatetime } from 'auth-api/access'
 import { stripCatalogUnique } from './catalog-probe-copy'
 import { institutionSourceKind } from './lib/institution-source-kind'
 
