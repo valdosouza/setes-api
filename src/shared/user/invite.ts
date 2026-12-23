@@ -29,8 +29,11 @@ const SCRIPT = 'sql/75_institution_user_invite_ddl.sql'
 /**
  * Boot (recomendação do guardião no CONV.E2.P1): sem as colunas do 75 o setes-api NÃO sobe — senão o cadastro viraria 500 na 1ª
  * criação; sem os CHECKs ele também não sobe — eles são a trava de que convite pendente nunca fica ativo, e o código conta com ela.
+ * A conta é de quem chama, sem padrão: o boot passa a de MIGRAÇÃO (setes-api:AUTH.E7.P4, PM-57). No MariaDB 10.4 o
+ * `information_schema.CHECK_CONSTRAINTS` só mostra o central a quem tem privilégio NO BANCO, e a conta do app só tem privilégio por
+ * tabela: por ela a sonda veria 0 CHECKs.
  */
-export async function assertInviteSchema(q: Pick<typeof pool, 'query'> = pool): Promise<string> {
+export async function assertInviteSchema(q: Pick<typeof pool, 'query'>): Promise<string> {
   try {
     await q.query(`SELECT ${INVITE_COLUMNS.join(', ')} FROM setes_central.tb_institution_has_user LIMIT 0`)
   } catch (err: any) {
@@ -74,9 +77,10 @@ export const INVITE_STATE_SQL = (a: string) =>
 
 /**
  * Boot (D-UC19 — script central 76): sem a coluna do papel de quem definiu a senha, ou sem os dois CHECKs dela, o setes-api NÃO sobe — o
- * login a lê na linha travada e todo escritor da senha a grava.
+ * login a lê na linha travada e todo escritor da senha a grava. A conta é de quem chama: o boot passa a de MIGRAÇÃO, pelo mesmo motivo
+ * da `assertInviteSchema` (setes-api:AUTH.E7.P4, PM-57).
  */
-export async function assertPasswordAuthorSchema(q: Pick<typeof pool, 'query'> = pool): Promise<string> {
+export async function assertPasswordAuthorSchema(q: Pick<typeof pool, 'query'>): Promise<string> {
   try {
     await q.query(`SELECT password_author_role FROM setes_central.tb_user LIMIT 0`)
   } catch (err: any) {

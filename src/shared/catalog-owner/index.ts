@@ -105,13 +105,15 @@ export const FK_INSTITUTION_TRANSITION_ENDED_BY = 'fk_institution_transition_end
  * autor, sem motivo" tem de GRAVAR (a troca D → W da D-PR75; recusada = o CHECK ainda é o da 079) (o nome na mensagem do motor — errno 4025 no MariaDB, 3819 no MySQL). Nunca toca a linha de um
  * estabelecimento real: a linha da Setes é a que todo cunhador de id trava (gate socrático da Rodada 7 — um UPDATE nela esperaria o
  * detentor e derrubaria o boot por contenção). Os INSERTs de prova abrem a transação e recuam antes de qualquer outro statement.
- * Limite conhecido (gate adversarial da PROD.E6.P2): a sonda com autor depende de INSERT em `tb_user` — se a credencial migrar para a
- * auth-api (D-AU6) e o usuário de banco do setes-api perder esse direito, o boot cai com erro de privilégio (rever a sonda nessa hora).
+ * Conta (setes-api:AUTH.E7.P4, PM-57): a de quem chama, sem padrão — o boot passa a de MIGRAÇÃO. No MariaDB 10.4 o
+ * `information_schema.CHECK_CONSTRAINTS` só mostra o central a quem tem privilégio NO BANCO, e a conta do app só tem privilégio por
+ * tabela. Com isso caiu o limite conhecido do gate adversarial da PROD.E6.P2: os INSERTs de prova (inclusive o de `tb_user`, da sonda
+ * com autor) vão pela conta de migração e não dependem mais do direito da conta do app.
  * Outro limite (re-gate da PROD.E6.P2): o boot confere nome, nulabilidade e a tabela da FK, não o TIPO das colunas nem a coluna da FK.
  */
 const BOOT_PROBE_ID = -1
 
-export async function assertInstitutionSourceKindSchema(q: Pick<Pool, 'getConnection'> = pool): Promise<string> {
+export async function assertInstitutionSourceKindSchema(q: Pick<Pool, 'getConnection'>): Promise<string> {
   const conn = await q.getConnection()
   try {
     const [cols] = await conn.query<any[]>(

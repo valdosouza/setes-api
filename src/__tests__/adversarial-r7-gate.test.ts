@@ -214,7 +214,7 @@ describe('o fato é MONOTÔNICO e só o ato o muda — cercas no código do mód
   it('[RESISTIU] o boot confere a coluna, os CHECKs pelo NOME e sonda o motor (PADROES §11 regra 11) DEPOIS das migrations', () => {
     const server = read(path.join(SRC, 'server.ts'))
     const a = server.indexOf('await runMigrationsForAllInstitutions()')
-    const b = server.indexOf('assertInstitutionSourceKindSchema()')
+    const b = server.indexOf('assertInstitutionSourceKindSchema(migrationPool())')   // AUTH.E7.P4 (PM-57): pela conta de migração
     expect(a).toBeGreaterThan(-1); expect(b).toBeGreaterThan(a)
     const piece = read(path.join(SRC, 'shared', 'catalog-owner', 'index.ts'))
     expect(piece).toMatch(/information_schema\.CHECK_CONSTRAINTS/)

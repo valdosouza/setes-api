@@ -226,6 +226,10 @@ PARA (erro 1242) se houver duas — escolher seria decisão do Valdo.
   onboarding; os que já existem, por `scripts/grant-tenant-schemas.ts` no ato da janela). A migration `091_access_write_freeze.sql`
   cria em cada schema os gatilhos de lista POSITIVA (`auth_api`, `setes_migration`) na licença e na concessão (errno 1644
   `AUTH_A2_ACCESS_FROZEN` para as outras contas); o boot confere o corpo (`assertAccessFreezeTriggers`) pela conta de migração.
+  Também pela conta de migração, e conferida antes delas, as sondas de METADADO do central no boot (AUTH.E7.P4, PM-57): no MariaDB
+  10.4 o `information_schema.CHECK_CONSTRAINTS` só mostra o central a quem tem privilégio NO BANCO, e a conta do app só tem privilégio
+  por tabela (0 CHECKs). A cerca `auth-e7-p4-central-probes.test.ts` confere as chamadas e classifica quem lê os CHECKs (central ou
+  por schema de cliente).
 - **A declaração do que o código opera é da auth-api (T7, D-AU38)**: `CONSUMED_PRIVILEGES`, `RESERVED_PRIVILEGES` e
   `APP_INTERFACE_ROUTE_KEYS` SÃO o `auth-api/registry-declaration.json` do pacote (lido só por `src/shared/auth/registry-declaration.ts`).
   Par novo, consumidor novo ou tela nova no app = a auth-api regera a declaração e publica o pacote; aqui só se troca o `vendor/`. A
@@ -233,7 +237,8 @@ PARA (erro 1242) se houver duas — escolher seria decisão do Valdo.
   par e com os consumidores `api`/`nfse`/`app` exatos (o `nfe` é da cerca da auth-api); o CONFIGURAR da engrenagem do app é `derivedBy`
   (D-AU39): o registro não o exige (`registryRequires`).
 - **Testes AO VIVO** (`*.live.test.ts`, fora do `npm test`): `npm run test:live -- <arquivo>` e `npm run test:grants`, só em
-  descartáveis (`setes_adv_e7p2_*`, `auth_api_adv_e7p2`, conta `setes_adv_e7p2_app`) — o servidor do dev é o mesmo do banco vivo.
+  descartáveis (`setes_adv_e7p2_*`, `auth_api_adv_e7p2`, `auth_api_adv_e7p4`, contas `setes_adv_e7p2_app` e `setes_adv_e7p4_app`) — o
+  servidor do dev é o mesmo do banco vivo.
 
 ### Login, senha e e-mail são da auth-api (setes-api:AUTH.E7.P3 — D-AU45)
 

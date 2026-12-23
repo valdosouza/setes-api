@@ -75,7 +75,7 @@ describe('@shared/fiscal/company-cnpj-form — conferência do boot (script 85)'
 
   it('o server.ts confere no boot ANTES das migrations, depois de provar que o motor aplica CHECK', () => {
     const s = fs.readFileSync(path.join(__dirname, '..', 'server.ts'), 'utf8')
-    const at = s.indexOf('await assertCompanyCnpjFormCheck(pool)')
+    const at = s.indexOf('await assertCompanyCnpjFormCheck(migrationPool())')   // AUTH.E7.P4 (PM-57): pela conta de migração
     expect(at).toBeGreaterThan(-1)
     expect(at).toBeGreaterThan(s.indexOf('await assertCheckConstraintsEnforced()'))
     expect(at).toBeLessThan(s.indexOf('await runMigrationsForAllInstitutions()'))

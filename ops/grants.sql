@@ -5,8 +5,9 @@
 --
 -- DUAS contas (P-1): a do APP, `setes_api` (nome FIXO — o gatilho de lista positiva da D-AU27 e o GRANT falam do mesmo nome, P-2), só DML;
 -- e a de MIGRAÇÃO, `setes_migration` (`DB_MIGRATION_USER`), que roda o runner (o `CREATE SCHEMA` do onboarding e o GRANT do schema novo
--- à conta do app — `src/migrations/tenant-grant.ts`), a conferência dos gatilhos da F2a no boot e os scripts de banco. Sem a de migração
--- o setes-api NÃO sobe (nunca cai para `DB_USER` — `src/migrations/migration-pool.ts`).
+-- à conta do app — `src/migrations/tenant-grant.ts`), a conferência dos gatilhos da F2a no boot, as sondas de metadado do central no
+-- boot (AUTH.E7.P4, PM-57) e os scripts de banco. Sem a de migração o setes-api NÃO sobe (nunca cai para `DB_USER` —
+-- `src/migrations/migration-pool.ts`).
 --
 -- O que a conta do app faz no banco é o SQL do `src` e só isso — cerca `src/__tests__/auth-e7-p2-grants-scan.test.ts` (o documento =
 -- a varredura): por TABELA no central (`__CENTRAL__`, trocado pelo nome do central na aplicação — `setes_central`, ou a cópia
@@ -16,8 +17,10 @@
 -- (`src/shared/auth/assert-privilege-catalog.ts`).
 --
 -- Fora daqui (dado pelo DONO de cada banco, não por este arquivo): a leitura das views do `fiscal_api` (`src/shared/fiscal-voice`,
--- superfície `fiscal-api/reading` — o GRANT é do `ops/` da fiscal-api/nfe-api; no dev a `setes_api` já tem o da
--- `vw_invoice_number_voided`). O `information_schema` não pede GRANT (mostra o que a conta alcança); o corpo da `vw_user_access` de cada
+-- superfície `fiscal-api/reading` — o GRANT é do `ops/` da nfe-api e da nfse-api; no dev, as linhas aplicadas são dos donos (AUTH.E7.P4,
+-- P-1 (b))). O `information_schema` não pede GRANT e mostra o que a conta alcança, com uma exceção: no MariaDB 10.4 o
+-- `CHECK_CONSTRAINTS` só mostra o banco a quem tem privilégio NO BANCO, e no central esta conta só tem privilégio por tabela (vê 0
+-- CHECKs) — por isso o boot lê os CHECKs do central pela conta de MIGRAÇÃO (AUTH.E7.P4, PM-57). O corpo da `vw_user_access` de cada
 -- schema pede SHOW VIEW (o boot o lê — `assertAccessSchemaViews`), por isso o SHOW VIEW do §por-schema.
 --
 -- Ordem na janela (A2): (1) esta conta e o §central (o GRANT de TABELA exige o objeto: as views `vw_user_link`/`vw_interface_catalog`
