@@ -27,6 +27,7 @@ import { assertAccessFreezeTriggers } from './migrations/access-freeze-triggers'
 import { assertF2aFreezeTriggers } from './migrations/f2a-freeze-triggers'
 import { assertPrivilegeCatalog } from '@shared/auth/assert-privilege-catalog'
 import { assertCatalogUniqueNames } from '@shared/auth/catalog-unique'
+import { assertInterfaceVendorOnly } from '@shared/catalog/vendor-only'
 import { assertAccessViews, assertAccessSchemaViews } from '@shared/access'
 import { assertInviteSchema, assertPasswordAuthorSchema } from '@shared/user/invite'
 import { SETES_INSTITUTION_ID } from '@shared/auth/roles'
@@ -58,6 +59,9 @@ async function bootstrap() {
     // D-CJ4/D-CJ31 (CNPJ.E4.P2): a forma canônica do CNPJ tem a guarda BINÁRIA do banco central (script 85) — faltando, NÃO sobe.
     // Pela conta de migração (AUTH.E7.P4, PM-57)
     logger.info(`Forma do CNPJ (script 85): ${await assertCompanyCnpjFormCheck(migrationPool())}`)
+    // MENU.E3.P6 (PM-42, SETES-APP#40): a marca "tela só da Setes" (script central 89) — o menu do cliente, o cadastro de módulos e o
+    // "vendável" leem `vendor_only`; sem ela na forma (ou com o DEFAULT do ato pela metade), NÃO sobe. Pela conta de migração (PM-57)
+    logger.info(`Marca da tela da Setes (script 89): ${await assertInterfaceVendorOnly(migrationPool())}`)
     // Costura A1 da auth-api (D-AU3/D-UC9): as views centrais do veredito (script 70) — sem elas NENHUMA rota autentica
     logger.info(`Veredito de acesso (script 70): ${await assertAccessViews(SETES_INSTITUTION_ID, DELEGABLE_SUPER_INTERFACES)}`)
     // NODE_ENV (A-2 da ficha do setes-api:AUTH.E7.P3): o aviso da grafia. O SMTP (D-RS5) e o e-mail da operação (D-EA4) saíram com o

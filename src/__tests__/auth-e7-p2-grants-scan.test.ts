@@ -41,6 +41,7 @@ const CENTRAL_NAME_VARS: Record<string, string> = {
   'shared/ibscbs-rate/index.ts': 'central',
   'shared/auth/catalog-unique.ts': 'schema',
   'shared/fiscal/company-cnpj-form.ts': 'schema',
+  'shared/catalog/vendor-only.ts': 'schema',   // MENU.E3.P6 (PM-42): a sonda da marca no central (script 89)
 }
 /** `'setes_central'` em `information_schema` (… = 'setes_central'), por arquivo: metadado, nenhum GRANT. */
 const INFO_SCHEMA_LITERALS: Record<string, number> = { 'shared/catalog-owner/index.ts': 3, 'shared/user/invite.ts': 2 }

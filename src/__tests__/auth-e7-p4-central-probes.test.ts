@@ -36,6 +36,7 @@ function withoutComments(text: string): string {
 /** Lê os CHECKs do `setes_central` — no boot, pela conta de migração. */
 const CENTRAL_CHECK_READERS = [
   'shared/catalog-owner/index.ts',
+  'shared/catalog/vendor-only.ts',   // MENU.E3.P6 (PM-42): a marca "tela só da Setes" (script central 89)
   'shared/fiscal/company-cnpj-form.ts',
   'shared/user/invite.ts',
 ] as const
