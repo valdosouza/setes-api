@@ -36,7 +36,8 @@ import {
   loadSimplesDasPlan, declareSimplesItem, simplesRateMissingMessage, IbscbsSimplesDeclared, simplesDasRegimeActive,
 } from '@shared/ibscbs-simples-das'
 import { readServiceTitleCheck, ServiceTitleCheckView } from '@shared/service-title-check'
-import { CancelBody, CancelWaiverBody } from './billing.dto'
+import { CancelBody, CancelWaiverBody, TitleCheckActBody } from './billing.dto'
+import { recordServiceTitleCheckAct, ServiceTitleCheckActResult } from '@shared/service-title-check'
 import { resolveOrderParcels, MaterializedParcel as ResolvedParcel } from '@shared/order-installment'
 import { hasServiceOrderCycle } from '@shared/service-order'
 import { Queryable, assertOrderOpen } from '@shared/order'
@@ -1338,6 +1339,40 @@ export async function getOrderFiscalEffect(institution: InstitutionPayload, orde
     cancelWaiver: waiver ? withZoneWall(waiver, ['createdAt'] as const, zone) : null,   // Q-TZ1: hora do ESTABELECIMENTO
     serviceTitleCheck: check && check.act ? { ...check, act: withZoneWall(check.act, ['createdAt'] as const, zone) } : check,
   }
+}
+
+/**
+ * POST /api/billing/:orderId/title-check-act (setes-api:IBS.E9.P2, mudança 5): o ato do usuário sobre o `diverge-maior` da conferência
+ * dos títulos da NFS-e — a ciência ou o título complementar (D-IB148, D-IB150, P-IBS-24). A opção da empresa e o regime são lidos ANTES
+ * da transação (nunca `getConfigContent` com transação aberta); a peça trava a nota e recalcula a conferência. Deadlock reexecuta do zero.
+ * Privilégio FATURAR do ramo (rota — A-3).
+ */
+export async function actOnServiceTitleCheck(
+  institution: InstitutionPayload, orderId: number, input: TitleCheckActBody,
+): Promise<ServiceTitleCheckActResult> {
+  const { schemaName, institutionId, userId } = institution
+  const option = await getConfigContent(institution, 'billing', 'service_total_divergence')
+  const simplesDasActive = await simplesDasActiveForInvoice(institution, orderId)
+  const result = await withDeadlockRetry('ato da conferência dos títulos da NFS-e', { institutionId, orderId }, 3,
+    async () => {
+      const conn = await pool.getConnection()
+      let broken = false
+      try {
+        await conn.beginTransaction()
+        const out = await recordServiceTitleCheckAct(conn, schemaName, institutionId, userId,
+          { orderId, attempt: input.attempt, kind: input.kind, dueDate: input.dueDate ?? null }, { option, simplesDasActive })
+        await conn.commit()
+        return out
+      } catch (err: any) {
+        try { await conn.rollback() } catch { broken = true }     // F2AR4-ADV-04 (ver cancelOrderInvoice)
+        throw err
+      } finally {
+        if (broken) conn.destroy()
+        else conn.release()
+      }
+    })
+  // Q-TZ1: o instante sai na hora do ESTABELECIMENTO (banco em UTC)
+  return withZoneWall(result, ['createdAt'] as const, await institutionZoneFor(schemaName, institutionId))
 }
 
 /** A resposta da cópia por nota (NFE.E1.P6): o número que o fisco registrou, já na nota e nos títulos. */

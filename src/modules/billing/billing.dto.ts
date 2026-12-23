@@ -77,6 +77,17 @@ export const cancelWaiverBodyDto = z.object({
 })
 export type CancelWaiverBody = z.infer<typeof cancelWaiverBodyDto>
 
+/**
+ * setes-api:IBS.E9.P2 (mudança 5; D-IB148, D-IB150, P-IBS-24): o ato sobre a conferência dos títulos da NFS-e — a tentativa que o
+ * usuário viu, a ciência ou o título complementar e, no complemento, o vencimento.
+ */
+export const titleCheckActBodyDto = z.object({
+  attempt: z.number().int().positive(),
+  kind:    z.enum(['acknowledged', 'complement']),
+  dueDate: checkDateStr.nullish(),
+}).refine(b => b.kind !== 'complement' || !!b.dueDate, { message: 'Vencimento obrigatório no título complementar', path: ['dueDate'] })
+export type TitleCheckActBody = z.infer<typeof titleCheckActBodyDto>
+
 export const invoiceBodyDto = z.object({
   orderId: z.number().int().positive(),
   // P3.2 — decisão POR FATURAMENTO: false (default) = MVA ajustada pela

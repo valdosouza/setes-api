@@ -1,10 +1,10 @@
 import { Request, Response } from 'express'
 import logger from '@shared/logger/logger'
 import { handleError, parseBody } from '@shared/http/controller-utils'
-import { validateBodyDto, invoiceBodyDto, cancelBodyDto, cancelWaiverBodyDto } from './billing.dto'
+import { validateBodyDto, invoiceBodyDto, cancelBodyDto, cancelWaiverBodyDto, titleCheckActBodyDto } from './billing.dto'
 import {
   validateOrder, invoiceOrder, cancelOrderInvoice, waiveOrderInvoiceCancel, getOrderCancelPlan, getOrderFiscalEffect,
-  copyOrderFiscalNumber,
+  copyOrderFiscalNumber, actOnServiceTitleCheck,
 } from './billing.service'
 import { ErrorCodes } from '@shared/errors/error-codes'
 
@@ -77,6 +77,23 @@ export async function fiscalEffect(req: Request, res: Response): Promise<void> {
     res.json({ ok: true, data: await getOrderFiscalEffect(req.institution!, orderId) })
   } catch (err) {
     handleError(res, err, 'billing/:orderId/fiscal-effect GET')
+  }
+}
+
+/** IBS.E9.P2 (mudança 5): o ato sobre a conferência dos títulos da NFS-e — ciência ou título complementar. */
+export async function titleCheckAct(req: Request, res: Response): Promise<void> {
+  const orderId = orderIdParam(req, res)
+  if (orderId === null) return
+  const body = parseBody(titleCheckActBodyDto, req, res)
+  if (body === null) return
+  try {
+    const result = await actOnServiceTitleCheck(req.institution!, orderId, body)
+    logger.info('Ato da conferência dos títulos da NFS-e', {
+      ...result, schema: req.institution!.schemaName, userId: req.institution!.userId,
+    })
+    res.status(201).json({ ok: true, data: result })
+  } catch (err) {
+    handleError(res, err, 'billing/:orderId/title-check-act POST')
   }
 }
 

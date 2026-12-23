@@ -293,5 +293,43 @@ router.get('/:orderId/fiscal-effect', requireInterfaceFor(resolveFromParam), con
  */
 router.post('/:orderId/fiscal-number', requireInterfaceFor(resolveFromParam), controller.fiscalNumber)
 
+/**
+ * @swagger
+ * /api/billing/{orderId}/title-check-act:
+ *   post:
+ *     summary: Ato sobre a conferência dos títulos da NFS-e com os valores do fisco (ciência ou título complementar)
+ *     description: >-
+ *       IBS.E9.P2 (D-IB148, D-IB149, D-IB150, P-IBS-24). Só quando a conferência do GET /fiscal-effect diz diverge-maior (o fisco
+ *       cobrou mais que o ERP), uma vez por tentativa da NFS-e. acknowledged = ciência (nenhum título muda). complement = título
+ *       complementar da diferença, só com a opção B da empresa (Faturamento → service_total_divergence): parcela nova do mesmo
+ *       pedido, depois da última viva, com o vencimento do corpo e a forma de pagamento da última parcela; nasce em aberto, sem baixa
+ *       nem boleto automáticos, e sai com o cancelamento da nota. Privilégio FATURAR da interface do ramo.
+ *     tags: [billing]
+ *     security: [{ BearerAuth: [] }]
+ *     parameters:
+ *       - { in: path, name: orderId, required: true, schema: { type: integer, minimum: 1 } }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [attempt, kind]
+ *             properties:
+ *               attempt: { type: integer, minimum: 1, description: "A tentativa da NFS-e que a conferência mostrou" }
+ *               kind: { type: string, enum: [acknowledged, complement] }
+ *               dueDate: { type: string, format: date, description: "Vencimento do título complementar (obrigatório no complement)" }
+ *     responses:
+ *       201: { description: "{ ok, data: { orderId, attempt, kind, difference, complementParcel (null na ciência), createdAt } }" }
+ *       400: { description: orderId ou corpo inválido (INVALID_ID, VALIDATION_FAILED) }
+ *       401: { description: Sem JWT }
+ *       403: { description: Sem o privilégio FATURAR do ramo (PRIVILEGE_REQUIRED) }
+ *       404: { description: Nota não encontrada (INVOICE_NOT_FOUND) }
+ *       409: { description: "SERVICE_TITLE_CHECK_CHANGED (outra tentativa da NFS-e desde a leitura) · SERVICE_TITLE_ACT_EXISTS (a tentativa já tem ato) · RESOURCE_BUSY" }
+ *       422: { description: "SERVICE_TITLE_ACT_NOT_ALLOWED (a conferência não é diverge-maior) · SERVICE_TITLE_COMPLEMENT_DISABLED (opção A, só avisar) · SERVICE_TITLE_COMPLEMENT_NO_PARCEL · SERVICE_TITLE_CHECK_NOT_APPLICABLE (nota cancelada, sem vida ou sem o ramo de serviço)" }
+ *       503: { description: "A voz do fisco ou a view dos valores do fisco ilegível agora — FISCAL_VOICE_UNAVAILABLE; nada é gravado" }
+ */
+router.post('/:orderId/title-check-act', requirePrivilegeFor(PRIVILEGE_FATURAR, resolveFromParam), controller.titleCheckAct)
+
 
 export default router

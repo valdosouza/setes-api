@@ -273,6 +273,13 @@ export const ErrorCodes = {
   FISCAL_VOICE_UNAVAILABLE:          'FISCAL_VOICE_UNAVAILABLE',
   // NFE.E1.P6: o número que o fisco registrou não bate com o que a nota (ou a sequência) já guarda
   INVOICE_NUMBER_CONFLICT:           'INVOICE_NUMBER_CONFLICT',
+  // setes-api:IBS.E9.P2 (D-IB148, D-IB150): o ato da conferência dos títulos da NFS-e com os valores do fisco
+  SERVICE_TITLE_CHECK_NOT_APPLICABLE: 'SERVICE_TITLE_CHECK_NOT_APPLICABLE',
+  SERVICE_TITLE_CHECK_CHANGED:       'SERVICE_TITLE_CHECK_CHANGED',
+  SERVICE_TITLE_ACT_NOT_ALLOWED:     'SERVICE_TITLE_ACT_NOT_ALLOWED',
+  SERVICE_TITLE_ACT_EXISTS:          'SERVICE_TITLE_ACT_EXISTS',
+  SERVICE_TITLE_COMPLEMENT_DISABLED: 'SERVICE_TITLE_COMPLEMENT_DISABLED',
+  SERVICE_TITLE_COMPLEMENT_NO_PARCEL: 'SERVICE_TITLE_COMPLEMENT_NO_PARCEL',
 } as const
 
 export type ErrorCode = typeof ErrorCodes[keyof typeof ErrorCodes]
@@ -505,4 +512,10 @@ export const ErrorCatalog: Record<ErrorCode, string> = {
   INVOICE_CANCEL_WAIVER_NOT_APPLICABLE: 'Manter a nota só vale para NFS-e cancelada por SUBSTITUIÇÃO no fisco (e105102), com a nota viva e sem efeito aplicado',
   FISCAL_VOICE_UNAVAILABLE:          'A voz do fisco (banco do serviço fiscal) está ilegível agora — a decisão fica bloqueada (falha fechada); o ref rastreia o alarme na tb_crashlytics (D-F130)',
   INVOICE_NUMBER_CONFLICT:           'O número que o fisco registrou para a nota não confere com o número já gravado — nada foi alterado; acione o suporte',
+  SERVICE_TITLE_CHECK_NOT_APPLICABLE: 'A conferência dos títulos com os valores do fisco só vale para a nota viva com o ramo de serviço (NFS-e)',
+  SERVICE_TITLE_CHECK_CHANGED:       'A conferência mudou desde que foi lida (há outra tentativa da NFS-e) — leia de novo antes do ato',
+  SERVICE_TITLE_ACT_NOT_ALLOWED:     'Ciência e título complementar só valem quando o fisco cobrou MAIS que o ERP (diverge-maior); para menos, cancele ou refature a nota (D-IB148)',
+  SERVICE_TITLE_ACT_EXISTS:          'Esta tentativa da NFS-e já tem o ato da conferência (ciência ou complemento)',
+  SERVICE_TITLE_COMPLEMENT_DISABLED: 'O título complementar está desligado na configuração da empresa (Faturamento → divergência do total da NFS-e: só avisar)',
+  SERVICE_TITLE_COMPLEMENT_NO_PARCEL: 'O pedido não tem parcela viva de onde tirar a forma de pagamento do título complementar',
 }
