@@ -33,8 +33,9 @@ import {
   loadRegularPlan, regularProblemOf, declareRegularItem, RegularPlan, RegularProblem, IbscbsRegularDeclared,
 } from '@shared/ibscbs-regular'
 import {
-  loadSimplesDasPlan, declareSimplesItem, simplesRateMissingMessage, IbscbsSimplesDeclared,
+  loadSimplesDasPlan, declareSimplesItem, simplesRateMissingMessage, IbscbsSimplesDeclared, simplesDasRegimeActive,
 } from '@shared/ibscbs-simples-das'
+import { readServiceTitleCheck, ServiceTitleCheckView } from '@shared/service-title-check'
 import { CancelBody, CancelWaiverBody } from './billing.dto'
 import { resolveOrderParcels, MaterializedParcel as ResolvedParcel } from '@shared/order-installment'
 import { hasServiceOrderCycle } from '@shared/service-order'
@@ -51,7 +52,7 @@ import {
   OrderBranchInfo,
   getGeneralObservations, getRuleObservationNotes, getNcmApproxRates,
   getPaymentTypeKinds,
-  hasOrderBilling,
+  hasOrderBilling, invoiceEmissionDate,
 } from './billing.repository'
 import {
   buildRegimeObservations, buildIssqnObservation, buildApproxTaxObservation,
@@ -1289,6 +1290,23 @@ export interface FiscalEffectView {
   effect:           FiscalEffect
   /** D-F81: a decisão "manter a nota" VIGENTE (nota viva) da chave da vigente — ou null. */
   cancelWaiver:     { accessKey: string; reason: string; userId: number; createdAt: string | null } | null
+  /** setes-api:IBS.E9.P2: a conferência dos títulos da NFS-e com os valores do fisco — null sem o ramo de serviço ou sem vida. */
+  serviceTitleCheck: ServiceTitleCheckView | null
+}
+
+/**
+ * IBS.E9.P2 (A-8): o Simples com IBS/CBS no DAS vale na data de emissão da nota (`tb_invoice.dt_emission`, a mesma data que o
+ * faturamento passou à declaração — `shared/invoice/invoice.ts:382`), pela decisão da peça do DAS. CRT e opSimpNac do emitente pela
+ * aba Tributação, como o contexto do faturamento (`buildContext`). Só lido para o `diverge-maior`.
+ */
+async function simplesDasActiveForInvoice(institution: InstitutionPayload, orderId: number): Promise<boolean> {
+  const { schemaName, institutionId } = institution
+  const emissionDate = await invoiceEmissionDate(schemaName, institutionId, orderId)
+  if (emissionDate === null) return false
+  const emitterTax = await getEntityTax(schemaName, institutionId, institutionId)
+  return simplesDasRegimeActive({
+    institution, crt: parseCrt(emitterTax?.taxRegime), simplesRegime: emitterTax?.simplesRegime ?? null, emissionDate,
+  })
 }
 
 /**
@@ -1301,16 +1319,24 @@ export async function getOrderFiscalEffect(institution: InstitutionPayload, orde
   const life = (await readInvoiceLives(pool, s, institutionId, [orderId])).get(orderId)
   if (!life) throw new HttpError(404, `Nota do pedido ${orderId} não encontrada`, undefined, 'INVOICE_NOT_FOUND')
   const invoiceCancelled = life.lastKind === 'C'
-  if (life.invoiceDeleted) return { orderId, lifeEvent: life.lifeEvent, invoiceCancelled, effect: 'none', cancelWaiver: null }
+  if (life.invoiceDeleted) {
+    return { orderId, lifeEvent: life.lifeEvent, invoiceCancelled, effect: 'none', cancelWaiver: null, serviceTitleCheck: null }
+  }
   const { current } = await readInvoiceFiscal(pool, institutionId, orderId, life.lifeEvent)
   // a dispensa é da chave do documento REGISTRADO em produção (D-F80) — a chave só depois do fato do registro (F2A3-SOC-08)
   const key = fiscalRecordKey(current)
   const waiver = key ? await findCurrentCancelWaiver(pool, s, institutionId, orderId, key) : null
+  // IBS.E9.P2 (mudança 4): a conferência dos títulos da NFS-e, calculada na leitura (D-IB148) — sem vida, não há o que conferir
+  const check = life.lifeEvent == null ? null : await readServiceTitleCheck(pool, {
+    schemaName, institutionId, orderId, lifeEvent: life.lifeEvent, current,
+    simplesDasActive: () => simplesDasActiveForInvoice(institution, orderId),
+  })
   const zone = await institutionZoneFor(schemaName, institutionId)
   return {
     orderId, lifeEvent: life.lifeEvent, invoiceCancelled,
     effect: fiscalEffectOf(current, life.lastKind, !!waiver),
     cancelWaiver: waiver ? withZoneWall(waiver, ['createdAt'] as const, zone) : null,   // Q-TZ1: hora do ESTABELECIMENTO
+    serviceTitleCheck: check && check.act ? { ...check, act: withZoneWall(check.act, ['createdAt'] as const, zone) } : check,
   }
 }
 

@@ -57,6 +57,9 @@ beforeEach(() => {
     if (a) return [a, []]
     if (/tb_invoice_cancel_waiver/.test(sql)) return [waiverRows]          // antes: a consulta da dispensa também cita a vw_invoice_life
     if (/FROM `setes_setes`\.vw_invoice_life/.test(sql)) return [lifeRows]
+    // IBS.E9.P2 (mudança 4): a conferência dos títulos da NFS-e lê o ramo de serviço — aqui a nota não o tem (serviceTitleCheck null;
+    // a conferência tem teste próprio, ibs-e9-p2-conference.test.ts)
+    if (/FROM `setes_setes`\.tb_invoice_service\b/.test(sql)) return [[]]
     throw new Error(`SQL inesperado: ${sql.slice(0, 80)}`)
   })
   readVoice().mockResolvedValue([])
@@ -69,7 +72,7 @@ describe('GET /api/billing/:orderId/fiscal-effect (D-F114/D-F115)', () => {
     readVoice().mockResolvedValue([serviceView({ lastKind: 'C', lastCode: '101101', lastSource: 'P' })])
     const res = await get()
     expect(res.status).toBe(200)
-    expect(res.body).toEqual({ ok: true, data: { orderId: 7400, lifeEvent: 1, invoiceCancelled: false, effect: 'apply', cancelWaiver: null } })
+    expect(res.body).toEqual({ ok: true, data: { orderId: 7400, lifeEvent: 1, invoiceCancelled: false, effect: 'apply', cancelWaiver: null, serviceTitleCheck: null } })
     expect(readVoice().mock.calls[0].slice(1)).toEqual([1, 7400, 1])
   })
   it('SUBSTITUIÇÃO com "manter a nota" vigente → effect "none" + a dispensa (instante na hora do ESTABELECIMENTO — Q-TZ1)', async () => {
@@ -79,6 +82,7 @@ describe('GET /api/billing/:orderId/fiscal-effect (D-F114/D-F115)', () => {
     expect(res.body.data).toEqual({
       orderId: 7400, lifeEvent: 1, invoiceCancelled: false, effect: 'none',
       cancelWaiver: { accessKey: TEST_KEY, reason: 'substituta no portal', userId: 7, createdAt: '2026-10-10 21:10:00' },
+      serviceTitleCheck: null,
     })
     const w = q.mock.calls.find(c => /tb_invoice_cancel_waiver/.test(String(c[0])))!
     expect(w[1]).toEqual([1, 7400, TEST_KEY])

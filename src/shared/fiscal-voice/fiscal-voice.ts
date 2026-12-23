@@ -1,10 +1,11 @@
 import {
   readFamilyTransmissions, readFamilyTransmissionsMany, assertFamilyViewsReadable, SERVICE_VOICE_READING,
   invoiceRef, WEB_TERMINAL, MERCHANDISE_VOICE_READING, readVoidedRanges, assertVoidedRangesViewReadable, VOIDED_RANGES_VIEW,
-  assertServiceAuthorityIbscbsViewReadable, SERVICE_AUTHORITY_IBSCBS_VIEW,
+  assertServiceAuthorityIbscbsViewReadable, SERVICE_AUTHORITY_IBSCBS_VIEW, readServiceAuthorityIbscbs,
 } from 'fiscal-api/reading'
 import type {
   ServiceTransmissionView, InvoiceLifeRef, ReadQueryable, MerchandiseTransmissionView, VoidedRange, WithdrawnRangeScope,
+  ServiceAuthorityIbscbs,
 } from 'fiscal-api/reading'
 import { HttpError } from '@shared/errors/http-error'
 import { ErrorCodes } from '@shared/errors/error-codes'
@@ -202,4 +203,17 @@ export async function assertServiceAuthorityReadable(q: ReadQueryable): Promise<
   const db = fiscalDbName()
   await assertServiceAuthorityIbscbsViewReadable(q, db)
   return `${db}.${SERVICE_AUTHORITY_IBSCBS_VIEW} — conferida`
+}
+
+/**
+ * Os valores do fisco de UMA nota na VIDA [lifeEvent] (mudança 4 da ficha do IBS.E9.P2), pelo leitor do núcleo: de zero a n linhas, uma
+ * por tentativa que os tem; lista vazia = sem linha (nunca zero — RF-NFS-11). Quem escolhe a da vigente é o seletor do núcleo
+ * (`serviceAuthorityIbscbsOf`). Mesma porta, mesmo alarme (`guarded`): banco fiscal ilegível ou linha que o mapa estrito recusa = 503
+ * `FISCAL_VOICE_UNAVAILABLE` — nunca "não conferido" calado.
+ */
+export function readServiceAuthorityOfLife(
+  q: ReadQueryable, institutionId: number, invoiceId: number, lifeEvent: number,
+): Promise<ServiceAuthorityIbscbs[]> {
+  return guarded('valores do fisco da NFS-e', institutionId, () =>
+    readServiceAuthorityIbscbs(q, fiscalDbName(), invoiceRef(institutionId, invoiceId, WEB_TERMINAL), lifeEvent))
 }

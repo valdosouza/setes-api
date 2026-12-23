@@ -60,19 +60,30 @@ export interface SimplesDasPlanInput {
 }
 
 /**
+ * O REGIME só (setes-api:IBS.E9.P2, suposição A-8 da ficha): o Simples com IBS/CBS no DAS vale na data — as três primeiras condições do
+ * cabeçalho (o item de venda é de quem chama). Sem trava; falha de leitura sobe. É a MESMA decisão que `loadSimplesDasPlan` usa; a
+ * conferência dos títulos da NFS-e a lê sem o percentual do mês, que é do item de venda (D-IB142).
+ */
+export async function simplesDasRegimeActive(input: Omit<SimplesDasPlanInput, 'establishmentActivity'>): Promise<boolean> {
+  const { institution, crt, simplesRegime, emissionDate } = input
+  if (crt !== '1') return false
+  if (simplesRegime === '2') return false   // MEI: a NT não tem fonte (RF-SN-16, grau N) — nada lido, nada recusado
+  if (emissionDate < IBSCBS_SIMPLES_START_FLOOR) return false   // 2026: nada lido, nada muda (D-IB141)
+  const start = simplesStartOf(await getConfigContent(institution, 'billing', 'ibscbs_simples_start'))
+  if (emissionDate < start) return false
+  const { schemaName, institutionId } = institution
+  const { assessment } = await ibscbsAssessmentAt(pool, schemaName, institutionId, emissionDate, { lock: false })
+  return assessment === '1'
+}
+
+/**
  * Decide, UMA vez por nota, se o Simples no DAS vale e lê o percentual do mês (sem trava, ANTES da transação — A-IB138f). Falha
  * de leitura sobe: nunca vira "não vale" em silêncio.
  */
 export async function loadSimplesDasPlan(input: SimplesDasPlanInput): Promise<SimplesDasPlan> {
-  const { institution, crt, simplesRegime, emissionDate, establishmentActivity } = input
-  if (crt !== '1') return { active: false }
-  if (simplesRegime === '2') return { active: false }   // MEI: a NT não tem fonte (RF-SN-16, grau N) — nada lido, nada recusado
-  if (emissionDate < IBSCBS_SIMPLES_START_FLOOR) return { active: false }   // 2026: nada lido, nada muda (D-IB141)
-  const start = simplesStartOf(await getConfigContent(institution, 'billing', 'ibscbs_simples_start'))
-  if (emissionDate < start) return { active: false }
+  const { institution, emissionDate, establishmentActivity } = input
+  if (!await simplesDasRegimeActive(input)) return { active: false }
   const { schemaName, institutionId } = institution
-  const { assessment } = await ibscbsAssessmentAt(pool, schemaName, institutionId, emissionDate, { lock: false })
-  if (assessment !== '1') return { active: false }
   const competence = simplesCompetenceOf(emissionDate)
   const rate = await simplesRateAt(pool, schemaName, institutionId, competence)
   return { active: true, competence, rate, establishmentActivity }

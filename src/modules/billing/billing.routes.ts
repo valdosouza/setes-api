@@ -256,13 +256,13 @@ router.get('/:orderId/cancel-plan', requirePrivilegeFor(PRIVILEGE_CANCELAR, reso
  *     parameters:
  *       - { in: path, name: orderId, required: true, schema: { type: integer, minimum: 1 } }
  *     responses:
- *       200: { description: "{ ok, data: { orderId, lifeEvent, invoiceCancelled, effect: none|apply|decide|cancel, cancelWaiver: { accessKey, reason, userId, createdAt } | null } }" }
+ *       200: { description: "{ ok, data: { orderId, lifeEvent, invoiceCancelled, effect: none|apply|decide|cancel, cancelWaiver: { accessKey, reason, userId, createdAt } | null, serviceTitleCheck: { attempt, verdict: confere|explicada-das|diverge-maior|diverge-menor|nao-conferido, difference, authority: { totalInvoiceValue, ibsTotalValue, cbsValue } | null, erpNetValue, complementsValue, act: { kind: acknowledged|complement, userId, createdAt, complementParcel } | null, pending } | null } } — serviceTitleCheck (IBS.E9.P2, D-IB148…D-IB154): a conferência dos títulos da NFS-e com os valores do fisco, calculada na leitura; null sem o ramo de serviço. Valores em texto decimal" }
  *       400: { description: orderId inválido (INVALID_ID) }
  *       401: { description: Sem JWT }
  *       403: { description: Interface do ramo não contratada (INTERFACE_NOT_ALLOWED) }
  *       404: { description: Nota não encontrada (INVOICE_NOT_FOUND) }
  *       409: { description: RESOURCE_BUSY (a nota mudou durante a leitura) }
- *       503: { description: "A voz do fisco (banco do serviço fiscal) ilegível agora — FISCAL_VOICE_UNAVAILABLE com ref do alarme (D-F130); nunca 'nada pendente' calado" }
+ *       503: { description: "A voz do fisco (banco do serviço fiscal) ilegível agora — FISCAL_VOICE_UNAVAILABLE com ref do alarme (D-F130); nunca 'nada pendente' calado. Também a view dos valores do fisco da NFS-e (IBS.E9.P2), nunca 'não conferido' calado" }
  */
 router.get('/:orderId/fiscal-effect', requireInterfaceFor(resolveFromParam), controller.fiscalEffect)
 

@@ -42,6 +42,16 @@ export interface OrderBranchInfo {
   direction: 'E' | 'S'
 }
 
+/** IBS.E9.P2 (A-8): a data de emissão da nota ('YYYY-MM-DD', `tb_invoice.dt_emission`), ou `null` sem nota. Leitura sem trava. */
+export async function invoiceEmissionDate(schemaName: string, institutionId: number, orderId: number): Promise<string | null> {
+  const s = assertSchema(schemaName)
+  const [rows] = await pool.query<any[]>(
+    `SELECT DATE_FORMAT(dt_emission, '%Y-%m-%d') AS emissionDate FROM \`${s}\`.tb_invoice
+      WHERE id = ? AND tb_institution_id = ? AND terminal = 0`,
+    [orderId, institutionId])
+  return rows[0]?.emissionDate ?? null
+}
+
 /**
  * Q-A8 (3ª rodada adversarial do cancelamento, Valdo 2026-09-09): o VALIDATE
  * acusa a ordem sem condições de cobrança (forma/prazo) como issue — antes

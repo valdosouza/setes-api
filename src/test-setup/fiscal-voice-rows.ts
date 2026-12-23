@@ -61,3 +61,21 @@ export function merchandiseView(over: Partial<RawMerchandiseRow> = {}): Merchand
 export function unrecorded(over: Partial<RawServiceRow> = {}): ServiceTransmissionView {
   return serviceView({ accessKey: null, authorityRecorded: 'N', nfseNumber: null, dhProc: null, ...over })
 }
+
+/**
+ * Linha CRUA da view dos valores de IBS/CBS que o fisco calculou (`fiscal_api.vw_invoice_service_transmission_ibscbs`, da nfse-api) como
+ * o banco a devolve pelo SELECT publicado do núcleo: os aliases do SELECT e os três valores em TEXTO (`CAST … AS CHAR`). setes-api:IBS.E9.P2
+ * (mudança 4). Padrão: a tentativa 1 da vida 1 da nota 7400, com `vTotNF` 100,00, `vIBSTot` 0,10 e `vCBS` 0,90 (o 2026 de teste).
+ */
+export interface RawServiceAuthorityRow {
+  institutionId: number; invoiceId: number; terminal: number; attempt: number; lifeEvent: number
+  totalInvoiceValue: string; ibsTotalValue: string; cbsValue: string
+}
+
+export function rawServiceAuthorityRow(over: Partial<RawServiceAuthorityRow> = {}): RawServiceAuthorityRow {
+  return {
+    institutionId: 1, invoiceId: 7400, terminal: 0, attempt: 1, lifeEvent: 1,
+    totalInvoiceValue: '100.00', ibsTotalValue: '0.10', cbsValue: '0.90',
+    ...over,
+  }
+}
