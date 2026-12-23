@@ -76,12 +76,13 @@ describe('D-PV37 — a própria Setes é UMA constante/predicado (re-exportados 
 
 describe('D-PV35 — a porta delegada lista só as vendáveis', () => {
   beforeEach(() => { granted = new Set(['setes_setes:9:6', 'setes_setes:9:2']) })
-  it('a lista da porta delegada vem com o filtro de vendáveis no SQL (o grupo Super não aparece); a do Super em /api/admin, sem filtro', async () => {
+  it('a lista da porta delegada vem com o filtro de vendáveis no SQL (a tela da Setes não aparece — marca vendor_only, MENU.E3.P6); a do Super em /api/admin, sem filtro', async () => {
     const r = await request(app).get('/api/institution-interfaces/7').set('Authorization', SETES_USER)
     expect(r.status).toBe(200)
     const sql = String(r.body.data[0]._sql)
     expect(sql).toMatch(/i\.kind IN \('T', 'R'\)/)
-    expect(r.body.data[0]._params).toEqual([7, 'Super'])
+    expect(sql).toMatch(/i\.vendor_only = 'N'/)
+    expect(r.body.data[0]._params).toEqual([7])
     const a = await request(app).get('/api/admin/institutions/7/interfaces').set('Authorization', SUPER)
     expect(String(a.body.data[0]._sql)).not.toMatch(/i\.kind IN/)
   })

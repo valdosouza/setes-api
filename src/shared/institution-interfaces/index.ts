@@ -1,6 +1,7 @@
 import pool from '@shared/db/connection'
 import { assertSchema } from '@shared/db/schema'
 import { escapeLike, ListQuery, PagedRows } from '@shared/list'
+import { SQL_CLIENT_INTERFACE } from '@shared/catalog/vendor-only'
 
 /**
  * Vínculo ESTABELECIMENTO × INTERFACES (`tb_institution_has_interface` — o "contrato de interfaces": quais telas cada cliente tem;
@@ -17,7 +18,8 @@ import { escapeLike, ListQuery, PagedRows } from '@shared/list'
  *
  * Rodada 2026-10-20 (Valdo):
  *  - D-PV34/D-PV35: a marca do contrato e a lista das ESTRUTURAIS saíram com a escrita (AUTH.E7.P2 — são da auth-api); aqui fica
- *    "vendável" = kind T/R fora do grupo Super (`sellableOnly` da lista) — a porta delegada só LISTA as vendáveis.
+ *    "vendável" = kind T/R do CLIENTE (marca `vendor_only` = 'N' — MENU.E3.P6, PM-42; antes, fora do grupo "Super") (`sellableOnly`
+ *    da lista) — a porta delegada só LISTA as vendáveis.
  *  - D-PV37/D-PV38: "a própria Setes" é a constante `SETES_INSTITUTION_ID` / o predicado `isOwnVendorInstitution`, re-exportados
  *    daqui para as portas de leitura (lista, leitura) — definidos em `@shared/auth/roles` (módulo-folha, sem ciclo).
  *  - D-AU8 (costura A1, 2026-10-31): sem cache do veredito — toda gravação do contrato vale na hora (a view é lida viva).
@@ -25,8 +27,6 @@ import { escapeLike, ListQuery, PagedRows } from '@shared/list'
 
 export { SETES_INSTITUTION_ID, isOwnVendorInstitution } from '@shared/auth/roles'
 
-/** Grupo do catálogo que NUNCA vai ao menu de cliente nem se vende (regra do menu — `NOT_SUPER_GROUP` do core.repository). */
-export const SUPER_GROUP = 'Super'
 
 export async function getInstitutionSchemaName(institutionId: number): Promise<string | null> {
   const [rows] = await pool.query<any[]>(
@@ -47,7 +47,7 @@ export interface InterfaceGrantRow {
 }
 
 export interface ListGrantOptions {
-  /** D-PV35: só as VENDÁVEIS (a porta delegada não mostra o grupo Super). */
+  /** D-PV35: só as VENDÁVEIS (a porta delegada não mostra a tela da Setes — marca `vendor_only`, MENU.E3.P6). */
   sellableOnly?: boolean
 }
 
@@ -57,10 +57,9 @@ export async function listInterfacesWithGrant(
 ): Promise<InterfaceGrantRow[]> {
   const s = assertSchema(schemaName)
   const sellable = opts.sellableOnly
-    ? ` AND i.kind IN ('T', 'R') AND (i.group_default IS NULL OR i.group_default <> ?)`
+    ? ` AND i.kind IN ('T', 'R') AND ${SQL_CLIENT_INTERFACE}`
     : ''
   const params: unknown[] = [institutionId]
-  if (opts.sellableOnly) params.push(SUPER_GROUP)
   const [rows] = await pool.query<any[]>(
     `SELECT i.id,
             i.description,

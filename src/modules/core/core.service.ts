@@ -148,7 +148,8 @@ export interface MenuModule {
  * (biblioteca única) diz QUAIS telas (VISUALIZAR) e QUAIS botões (os verbos) — super, admin, regular e a tela do Super delegada saem da
  * MESMA regra das guardas (o super tudo; o admin todo verbo registrado das telas contratadas; o regular o concedido; a delegável só pelo
  * verbo marcado pelo Super). Daqui só o ARRANJO: o super vê o catálogo central agrupado (inclusive o grupo Super); os demais, os módulos
- * do schema + as telas sem módulo por `group_default`, fora o grupo Super (D-PV55) — e, ao usuário da Setes, a delegável.
+ * do schema + as telas sem módulo por `group_default`, fora a tela da Setes (D-PV55; pela marca `vendor_only` do catálogo central desde
+ * o MENU.E3.P6, PM-42 — o `group_default` é só o rótulo) — e, ao usuário da Setes, a delegável.
  * MENU.E3.P1 (PM-39; template de menu, SETES-APP#26/#27): a tela vinculada a MAIS DE UM módulo do schema aparece em cada um, na posição
  * do seu vínculo e com os mesmos botões (a tela é uma só no catálogo; o vínculo só guarda presença e posição). Dentro do mesmo módulo ela
  * aparece uma vez, e a tela que está num módulo não volta no grupo padrão.
