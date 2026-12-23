@@ -1327,8 +1327,9 @@ export async function getOrderFiscalEffect(institution: InstitutionPayload, orde
   // a dispensa é da chave do documento REGISTRADO em produção (D-F80) — a chave só depois do fato do registro (F2A3-SOC-08)
   const key = fiscalRecordKey(current)
   const waiver = key ? await findCurrentCancelWaiver(pool, s, institutionId, orderId, key) : null
-  // IBS.E9.P2 (mudança 4): a conferência dos títulos da NFS-e, calculada na leitura (D-IB148) — sem vida, não há o que conferir
-  const check = life.lifeEvent == null ? null : await readServiceTitleCheck(pool, {
+  // IBS.E9.P2 (mudança 4): a conferência dos títulos da NFS-e, calculada na leitura (D-IB148) — sem vida, não há o que conferir;
+  // na nota cancelada os títulos já saíram (o complemento junto): não há conferência, como o ato recusa (gate socrático, L1)
+  const check = life.lifeEvent == null || invoiceCancelled ? null : await readServiceTitleCheck(pool, {
     schemaName, institutionId, orderId, lifeEvent: life.lifeEvent, current,
     simplesDasActive: () => simplesDasActiveForInvoice(institution, orderId),
   })

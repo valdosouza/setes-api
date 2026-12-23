@@ -280,6 +280,7 @@ export const ErrorCodes = {
   SERVICE_TITLE_ACT_EXISTS:          'SERVICE_TITLE_ACT_EXISTS',
   SERVICE_TITLE_COMPLEMENT_DISABLED: 'SERVICE_TITLE_COMPLEMENT_DISABLED',
   SERVICE_TITLE_COMPLEMENT_NO_PARCEL: 'SERVICE_TITLE_COMPLEMENT_NO_PARCEL',
+  SERVICE_TITLE_COMPLEMENT_PARCEL_TAKEN: 'SERVICE_TITLE_COMPLEMENT_PARCEL_TAKEN',
 } as const
 
 export type ErrorCode = typeof ErrorCodes[keyof typeof ErrorCodes]
@@ -518,4 +519,5 @@ export const ErrorCatalog: Record<ErrorCode, string> = {
   SERVICE_TITLE_ACT_EXISTS:          'Esta tentativa da NFS-e já tem o ato da conferência (ciência ou complemento)',
   SERVICE_TITLE_COMPLEMENT_DISABLED: 'O título complementar está desligado na configuração da empresa (Faturamento → divergência do total da NFS-e: só avisar)',
   SERVICE_TITLE_COMPLEMENT_NO_PARCEL: 'O pedido não tem parcela viva de onde tirar a forma de pagamento do título complementar',
+  SERVICE_TITLE_COMPLEMENT_PARCEL_TAKEN: 'A parcela seguinte do pedido já tem título vivo — o complemento não o sobrescreve',
 }

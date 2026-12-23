@@ -75,6 +75,7 @@ export async function recordServiceTitleCheckAct(
     simplesDasActive: async () => ctx.simplesDasActive,
   })
   if (!check) throw notApplicable(`Nota ${invoice.number ?? input.orderId} sem o ramo de serviço — não há conferência`)
+  if (check.attempt === null) throw notApplicable(`Nota ${invoice.number ?? input.orderId} sem tentativa da NFS-e — não há conferência`)
   if (check.attempt !== input.attempt) {
     throw new HttpError(409, 'A conferência mudou desde que foi lida (outra tentativa da NFS-e) — leia de novo',
       undefined, ErrorCodes.SERVICE_TITLE_CHECK_CHANGED)
@@ -89,20 +90,33 @@ export async function recordServiceTitleCheckAct(
 
   let complementParcel: number | null = null
   if (input.kind === 'complement') {
-    const [last] = await conn.query<any[]>(
-      `SELECT f.parcel AS parcel, f.tb_payment_types_id AS paymentTypeId, b.kind AS kind, b.operation AS operation
-         FROM \`${s}\`.tb_financial f
-         JOIN \`${s}\`.tb_financial_bills b
-           ON b.tb_institution_id = f.tb_institution_id AND b.tb_order_id = f.tb_order_id AND b.terminal = f.terminal
-          AND b.parcel = f.parcel AND b.deleted = 'N'
-        WHERE f.tb_institution_id = ? AND f.tb_order_id = ? AND f.terminal = 0 AND f.deleted = 'N'
-        ORDER BY f.parcel DESC LIMIT 1`,
+    // gate adversarial (MEDIUM): a última parcela viva sai do FINANCEIRO sozinho, travada (pedido → título, como o cancelamento) —
+    // nunca pelo JOIN com o título, que esconderia uma parcela viva sem título e poria o n+1 em cima dela
+    const [lastFin] = await conn.query<any[]>(
+      `SELECT parcel, tb_payment_types_id AS paymentTypeId
+         FROM \`${s}\`.tb_financial
+        WHERE tb_institution_id = ? AND tb_order_id = ? AND terminal = 0 AND deleted = 'N'
+        ORDER BY parcel DESC LIMIT 1 FOR UPDATE`,
       [institutionId, input.orderId])
-    if (!last[0]) {
-      throw new HttpError(422, 'O pedido não tem parcela viva de onde tirar a forma de pagamento do título complementar',
-        undefined, ErrorCodes.SERVICE_TITLE_COMPLEMENT_NO_PARCEL)
+    const noParcel = () => new HttpError(422,
+      'O pedido não tem parcela viva de onde tirar a forma de pagamento do título complementar',
+      undefined, ErrorCodes.SERVICE_TITLE_COMPLEMENT_NO_PARCEL)
+    if (!lastFin[0]) throw noParcel()
+    const lastParcel = Number(lastFin[0].parcel)
+    complementParcel = lastParcel + 1
+    const [bills] = await conn.query<any[]>(
+      `SELECT parcel, kind, operation, deleted
+         FROM \`${s}\`.tb_financial_bills
+        WHERE tb_institution_id = ? AND tb_order_id = ? AND terminal = 0 AND parcel IN (?, ?) FOR UPDATE`,
+      [institutionId, input.orderId, lastParcel, complementParcel])
+    const lastBill = bills.find(b => Number(b.parcel) === lastParcel && b.deleted === 'N')
+    if (!lastBill) throw noParcel()
+    // D-IB12 / §7: o upsert só REVIVE linha morta; um título vivo no n+1 (sem financeiro vivo) nunca é sobrescrito
+    if (bills.some(b => Number(b.parcel) === complementParcel && b.deleted === 'N')) {
+      throw new HttpError(409, `A parcela ${complementParcel} do pedido já tem título vivo — o complemento não o sobrescreve`,
+        undefined, ErrorCodes.SERVICE_TITLE_COMPLEMENT_PARCEL_TAKEN)
     }
-    complementParcel = Number(last[0].parcel) + 1
+    const last = [{ paymentTypeId: lastFin[0].paymentTypeId, kind: lastBill.kind, operation: lastBill.operation }]
     // a linha morta da mesma parcela (de uma vida anterior com mais parcelas) REVIVE com os valores do complemento, no molde do faturamento
     await conn.query(
       `INSERT INTO \`${s}\`.tb_financial

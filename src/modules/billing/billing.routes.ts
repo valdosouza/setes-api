@@ -325,7 +325,7 @@ router.post('/:orderId/fiscal-number', requireInterfaceFor(resolveFromParam), co
  *       401: { description: Sem JWT }
  *       403: { description: Sem o privilégio FATURAR do ramo (PRIVILEGE_REQUIRED) }
  *       404: { description: Nota não encontrada (INVOICE_NOT_FOUND) }
- *       409: { description: "SERVICE_TITLE_CHECK_CHANGED (outra tentativa da NFS-e desde a leitura) · SERVICE_TITLE_ACT_EXISTS (a tentativa já tem ato) · RESOURCE_BUSY" }
+ *       409: { description: "SERVICE_TITLE_CHECK_CHANGED (outra tentativa da NFS-e desde a leitura) · SERVICE_TITLE_ACT_EXISTS (a tentativa já tem ato) · SERVICE_TITLE_COMPLEMENT_PARCEL_TAKEN (a parcela seguinte já tem título vivo) · RESOURCE_BUSY" }
  *       422: { description: "SERVICE_TITLE_ACT_NOT_ALLOWED (a conferência não é diverge-maior) · SERVICE_TITLE_COMPLEMENT_DISABLED (opção A, só avisar) · SERVICE_TITLE_COMPLEMENT_NO_PARCEL · SERVICE_TITLE_CHECK_NOT_APPLICABLE (nota cancelada, sem vida ou sem o ramo de serviço)" }
  *       503: { description: "A voz do fisco ou a view dos valores do fisco ilegível agora — FISCAL_VOICE_UNAVAILABLE; nada é gravado" }
  */

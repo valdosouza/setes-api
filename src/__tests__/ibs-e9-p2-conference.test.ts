@@ -62,6 +62,8 @@ interface Db {
   invoiceValue?: string
   /** A última parcela viva do pedido (mudança 5); `null` = nenhuma. */
   lastParcel?: { parcel: number; paymentTypeId: number; kind: string; operation: string } | null
+  /** Os títulos das parcelas n e n+1 (padrão: o da última parcela, vivo). */
+  bills?: { parcel: number; kind: string; operation: string; deleted: 'S' | 'N' }[]
 }
 
 const sqls: { sql: string; params: unknown[] }[] = []
@@ -70,7 +72,13 @@ function routeDb(db: Db): void {
   q.mockImplementation(async (sql: string, params: unknown[] = []) => {
     sqls.push({ sql, params })
     if (/^\s*INSERT INTO/.test(sql)) return [{ affectedRows: 1 }, []]
-    if (/ORDER BY f\.parcel DESC LIMIT 1/.test(sql)) return [db.lastParcel ? [db.lastParcel] : [], []]
+    if (/ORDER BY parcel DESC LIMIT 1 FOR UPDATE/.test(sql)) {
+      return [db.lastParcel ? [{ parcel: db.lastParcel.parcel, paymentTypeId: db.lastParcel.paymentTypeId }] : [], []]
+    }
+    if (/tb_financial_bills[\s\S]*parcel IN \(\?, \?\) FOR UPDATE/.test(sql)) {
+      const l = db.lastParcel
+      return [db.bills ?? (l ? [{ parcel: l.parcel, kind: l.kind, operation: l.operation, deleted: 'N' }] : []), []]
+    }
     if (/DATE_FORMAT\(NOW\(\)/.test(sql)) return [[{ createdAt: '2027-02-10 14:00:00' }], []]
     if (/vw_invoice_service_transmission_ibscbs/.test(sql)) return [db.authority, []]
     if (/FROM `[a-z_0-9]+`\.tb_invoice_service\b/.test(sql)) return [db.service ? [db.service] : [], []]
@@ -246,6 +254,14 @@ describe('IBS.E9.P2 (mudança 4) — o GET /:orderId/fiscal-effect leva a confer
     expect(r.serviceTitleCheck!.act!.createdAt).toMatch(/^2027-02-10/)
   })
 
+  it('gate socrático (L1): nota cancelada com registro fiscal não mostra conferência — os títulos já saíram', async () => {
+    ;(readInvoiceLives as jest.Mock).mockResolvedValue(new Map([[7400, { ...life, lastKind: 'C' }]]))
+    routeDb(base({ authority: [rawServiceAuthorityRow({ totalInvoiceValue: '101.00' })] }))
+    const r = await getOrderFiscalEffect(institution, 7400)
+    expect(r.serviceTitleCheck).toBeNull()
+    expect(sqls.some(x => /vw_invoice_service_transmission_ibscbs/.test(x.sql))).toBe(false)
+  })
+
   it('nota soft-deletada: sem conferência; nota sem ramo de serviço: null', async () => {
     ;(readInvoiceLives as jest.Mock).mockResolvedValue(new Map([[7400, { ...life, invoiceDeleted: true }]]))
     routeDb(base())
@@ -336,6 +352,45 @@ describe('IBS.E9.P2 (mudança 5) — o ato sobre o diverge-maior', () => {
     await expect(record(act({ kind: 'complement', dueDate: '2027-03-10' })))
       .rejects.toMatchObject({ statusCode: 422, code: ErrorCodes.SERVICE_TITLE_COMPLEMENT_NO_PARCEL })
     expect(inserts()).toHaveLength(0)
+  })
+
+  it('gate adversarial (HIGH): a NFS-e autorizada em HOMOLOGAÇÃO não conta — não conferido e nenhum ato (Q-CA5)', async () => {
+    routeDb(base({ authority: [DIVERGE], lastParcel: LAST }))
+    const hom = serviceView({ environment: 'H' } as any)
+    expect(await readServiceTitleCheck(pool as any, inputs({ current: hom }))).toMatchObject({ verdict: 'nao-conferido', pending: false })
+    ;(readInvoiceFiscal as jest.Mock).mockResolvedValue({ service: [hom], current: hom })
+    await expect(record(act({ kind: 'complement', dueDate: '2027-03-10' })))
+      .rejects.toMatchObject({ statusCode: 422, code: ErrorCodes.SERVICE_TITLE_ACT_NOT_ALLOWED })
+    expect(inserts()).toHaveLength(0)
+  })
+
+  it('gate adversarial (MEDIUM): parcela viva sem título não some — o complemento recusa em vez de cair em cima dela', async () => {
+    routeDb(base({ authority: [DIVERGE], lastParcel: { parcel: 3, paymentTypeId: 4, kind: 'PA', operation: 'C' },
+      bills: [{ parcel: 3, kind: 'PA', operation: 'C', deleted: 'S' }] }))
+    await expect(record(act({ kind: 'complement', dueDate: '2027-03-10' })))
+      .rejects.toMatchObject({ statusCode: 422, code: ErrorCodes.SERVICE_TITLE_COMPLEMENT_NO_PARCEL })
+    const fin = sqls.find(x => /ORDER BY parcel DESC LIMIT 1 FOR UPDATE/.test(x.sql))!
+    expect(fin.sql).not.toMatch(/JOIN/)                                    // o financeiro sozinho, travado
+    expect(inserts()).toHaveLength(0)
+  })
+
+  it('gate adversarial (MEDIUM): o n+1 com título vivo nunca é sobrescrito — 409 e nada gravado', async () => {
+    routeDb(base({ authority: [DIVERGE], lastParcel: LAST,
+      bills: [{ parcel: 2, kind: 'PA', operation: 'C', deleted: 'N' }, { parcel: 3, kind: 'PA', operation: 'C', deleted: 'N' }] }))
+    await expect(record(act({ kind: 'complement', dueDate: '2027-03-10' })))
+      .rejects.toMatchObject({ statusCode: 409, code: ErrorCodes.SERVICE_TITLE_COMPLEMENT_PARCEL_TAKEN })
+    expect(inserts()).toHaveLength(0)
+    // o n+1 MORTO (de uma vida anterior) revive normalmente
+    routeDb(base({ authority: [DIVERGE], lastParcel: LAST,
+      bills: [{ parcel: 2, kind: 'PA', operation: 'C', deleted: 'N' }, { parcel: 3, kind: 'X', operation: 'D', deleted: 'S' }] }))
+    expect(await record(act({ kind: 'complement', dueDate: '2027-03-10' }))).toMatchObject({ complementParcel: 3 })
+    expect(inserts()[1].params).toEqual([1, 7400, 3, '7400/55-3', 'PA', 'C'])
+  })
+
+  it('sem tentativa vigente o ato é 422 NOT_APPLICABLE, não o 409 de "outra tentativa"', async () => {
+    routeDb(base({ authority: [DIVERGE] }))
+    ;(readInvoiceFiscal as jest.Mock).mockResolvedValue({ service: [], current: null })
+    await expect(record()).rejects.toMatchObject({ statusCode: 422, code: ErrorCodes.SERVICE_TITLE_CHECK_NOT_APPLICABLE })
   })
 
   it('nota sem ramo de serviço, sem vida ou cancelada: 422 NOT_APPLICABLE', async () => {

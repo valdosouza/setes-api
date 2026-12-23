@@ -1,4 +1,4 @@
-import { isAuthorized, serviceAuthorityIbscbsOf } from 'fiscal-api/reading'
+import { isAuthorized, isFiscalRecord, serviceAuthorityIbscbsOf } from 'fiscal-api/reading'
 import type { ServiceTransmissionView, ReadQueryable } from 'fiscal-api/reading'
 import { readServiceAuthorityOfLife } from '@shared/fiscal-voice'
 import { assertSchema } from '@shared/db/schema'
@@ -122,7 +122,9 @@ export async function actOfAttempt(
 export async function authorityOfCurrent(
   q: ReadQueryable, institutionId: number, orderId: number, lifeEvent: number, current: ServiceTransmissionView | null,
 ): Promise<ServiceAuthorityValues | null> {
-  if (!current || !isAuthorized(current)) return null
+  // gate adversarial (HIGH): só o REGISTRO fiscal em produção conta (`isFiscalRecord`, D-NE56; Q-CA5: homologação não tem valor
+  // jurídico) — o filtro de ambiente é de quem consome (cabeçalho do seletor do núcleo), como no cancelamento e na dispensa
+  if (!current || !isAuthorized(current) || !isFiscalRecord(current)) return null
   const rows = await readServiceAuthorityOfLife(q, institutionId, orderId, lifeEvent)
   const found = serviceAuthorityIbscbsOf(current, rows)
   return found
