@@ -2,6 +2,7 @@ import pool from '@shared/db/connection'
 import { HttpError } from '@shared/errors/http-error'
 import { ListQuery, PagedRows, SearchCriterion, escapeLike } from '@shared/list'
 import { assertSchema } from '@shared/db/schema'
+import { SQL_CLIENT_INTERFACE } from '@shared/catalog/vendor-only'
 import { ModuleRow, ModuleInterfaceLookupRow } from './modules.interface'
 import { ModuleBodyDto } from './modules.dto'
 
@@ -83,9 +84,10 @@ export async function getModule(schemaName: string, id: number): Promise<ModuleR
  * Interfaces ELEGÍVEIS ao vínculo: contratadas (tb_institution_has_interface
    * viva pela chave do contrato — D-GE4; o contrato é do grupo, D-GE22: na onda 1
  * a chave passa a ser a do grupo, hoje = a institution do JWT), tela vendável kind='T' e
- * FORA do grupo Super (regra do menu de não-super — core.repository NOT_SUPER_GROUP).
+ * do CLIENTE (marca `vendor_only` = 'N' — a regra do menu de não-super, a mesma do core.repository; MENU.E3.P6, PM-42: pela marca,
+ * não mais pelo nome do grupo padrão).
  * D-PV24 (Valdo 2026-10-20): para o SUPER a licença não conta — `ignoreLicense` troca o INNER JOIN com o contrato pelo
- * catálogo inteiro de kind 'T' (o grupo Super segue fora: o menu do cliente nunca o renderiza — regra do menu, não licença
+ * catálogo inteiro de kind 'T' (a tela da Setes segue fora: o menu do cliente nunca a renderiza — regra do menu, não licença
  * — D-PV55).
  */
 export async function listEligibleInterfaces(
@@ -99,7 +101,7 @@ export async function listEligibleInterfaces(
            FROM setes_central.tb_interface i
           WHERE i.deleted = 'N'
             AND i.kind = 'T'
-            AND (i.group_default IS NULL OR i.group_default <> 'Super')
+            AND ${SQL_CLIENT_INTERFACE}
           ORDER BY i.group_default, i.description`
       : `SELECT i.id, i.description, i.i18n_key AS i18nKey,
                 i.group_default AS groupDefault
@@ -108,7 +110,7 @@ export async function listEligibleInterfaces(
              ON (i.id = ihi.tb_interface_id AND i.deleted = 'N')
           WHERE ihi.tb_institution_id = ? AND ihi.active = 'S' AND ihi.deleted = 'N'
             AND i.kind = 'T'
-            AND (i.group_default IS NULL OR i.group_default <> 'Super')
+            AND ${SQL_CLIENT_INTERFACE}
           ORDER BY i.group_default, i.description`,
     ignoreLicense ? [] : [institutionId]
   )
@@ -127,7 +129,7 @@ export async function findIneligibleInterfaceIds(
            FROM setes_central.tb_interface i
           WHERE i.deleted = 'N'
             AND i.kind = 'T'
-            AND (i.group_default IS NULL OR i.group_default <> 'Super')
+            AND ${SQL_CLIENT_INTERFACE}
             AND i.id IN (?)`
       : `SELECT i.id
            FROM \`${s}\`.tb_institution_has_interface ihi
@@ -135,7 +137,7 @@ export async function findIneligibleInterfaceIds(
              ON (i.id = ihi.tb_interface_id AND i.deleted = 'N')
           WHERE ihi.tb_institution_id = ? AND ihi.active = 'S' AND ihi.deleted = 'N'
             AND i.kind = 'T'
-            AND (i.group_default IS NULL OR i.group_default <> 'Super')
+            AND ${SQL_CLIENT_INTERFACE}
             AND i.id IN (?)`,
     ignoreLicense ? [interfaceIds] : [institutionId, interfaceIds]
   )

@@ -181,11 +181,12 @@ export function consumedPrivileges(): ConsumedPrivilege[] {
 export const isScreen = (kind: string | null | undefined): boolean => canonicalKey(kind ?? 'T') === 't'
 
 /**
- * Tela do menu do CLIENTE: kind 'T' fora do grupo Super — o MESMO predicado do `core.repository` (`ONLY_SCREEN_KIND` +
- * `NOT_SUPER_GROUP`). Usado pela guarda: tela do cliente que o código usa não vira recurso nem vai ao grupo Super.
+ * Tela do menu do CLIENTE: kind 'T' e a marca `vendor_only` = 'N' — o MESMO predicado do `core.repository` (`ONLY_SCREEN_KIND` +
+ * `CLIENT_INTERFACE_ONLY`). MENU.E3.P6 (PM-42): pela MARCA da tela no catálogo central, e não mais pelo nome do grupo padrão (que é só
+ * rótulo). Usado pela guarda: tela do cliente que o código usa não vira recurso nem tela da Setes.
  */
-export const isMenuScreen = (kind: string | null | undefined, groupDefault: string | null | undefined): boolean =>
-  isScreen(kind) && canonicalKey(groupDefault ?? '') !== 'super'
+export const isMenuScreen = (kind: string | null | undefined, vendorOnly: string | null | undefined): boolean =>
+  isScreen(kind) && canonicalKey(vendorOnly ?? 'N') !== 's'
 
 /** Vínculo VIVO e ATIVO do catálogo — o MESMO predicado da view `vw_user_access` (vínculo ativo/vivo + `tb_privilege` viva). */
 export interface CatalogPairRow { interfaceKey: string; privilegeId: number }

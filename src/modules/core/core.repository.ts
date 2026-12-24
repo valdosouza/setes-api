@@ -107,14 +107,13 @@ export async function upsertTheme(
 
 // Peça centralizada em @shared/db/schema (2026-08-04).
 import { assertSchema } from '@shared/db/schema'
+import { SQL_CLIENT_INTERFACE, SQL_VENDOR_INTERFACE } from '@shared/catalog/vendor-only'
 
-// Agrupador do catálogo EXCLUSIVO do superusuário (definição por perfil do
-// Valdo, 2026-07-12: admin = tudo EXCETO o módulo Super). Interfaces com
-// este group_default nunca entram no menu de não-super — mesmo que estejam
-// no contrato ou num módulo do cliente (o superGuard já dá 403 na API;
-// aqui evitamos até exibi-las).
-const SUPER_MENU_GROUP = 'Super'
-const NOT_SUPER_GROUP  = `AND COALESCE(i.group_default, '') <> '${SUPER_MENU_GROUP}'`
+// Telas EXCLUSIVAS da Setes (definição por perfil do Valdo, 2026-07-12: admin = tudo EXCETO o que é do Super; D-PV55) nunca entram no
+// menu de não-super — mesmo que estejam no contrato ou num módulo do cliente (o superGuard já dá 403 na API; aqui evitamos até exibi-las).
+// MENU.E3.P6 (PM-42, SETES-APP#40): a regra lê a MARCA da tela no catálogo central (`vendor_only`, script central 89), e não mais o
+// nome do grupo padrão — o `group_default` é só o rótulo do arranjo, e trocá-lo não muda quem vê a tela.
+const CLIENT_INTERFACE_ONLY = `AND ${SQL_CLIENT_INTERFACE}`
 
 // Framework de Configurações (decisão 13): só interface-TELA vai a menu.
 // kind 'R' = recurso/aba vendável — a tela pai consulta o contrato para
@@ -135,7 +134,7 @@ export interface MenuInterfaceRow {
 // ---------------------------------------------------------------------
 // Costura A1 da frente auth-api (D-AU3/D-AU6, Valdo 2026-10-31): o menu deixou de REFAZER o veredito (era a 4ª cópia — filtro de
 // VISUALIZAR em SQL, contrato lido aqui, três trilhas por perfil). Aqui fica só o ARRANJO (módulos do grupo, `group_default`,
-// `position`, a regra do grupo Super — D-PV55 —, só telas kind 'T'); QUAIS telas e QUAIS botões vêm de UMA leitura da
+// `position`, a regra da tela da Setes — D-PV55, pela marca `vendor_only` —, só telas kind 'T'); QUAIS telas e QUAIS botões vêm de UMA leitura da
 // `vw_user_access` (VISUALIZAR dá o item, os verbos dão os botões) pela biblioteca única (`@shared/access`) — em `core.service`.
 // ---------------------------------------------------------------------
 
@@ -154,14 +153,14 @@ export async function getModuleInterfaces(schemaName: string): Promise<MenuInter
        ON (mhi.tb_module_id = m.id AND mhi.active = 'S' AND mhi.deleted = 'N')
      INNER JOIN setes_central.tb_interface i
        ON (i.id = mhi.tb_interface_id AND i.deleted = 'N')
-     WHERE m.deleted = 'N' ${NOT_SUPER_GROUP} ${ONLY_SCREEN_KIND}
+     WHERE m.deleted = 'N' ${CLIENT_INTERFACE_ONLY} ${ONLY_SCREEN_KIND}
      ORDER BY COALESCE(m.position, 999999), m.id,
               COALESCE(mhi.position, 999999), i.description`
   )
   return rows
 }
 
-/** Telas do catálogo (fora do grupo Super) SEM módulo no schema, agrupadas por `group_default` (workflow do prompt, passo 2). */
+/** Telas do cliente no catálogo (marca `vendor_only` = 'N') SEM módulo no schema, agrupadas por `group_default` (workflow do prompt, passo 2). */
 export async function getUngroupedInterfaces(schemaName: string): Promise<MenuInterfaceRow[]> {
   const s = assertSchema(schemaName)
   const [rows] = await pool.query<any[]>(
@@ -172,7 +171,7 @@ export async function getUngroupedInterfaces(schemaName: string): Promise<MenuIn
             i.description   AS interfaceDescription,
             i.i18n_key      AS i18nKey
      FROM setes_central.tb_interface i
-     WHERE i.deleted = 'N' ${NOT_SUPER_GROUP} ${ONLY_SCREEN_KIND}
+     WHERE i.deleted = 'N' ${CLIENT_INTERFACE_ONLY} ${ONLY_SCREEN_KIND}
        AND NOT EXISTS (SELECT 1 FROM \`${s}\`.tb_module_has_interface mhi
                        INNER JOIN \`${s}\`.tb_module m2
                           ON (m2.id = mhi.tb_module_id AND m2.deleted = 'N')
@@ -202,8 +201,9 @@ export async function getAllCentralInterfaces(): Promise<MenuInterfaceRow[]> {
 }
 
 /**
- * D-PV11: telas do grupo Super DELEGÁVEIS (fora do `NOT_SUPER_GROUP` por construção — só estas chaves). Quem decide se o usuário da
- * Setes as vê é a view (a delegável só pelo verbo marcado pelo Super, até para o admin).
+ * D-PV11: telas da Setes DELEGÁVEIS (fora do `CLIENT_INTERFACE_ONLY` por construção — só estas chaves, e só com a marca `vendor_only` =
+ * 'S': delegável sem a marca seria tela do cliente com concessão só do Super; o boot o recusa — `assertInterfaceVendorOnly`). Quem decide
+ * se o usuário da Setes as vê é a view (a delegável só pelo verbo marcado pelo Super, até para o admin).
  */
 export async function getDelegableSuperInterfaces(keys: readonly string[]): Promise<MenuInterfaceRow[]> {
   if (keys.length === 0) return []
@@ -217,7 +217,7 @@ export async function getDelegableSuperInterfaces(keys: readonly string[]): Prom
             NULL            AS buttonAction,
             NULL            AS imgIndex
        FROM setes_central.tb_interface i
-      WHERE i.deleted = 'N' ${ONLY_SCREEN_KIND} AND i.i18n_key IN (?)
+      WHERE i.deleted = 'N' ${ONLY_SCREEN_KIND} AND ${SQL_VENDOR_INTERFACE} AND i.i18n_key IN (?)
       ORDER BY i.position, i.description`,
     [keys]
   )

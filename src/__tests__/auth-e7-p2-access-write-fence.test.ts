@@ -89,6 +89,8 @@ export function bareAccessNamesIn(file: string, text: string): Array<{ file: str
 const BARE_NAME_READERS: Record<string, number> = {
   // a forma do UNIQUE de tb_interface/tb_privilege no information_schema (COLUMNS/STATISTICS) e as mensagens do alarme — só leitura
   'shared/auth/catalog-unique.ts': 9,
+  // MENU.E3.P6 (PM-42): a forma da marca `vendor_only` no information_schema (COLUMNS/CHECK_CONSTRAINTS) — só leitura
+  'shared/catalog/vendor-only.ts': 2,
   // o nome da FK do convite no information_schema (`TABLE_NAME = 'tb_institution_has_user'` dentro do SELECT) — só leitura
   'shared/user/invite.ts': 1,
 }

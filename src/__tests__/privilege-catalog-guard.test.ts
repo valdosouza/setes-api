@@ -10,10 +10,10 @@ import { requiredPairsOf, isMenuScreen, isScreen, RESERVED_PRIVILEGES, Interface
 const pairs = (k: string | null, rules: InterfaceRules) => requiredPairsOf(k, rules).map(r => r.privilege).sort()
 
 describe('D-PV15/D-PV51 — o que o catálogo não pode perder (peça pura)', () => {
-  it('tela = kind T (qualquer grupo — o menu do super também pede VISUALIZAR); tela do menu do CLIENTE = T fora do grupo Super', () => {
+  it('tela = kind T (qualquer grupo — o menu do super também pede VISUALIZAR); tela do menu do CLIENTE = T com a marca vendor_only N (MENU.E3.P6)', () => {
     expect([isScreen('T'), isScreen(null), isScreen('t'), isScreen('R')]).toEqual([true, true, true, false])
-    expect([isMenuScreen('T', 'Financeiro'), isMenuScreen(null, null), isMenuScreen('t', 'Cadastros')]).toEqual([true, true, true])
-    expect([isMenuScreen('R', 'Cadastros'), isMenuScreen('T', 'Super'), isMenuScreen('T', 'super ')]).toEqual([false, false, false])
+    expect([isMenuScreen('T', 'N'), isMenuScreen(null, null), isMenuScreen('t', 'n')]).toEqual([true, true, true])
+    expect([isMenuScreen('R', 'N'), isMenuScreen('T', 'S'), isMenuScreen('T', 's')]).toEqual([false, false, false])
   })
 
   it('pares exigidos = os que o código opera (a declaração — D-AU38 —, sem os ausentes nem os derivados) + VISUALIZAR se tela + CONFIGURAR da regra + reservados', () => {
