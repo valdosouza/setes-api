@@ -2,7 +2,7 @@
 // setes-api:AUTH.E7.P2.T6 (mudança 9 — ficha §6 item 9; D-AU35, D-AU41): as views do veredito POR SCHEMA são o TEXTO da auth-api
 // (`auth-api/access-views` · `tenantViewStatements`), aplicado pelo runner a cada execução — também sem migration pendente — e conferido
 // no boot pelas colunas do CONTRATO (`VIEW_COLUMNS`). Sem banco: o pool de migração e o do app são dublados. O texto renderizado com o
-// nome de produção é o do vetor do pacote 0.6.0 (`auth-api/access-views-vector.json`); a prova no motor é a ao vivo
+// nome de produção é o do vetor do pacote 0.8.0 (`auth-api/access-views-vector.json`); a prova no motor é a ao vivo
 // (`auth-e7-p2-tenant-views.live.test.ts`).
 jest.mock('../shared/logger/logger', () => ({ __esModule: true, default: { error: jest.fn(), warn: jest.fn(), info: jest.fn() } }))
 jest.mock('../shared/db/connection', () => ({ __esModule: true, default: { query: jest.fn(), getConnection: jest.fn(), on: jest.fn(), end: jest.fn() } }))

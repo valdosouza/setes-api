@@ -9,7 +9,7 @@
 //     três colunas que a `vw_user_link` lê (o banco `auth_api` da auth-api do dev não é lido nem tocado);
 //   - o schema `setes_adv_e7p2_tv`: as duas tabelas de acesso por `CREATE TABLE … LIKE setes_setes.<t>` e o `_migrations` com TODAS as
 //     migrations marcadas como aplicadas — o runner roda sem nada pendente e aplica as views do pacote (a prova do "a cada execução");
-//   - o gêmeo `setes_adv_e7p2_tw`: as mesmas tabelas e o texto do VETOR do pacote 0.6.0 (`auth-api/access-views-vector.json`, nomes de
+//   - o gêmeo `setes_adv_e7p2_tw`: as mesmas tabelas e o texto do VETOR do pacote 0.8.0 (`auth-api/access-views-vector.json`, nomes de
 //     produção) com o central trocado — o `information_schema.VIEWS` dos dois, normalizado pelo nome do schema, tem de ser IGUAL.
 import fs from 'fs'
 import path from 'path'
@@ -138,7 +138,7 @@ describe('T6 — as views por schema pelo texto da auth-api, aplicadas pelo runn
     expect(GRANT_BY_INSTITUTION.test((await viewRow(TENANT, 'vw_user_access')).def)).toBe(true)
   })
 
-  it('information_schema.VIEWS do runner = o do VETOR do pacote 0.6.0 (normalizado pelo nome do schema): definição, DEFINER, segurança e charset', async () => {
+  it('information_schema.VIEWS do runner = o do VETOR do pacote 0.8.0 (normalizado pelo nome do schema): definição, DEFINER, segurança e charset', async () => {
     for (const v of TENANT_VIEWS) expect([v, await viewRow(TENANT, v)]).toEqual([v, await viewRow(TWIN, v)])
     const row = await viewRow(TENANT, 'vw_user_access')
     expect(row.sec).toBe('DEFINER')
