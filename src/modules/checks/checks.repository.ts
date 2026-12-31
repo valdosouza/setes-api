@@ -10,7 +10,7 @@ import {
   CHECK_HEADER_KINDS,
 } from '@shared/check'
 import { withDeadlockRetry } from '@shared/db/deadlock-retry'
-import { OPEN_BALANCE_SQL } from '@shared/financial-settlement'
+import { OPEN_BALANCE_SQL, TITLE_ENTITY_ID_SQL, TITLE_ENTITY_JOINS_SQL } from '@shared/financial-settlement'
 import {
   CheckListRow, CheckFull, CheckEventRow, BankLookupRow, BankAccountLookupRow,
   ProviderLookupRow, OpenPayableRow,
@@ -183,6 +183,7 @@ export async function listProvidersLookup(
  * Q-A26 (re-prova adversarial final): saldo pela peça ÚNICA `OPEN_BALANCE_SQL`
  * (4º consumidor) — a fórmula própria (tag − Σ pago) ignorava juros/multa/
  * desconto e a tela oferecia título que o `pay` recusava com 422.
+ * O nome sai da peça `title-entity` (FIN.E5.P6): fornecedor, colaborador ou o cliente da devolução.
  */
 export async function listOpenPayables(
   filter: string, schemaName: string, institutionId: number
@@ -199,9 +200,8 @@ export async function listOpenPayables(
        INNER JOIN \`${s}\`.tb_financial_bills fb
           ON fb.tb_institution_id = f.tb_institution_id AND fb.tb_order_id = f.tb_order_id
          AND fb.terminal = f.terminal AND fb.parcel = f.parcel AND fb.deleted = 'N'
-       LEFT JOIN \`${s}\`.tb_order_financial ofn
-          ON ofn.id = f.tb_order_id AND ofn.tb_institution_id = f.tb_institution_id AND ofn.terminal = f.terminal
-       LEFT JOIN setes_central.tb_entity e ON e.id = ofn.tb_entity_id
+       ${TITLE_ENTITY_JOINS_SQL(s)}
+       LEFT JOIN setes_central.tb_entity e ON e.id = ${TITLE_ENTITY_ID_SQL(s)}
       WHERE f.tb_institution_id = ? AND f.terminal = 0 AND f.deleted = 'N'
         AND fb.operation = 'D'
         AND (? IS NULL OR e.nick_trade LIKE ? OR e.name_company LIKE ? OR fb.number LIKE ?)
