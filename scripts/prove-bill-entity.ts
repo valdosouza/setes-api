@@ -1,10 +1,12 @@
 /**
- * PROVA do nome nos títulos e nas baixas de toda origem (PAG.E3.P4, PM-78). SOMENTE LEITURA.
+ * PROVA do nome nos títulos, nas baixas (PAG.E3.P4, PM-78) e nos títulos a pagar com cheque (FIN.E5.P6,
+ * PM-79), em toda origem. SOMENTE LEITURA.
  *
  * Pelas funções REAIS do módulo, lista inteira de uma vez, confere: o total é o da contagem sem as
  * junções de entidade; nenhuma linha se repete; nenhum título nem baixa sai sem nome; o nome é o de
  * antes onde já havia nome; filtro, critérios, ordenação e lookup alcançam os títulos que só a
- * origem nova identifica.
+ * origem nova identifica. Nos títulos a pagar com cheque: os mesmos títulos de antes, todos com nome, e a
+ * entidade que o pagamento gravaria é a da lista (o pagamento em si não roda: grava).
  *
  *   npx tsx --require tsconfig-paths/register scripts/prove-bill-entity.ts
  * PROVE_SCHEMA (setes_setes) · PROVE_INSTITUTION (1). Sai 1 se algo falhar.
@@ -15,6 +17,8 @@ import { ListQuery, NO_CRITERIA, compileCriteria } from '../src/shared/list'
 import {
   BILL_SEARCH_CRITERIA, listBillEntityLookup, listBills, listSettled,
 } from '../src/modules/settlements/settlements.repository'
+import { listOpenPayables } from '../src/modules/checks/checks.repository'
+import { OPEN_BALANCE_SQL, getTitleEntityIdTx } from '../src/shared/financial-settlement'
 
 const S = process.env.PROVE_SCHEMA ?? 'setes_setes'
 const INST = Number(process.env.PROVE_INSTITUTION ?? 1)
@@ -101,6 +105,36 @@ async function main() {
   const sorted = await listBills('', '', all({ sort: { key: 'entityName', direction: 'asc' } }), S, INST)
   check('ordenação por nome: a mesma lista, inteira', sorted.total === bills.total
     && new Set(sorted.rows.map(r => `${r.orderId}:${r.parcel}`)).size === bills.rows.length)
+
+  // títulos a pagar com cheque (FIN.E5.P6) — a consulta de antes, só pela ordem financeira
+  const payables = await listOpenPayables('', S, INST)
+  const before = await select(
+    `SELECT f.tb_order_id AS orderId, f.parcel, COALESCE(e.nick_trade, e.name_company) AS entityName,
+            DATE_FORMAT(f.dt_expiration, '%Y-%m-%d') AS dtExpiration, ${OPEN_BALANCE_SQL(S, 'f')} AS balance
+       FROM \`${S}\`.tb_financial f
+       INNER JOIN \`${S}\`.tb_financial_bills fb ON fb.tb_institution_id = f.tb_institution_id AND fb.tb_order_id = f.tb_order_id
+          AND fb.terminal = f.terminal AND fb.parcel = f.parcel AND fb.deleted = 'N'
+       LEFT JOIN \`${S}\`.tb_order_financial ofn
+          ON ofn.id = f.tb_order_id AND ofn.tb_institution_id = f.tb_institution_id AND ofn.terminal = f.terminal
+       LEFT JOIN setes_central.tb_entity e ON e.id = ofn.tb_entity_id
+      WHERE f.tb_institution_id = ? AND f.terminal = 0 AND f.deleted = 'N' AND fb.operation = 'D'
+     HAVING balance > 0 ORDER BY dtExpiration, orderId, parcel LIMIT 100`, [INST])
+  const line = (r: any) => `${r.orderId}:${r.parcel}:${r.balance}`
+  check('a pagar com cheque: os mesmos títulos, saldos e ordem', payables.map(line).join() === before.map(line).join(),
+    `${payables.length} × ${before.length}`)
+  check('a pagar com cheque: nenhum sem nome', payables.every(r => String(r.entityName ?? '').trim()),
+    `${payables.filter(r => !r.entityName).length}; antes ${before.filter(r => !r.entityName).length}`)
+  check('a pagar com cheque: o nome que já saía não mudou', before.every((r, i) => !r.entityName || r.entityName === payables[i]?.entityName))
+  let sameEntity = 0
+  for (const r of payables) {
+    const id = await getTitleEntityIdTx(pool as any, S, INST, r.orderId, r.parcel)
+    const [e] = await select('SELECT COALESCE(nick_trade, name_company) AS n FROM setes_central.tb_entity WHERE id = ?', [id])
+    if (e?.n && e.n === r.entityName) sameEntity++
+  }
+  check('a pagar com cheque: o favorecido que o pagamento gravaria é o da lista', sameEntity === payables.length, `${sameEntity} conferidos`)
+  const found = payables.filter((_, i) => !before[i]?.entityName)[0]
+  if (found) check('a pagar com cheque: o filtro pelo nome alcança o que não saía',
+    (await listOpenPayables(String(found.entityName), S, INST)).some(r => line(r) === line(found)))
 
   console.log(`\n${failures ? 'REPROVADO' : 'APROVADO'}: ${failures} falha(s)`)
   await pool.end()
