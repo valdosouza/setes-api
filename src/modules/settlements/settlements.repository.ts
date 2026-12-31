@@ -8,6 +8,7 @@ import { withDeadlockRetry } from '@shared/db/deadlock-retry'
 import {
   PRINCIPAL_PAID_JOIN_SQL, PRINCIPAL_PAID_OF, OPEN_BALANCE_OF,
 } from '@shared/financial-settlement/title-balance'
+import { TITLE_ENTITY_ID_SQL, TITLE_ENTITY_JOINS_SQL } from '@shared/financial-settlement/title-entity'
 import { ListQuery, PagedRows, escapeLike, SearchCriterion, ListSorting, orderBySql } from '@shared/list'
 import { round2 } from '@shared/money'   // L4 (socrático R6): peça única do arredondamento
 import {
@@ -31,29 +32,10 @@ import {
  * compensação PA+C — DP11).
  */
 
-/** Ramos da ordem que dizem de quem é o título (DP10) — no máximo UMA linha por título em cada um. */
-const ORDER_BRANCH_JOINS = (schema: string) =>
-  [['tb_order_service', 'osv'], ['tb_order_financial', 'ofn'],
-   ['tb_order_stock_adjust', 'oaj'], ['tb_order_purchase', 'opu']].map(([table, alias]) => `
-     LEFT JOIN \`${schema}\`.${table} ${alias}
-        ON ${alias}.id = f.tb_order_id AND ${alias}.tb_institution_id = f.tb_institution_id
-       AND ${alias}.terminal = f.terminal`).join('')
-
-/**
- * Entidade do título, qualquer que seja a origem (PAG.E3.P4). A VENDA entra por subconsulta de um
- * valor só, nunca por JOIN: a chave de tb_order_sale tem o vendedor, e um pedido com duas linhas
- * repetiria o título e mudaria o total.
- */
-const ENTITY_ID_SQL = (schema: string) => `COALESCE(osv.tb_customer_id, ofn.tb_entity_id,
-          (SELECT MIN(osl.tb_customer_id) FROM \`${schema}\`.tb_order_sale osl
-            WHERE osl.id = f.tb_order_id AND osl.tb_institution_id = f.tb_institution_id
-              AND osl.terminal = f.terminal),
-          oaj.tb_entity_id, opu.tb_provider_id)`
-
-/** JOINs da entidade do título — deriva da CADEIA DA ORDEM (DP10). */
-const ENTITY_JOINS = (schema: string) => `${ORDER_BRANCH_JOINS(schema)}
+/** JOINs da entidade do título — peça única `title-entity` (DP10). */
+const ENTITY_JOINS = (schema: string) => `${TITLE_ENTITY_JOINS_SQL(schema)}
      LEFT JOIN setes_central.tb_entity e
-        ON e.id = ${ENTITY_ID_SQL(schema)}`
+        ON e.id = ${TITLE_ENTITY_ID_SQL(schema)}`
 
 // Q-G21: saldo em aberto pela peça ÚNICA (@shared/financial-settlement/title-balance)
 // — principal coberto por baixa = paid − juros − multa + desconto; baixa com
@@ -172,9 +154,9 @@ export async function listBillEntityLookup(
   const like = filter ? `%${escapeLike(filter)}%` : null
   const [rows] = await pool.query<any[]>(
     `SELECT e.id, COALESCE(NULLIF(e.nick_trade, ''), e.name_company) AS name
-       FROM (SELECT DISTINCT ${ENTITY_ID_SQL(schemaName)} AS id
+       FROM (SELECT DISTINCT ${TITLE_ENTITY_ID_SQL(schemaName)} AS id
                FROM \`${schemaName}\`.tb_financial f
-               ${ORDER_BRANCH_JOINS(schemaName)}
+               ${TITLE_ENTITY_JOINS_SQL(schemaName)}
               WHERE f.tb_institution_id = ? AND f.deleted = 'N') te
        INNER JOIN setes_central.tb_entity e ON e.id = te.id
       WHERE (? IS NULL OR e.nick_trade LIKE ? OR e.name_company LIKE ?)
