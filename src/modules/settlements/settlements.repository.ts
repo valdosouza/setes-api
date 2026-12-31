@@ -31,16 +31,29 @@ import {
  * compensação PA+C — DP11).
  */
 
+/** Ramos da ordem que dizem de quem é o título (DP10) — no máximo UMA linha por título em cada um. */
+const ORDER_BRANCH_JOINS = (schema: string) =>
+  [['tb_order_service', 'osv'], ['tb_order_financial', 'ofn'],
+   ['tb_order_stock_adjust', 'oaj'], ['tb_order_purchase', 'opu']].map(([table, alias]) => `
+     LEFT JOIN \`${schema}\`.${table} ${alias}
+        ON ${alias}.id = f.tb_order_id AND ${alias}.tb_institution_id = f.tb_institution_id
+       AND ${alias}.terminal = f.terminal`).join('')
+
+/**
+ * Entidade do título, qualquer que seja a origem (PAG.E3.P4). A VENDA entra por subconsulta de um
+ * valor só, nunca por JOIN: a chave de tb_order_sale tem o vendedor, e um pedido com duas linhas
+ * repetiria o título e mudaria o total.
+ */
+const ENTITY_ID_SQL = (schema: string) => `COALESCE(osv.tb_customer_id, ofn.tb_entity_id,
+          (SELECT MIN(osl.tb_customer_id) FROM \`${schema}\`.tb_order_sale osl
+            WHERE osl.id = f.tb_order_id AND osl.tb_institution_id = f.tb_institution_id
+              AND osl.terminal = f.terminal),
+          oaj.tb_entity_id, opu.tb_provider_id)`
+
 /** JOINs da entidade do título — deriva da CADEIA DA ORDEM (DP10). */
-const ENTITY_JOINS = (schema: string) => `
-     LEFT JOIN \`${schema}\`.tb_order_service osv
-        ON osv.id = f.tb_order_id AND osv.tb_institution_id = f.tb_institution_id
-       AND osv.terminal = f.terminal
-     LEFT JOIN \`${schema}\`.tb_order_financial ofn
-        ON ofn.id = f.tb_order_id AND ofn.tb_institution_id = f.tb_institution_id
-       AND ofn.terminal = f.terminal
+const ENTITY_JOINS = (schema: string) => `${ORDER_BRANCH_JOINS(schema)}
      LEFT JOIN setes_central.tb_entity e
-        ON e.id = COALESCE(osv.tb_customer_id, ofn.tb_entity_id)`
+        ON e.id = ${ENTITY_ID_SQL(schema)}`
 
 // Q-G21: saldo em aberto pela peça ÚNICA (@shared/financial-settlement/title-balance)
 // — principal coberto por baixa = paid − juros − multa + desconto; baixa com
@@ -159,9 +172,9 @@ export async function listBillEntityLookup(
   const like = filter ? `%${escapeLike(filter)}%` : null
   const [rows] = await pool.query<any[]>(
     `SELECT e.id, COALESCE(NULLIF(e.nick_trade, ''), e.name_company) AS name
-       FROM (SELECT DISTINCT COALESCE(osv.tb_customer_id, ofn.tb_entity_id) AS id
+       FROM (SELECT DISTINCT ${ENTITY_ID_SQL(schemaName)} AS id
                FROM \`${schemaName}\`.tb_financial f
-               ${ENTITY_JOINS(schemaName).replace(/LEFT JOIN setes_central\.tb_entity e[\s\S]*$/, '')}
+               ${ORDER_BRANCH_JOINS(schemaName)}
               WHERE f.tb_institution_id = ? AND f.deleted = 'N') te
        INNER JOIN setes_central.tb_entity e ON e.id = te.id
       WHERE (? IS NULL OR e.nick_trade LIKE ? OR e.name_company LIKE ?)

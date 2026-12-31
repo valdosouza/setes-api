@@ -8,8 +8,8 @@
  * E no original. settled_code liga baixas ao movimento em N:1 (várias
  * baixas num único PIX = UM statement). Título aberto é ESTADO DERIVADO
  * (saldo = tag_value − Σ paid de payments status 'N').
- * A entidade do título deriva da CADEIA DA ORDEM (DP10): OS → cliente;
- * ordem financeira → tb_order_financial.tb_entity_id.
+ * A entidade do título deriva da CADEIA DA ORDEM (DP10): OS e venda → cliente;
+ * ordem financeira, devolução e ajuste → tb_entity_id; compra → fornecedor.
  * Espelho no app: apps/web/lib/app/modules/settlements/.
  */
 
