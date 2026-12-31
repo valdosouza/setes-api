@@ -3,7 +3,7 @@ import pool from '@shared/db/connection'
 import { DERIVED_NATIONAL_CODE_SQL } from '@shared/service-tax-rule'
 import { HttpError } from '@shared/errors/http-error'
 import { assertSchemaName } from '@shared/field-config'
-import { ListQuery, PagedRows, SearchCriterion, escapeLike } from '@shared/list'
+import { ListQuery, ListSorting, PagedRows, SearchCriterion, escapeLike, orderBySql } from '@shared/list'
 import {
   ServiceTaxRuleRow, ServiceTaxRuleInput, ServiceTaxRuleLookupRow,
   LookupRow,
@@ -53,6 +53,19 @@ export const SERVICE_TAX_RULE_SEARCH_CRITERIA: readonly SearchCriterion[] = [
   { key: 'active', kind: 'bool', labelKey: 'search.service-tax-rules.active', expr: "COALESCE(r.active, 'S')", boolValues: ['S', 'N'] },
 ]
 
+/** Por que campos a lista ordena (SETES-APP#54). O item da lista de serviços é texto 'N.NN': o DECIMAL ordena pelo número (2.01 antes de 10.01). */
+export const SERVICE_TAX_RULE_LIST_SORTING: ListSorting = {
+  options: [
+    { key: 'code', labelKey: 'sort.service-tax-rules.code', expr: 'r.id', initialDirection: 'asc' },
+    { key: 'serviceList', labelKey: 'sort.service-tax-rules.serviceList',
+      expr: 'CAST(r.tb_service_list_id AS DECIMAL(6,2))', initialDirection: 'asc' },
+    { key: 'cityName', labelKey: 'sort.service-tax-rules.cityName', expr: 'c.name', initialDirection: 'asc' },
+    { key: 'aliq', labelKey: 'sort.service-tax-rules.aliq', expr: 'r.aliq', initialDirection: 'desc' },
+  ],
+  defaultOrder: "c.name, CAST(SUBSTRING_INDEX(r.tb_service_list_id, '.', 1) AS UNSIGNED), r.tb_service_list_id",
+  tieBreak:     'r.id',
+}
+
 /** Lista PAGINADA: página + COUNT com a MESMA where (filtro em cidade, item
  *  e descrição do item). */
 export async function listServiceTaxRules(
@@ -68,8 +81,7 @@ export async function listServiceTaxRules(
 
   const [rows] = await pool.query<any[]>(
     `SELECT ${FIELDS} ${where}
-     ORDER BY c.name, CAST(SUBSTRING_INDEX(r.tb_service_list_id, '.', 1) AS UNSIGNED),
-              r.tb_service_list_id, r.id
+     ORDER BY ${orderBySql(SERVICE_TAX_RULE_LIST_SORTING, query.sort)}
      LIMIT ? OFFSET ?`,
     [...params, query.pageSize, query.offset]
   )

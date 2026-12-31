@@ -8,7 +8,7 @@ import {
   ServiceTaxRuleScope, fetchServiceTaxRules, fetchServiceTaxRule,
   createServiceTaxRule, editServiceTaxRule, removeServiceTaxRule,
   fetchServiceListLookup, fetchNationalCodeLookup,
-  SERVICE_TAX_RULE_SEARCH_CRITERIA, fetchServiceTaxRuleSearchCriteria, fetchCitiesLookup,
+  SERVICE_TAX_RULE_SEARCH_CRITERIA, SERVICE_TAX_RULE_LIST_SORTING, fetchServiceTaxRuleSearchCriteria, fetchCitiesLookup,
 } from './service-tax-rules.service'
 
 /** Escopo SEMPRE do JWT (cadastro por institution). */
@@ -19,7 +19,7 @@ function scopeOf(req: Request): ServiceTaxRuleScope {
 
 export async function list(req: Request, res: Response): Promise<void> {
   try {
-    const query = await parseListQuery(req, 'service-tax-rules', SERVICE_TAX_RULE_SEARCH_CRITERIA)
+    const query = await parseListQuery(req, 'service-tax-rules', SERVICE_TAX_RULE_SEARCH_CRITERIA, SERVICE_TAX_RULE_LIST_SORTING)
     res.json(pagedEnvelope(query, await fetchServiceTaxRules(query, scopeOf(req))))
   } catch (err) {
     handleError(res, err, 'service-tax-rules GET')

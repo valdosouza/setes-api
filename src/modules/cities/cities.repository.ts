@@ -1,5 +1,5 @@
 import pool from '@shared/db/connection'
-import { ListQuery, PagedRows, SearchCriterion, escapeLike } from '@shared/list'
+import { ListQuery, ListSorting, PagedRows, SearchCriterion, escapeLike, orderBySql } from '@shared/list'
 import { CityRow, CityInput, CityCreateInput, LookupRow } from './cities.interface'
 
 // O JOIN em tb_state é relação de BANCO (stateName para exibição no app) —
@@ -17,6 +17,17 @@ export const CITY_SEARCH_CRITERIA: readonly SearchCriterion[] = [
   { key: 'ibge', kind: 'text', labelKey: 'search.cities.ibge', expr: 'c.ibge' },
   { key: 'population', kind: 'number', labelKey: 'search.cities.population', expr: 'c.population' },
 ]
+
+/** Por que campos a lista ordena (SETES-APP#54). */
+export const CITY_LIST_SORTING: ListSorting = {
+  options: [
+    { key: 'code', labelKey: 'sort.cities.code', expr: 'c.id', initialDirection: 'asc' },
+    { key: 'name', labelKey: 'sort.cities.name', expr: 'c.name', initialDirection: 'asc' },
+    { key: 'stateName', labelKey: 'sort.cities.stateName', expr: 's.name', initialDirection: 'asc' },
+  ],
+  defaultOrder: 'c.name',
+  tieBreak:     'c.id',
+}
 
 /**
  * Lista PAGINADA (shared/list): página + COUNT com a MESMA cláusula WHERE
@@ -45,7 +56,7 @@ export async function listCities(
             c.area,
             s.name         AS stateName
      ${where}
-     ORDER BY c.name, c.id
+     ORDER BY ${orderBySql(CITY_LIST_SORTING, query.sort)}
      LIMIT ? OFFSET ?`,
     [...params, query.pageSize, query.offset]
   )

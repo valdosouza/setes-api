@@ -7,7 +7,7 @@ import { taxRuleBodyDto } from './tax-rules.dto'
 import {
   fetchTaxRules, fetchTaxRule, createTaxRule, editTaxRule, removeTaxRule,
   fetchCatalogs, fetchEmitterCrt, fetchCfopOptions,
-  TAX_RULE_SEARCH_CRITERIA, fetchTaxRuleSearchCriteria, fetchProductsLookup, fetchStatesLookup,
+  TAX_RULE_SEARCH_CRITERIA, TAX_RULE_LIST_SORTING, fetchTaxRuleSearchCriteria, fetchProductsLookup, fetchStatesLookup,
 } from './tax-rules.service'
 import { cfopOptionsQueryDto } from './tax-rules.dto'
 
@@ -18,7 +18,7 @@ import { cfopOptionsQueryDto } from './tax-rules.dto'
 
 export async function list(req: Request, res: Response): Promise<void> {
   try {
-    const query = await parseListQuery(req, 'tax-rules', TAX_RULE_SEARCH_CRITERIA)
+    const query = await parseListQuery(req, 'tax-rules', TAX_RULE_SEARCH_CRITERIA, TAX_RULE_LIST_SORTING)
     res.json(pagedEnvelope(query, await fetchTaxRules(
       req.institution!.schemaName, req.institution!.institutionId, query)))
   } catch (err) {

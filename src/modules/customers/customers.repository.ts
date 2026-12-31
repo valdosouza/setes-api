@@ -4,7 +4,7 @@ import { HttpError } from '@shared/errors/http-error'
 import { ListQuery, ListSorting, PagedRows, SearchCriterion, escapeLike, orderBySql } from '@shared/list'
 import {
   saveEntityFiscalChain, getEntityFiscalFull,
-  entityRoleSearchCriteria, roleStatusSearchCriteria,
+  entityRoleListSorting, entityRoleSearchCriteria, roleStatusSearchCriteria,
 } from '@shared/entity'
 import { upsertEntityTax, getEntityTax } from '@shared/entity-tax/entity-tax.repository'
 import { ensureCatalogPaymentType, upsertLink } from '@shared/payment-types'
@@ -44,18 +44,8 @@ export const CUSTOMER_SEARCH_CRITERIA: readonly SearchCriterion[] = [
   ...roleStatusSearchCriteria('customers', 'c'),
 ]
 
-/** Por que campos a lista de clientes ordena (PAG.E3.P1). O nome fantasia cai na
- *  razão social quando falta, como a linha mostra. */
-export const CUSTOMER_LIST_SORTING: ListSorting = {
-  options: [
-    { key: 'code', labelKey: 'sort.customers.code', expr: 'c.id', initialDirection: 'asc' },
-    { key: 'nickTrade', labelKey: 'sort.customers.nickTrade',
-      expr: 'COALESCE(e.nick_trade, e.name_company)', initialDirection: 'asc' },
-    { key: 'nameCompany', labelKey: 'sort.customers.nameCompany', expr: 'e.name_company', initialDirection: 'asc' },
-  ],
-  defaultOrder: 'e.nick_trade',
-  tieBreak:     'c.id',
-}
+/** Por que campos a lista de clientes ordena (PAG.E3.P1) — os do papel, comuns à cadeia. */
+export const CUSTOMER_LIST_SORTING: ListSorting = entityRoleListSorting('customers', 'c')
 
 /**
  * Lista PAGINADA (shared/list): página + COUNT com a MESMA cláusula WHERE

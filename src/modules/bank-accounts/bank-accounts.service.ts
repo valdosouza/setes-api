@@ -6,7 +6,7 @@ import {
 import {
   listBankAccounts, getBankAccount, insertBankAccount, updateBankAccount,
   softDeleteBankAccount, listBanksLookup,
-  BANK_ACCOUNT_SEARCH_CRITERIA,
+  BANK_ACCOUNT_SEARCH_CRITERIA, BANK_ACCOUNT_LIST_SORTING,
 } from './bank-accounts.repository'
 
 /**
@@ -20,7 +20,7 @@ export interface BankAccountScope {
   institutionId: number
 }
 
-export { BANK_ACCOUNT_SEARCH_CRITERIA }
+export { BANK_ACCOUNT_SEARCH_CRITERIA, BANK_ACCOUNT_LIST_SORTING }
 
 /** Critérios da pesquisa avançada servidos ao app (D-BA2) — sem expressão SQL. */
 export async function fetchBankAccountSearchCriteria(): Promise<PublicSearchCriterion[]> {

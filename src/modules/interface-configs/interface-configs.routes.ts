@@ -43,9 +43,13 @@ const router = Router()
  *         name: criteria
  *         schema: { type: string }
  *         description: 'Pesquisa avançada (D-BA1) — JSON { chave: valor } com as chaves de GET /search-criteria. Desconhecida/malformada = 400 SEARCH_CRITERIA_INVALID; valor inválido = 422 SEARCH_CRITERION_INVALID com fields[]'
+ *       - in: query
+ *         name: sort
+ *         schema: { type: string }
+ *         description: 'Ordem da lista — <chave>:asc|desc, com uma chave de sortOptions (code, technicalName). Vazio vai para o fim. Ausente ou inválida = ordem padrão, sem erro. A resposta traz sort (a aplicada; null = padrão) e sortOptions [{ key, labelKey, initialDirection }]'
  *     responses:
  *       200:
- *         description: 'Envelope paginado { ok, data, page, pageSize, total } — data lista { id, description, i18nKey, acquired, moduleNames }'
+ *         description: 'Envelope paginado { ok, data, page, pageSize, total, sort, sortOptions } — data lista { id, description, i18nKey, acquired, moduleNames }'
  */
 // A-PV8 (superada em parte pela D-PV25): a vitrine e o painel de UMA interface também abrem pela "Configurações Gerais"
 // (general-configs — sem módulo próprio: o clique no menu abre este painel filtrado nela) — o VISUALIZAR dela deixa NAVEGAR

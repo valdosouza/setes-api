@@ -10,7 +10,7 @@ import {
   ServiceScope, fetchServices, fetchService, createService, editService,
   removeService, editServiceTaxRule, editServiceIbscbs, fetchCategoriesLookup, fetchFinancialPlansLookup,
   fetchPriceListsLookup, fetchServiceTaxRulesLookup,
-  SERVICE_SEARCH_CRITERIA, fetchServiceSearchCriteria,
+  SERVICE_SEARCH_CRITERIA, SERVICE_LIST_SORTING, fetchServiceSearchCriteria,
   fetchNbsLookup, fetchIbscbsClassificationsLookup, fetchIbscbsPlaceIndicatorsLookup,
 } from './services.service'
 
@@ -22,7 +22,7 @@ function scopeOf(req: Request): ServiceScope {
 
 export async function list(req: Request, res: Response): Promise<void> {
   try {
-    const query = await parseListQuery(req, 'services', SERVICE_SEARCH_CRITERIA)
+    const query = await parseListQuery(req, 'services', SERVICE_SEARCH_CRITERIA, SERVICE_LIST_SORTING)
     res.json(pagedEnvelope(query, await fetchServices(query, scopeOf(req))))
   } catch (err) {
     handleError(res, err, 'services GET')

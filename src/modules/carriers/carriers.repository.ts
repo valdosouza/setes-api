@@ -1,7 +1,7 @@
 import pool from '@shared/db/connection'
 import { HttpError } from '@shared/errors/http-error'
-import { ListQuery, PagedRows, SearchCriterion, escapeLike } from '@shared/list'
-import { entityRoleSearchCriteria, roleStatusSearchCriteria, saveEntityFiscalChain, getEntityFiscalFull } from '@shared/entity'
+import { ListQuery, ListSorting, PagedRows, SearchCriterion, escapeLike, orderBySql } from '@shared/list'
+import { entityRoleListSorting, entityRoleSearchCriteria, roleStatusSearchCriteria, saveEntityFiscalChain, getEntityFiscalFull } from '@shared/entity'
 import { upsertEntityTax, getEntityTax } from '@shared/entity-tax/entity-tax.repository'
 import { CarrierInput, CarrierListRow, CarrierFull } from './carriers.interface'
 import {
@@ -31,6 +31,9 @@ export const CARRIER_SEARCH_CRITERIA: readonly SearchCriterion[] = [
   ...roleStatusSearchCriteria('carriers', 'c'),
 ]
 
+/** Por que campos a lista ordena (SETES-APP#54) — os do papel, comuns à cadeia. */
+export const CARRIER_LIST_SORTING: ListSorting = entityRoleListSorting('carriers', 'c')
+
 /**
  * Lista PAGINADA (shared/list): página + COUNT com a MESMA cláusula WHERE
  * (D2 da paginação). Desempate por c.id (D8) mantém o OFFSET estável.
@@ -53,7 +56,7 @@ export async function listCarriers(
             e.name_company AS nameCompany,
             c.active
      ${where}
-     ORDER BY e.nick_trade, c.id
+     ORDER BY ${orderBySql(CARRIER_LIST_SORTING, query.sort)}
      LIMIT ? OFFSET ?`,
     [...params, query.pageSize, query.offset]
   )

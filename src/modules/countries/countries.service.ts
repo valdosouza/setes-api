@@ -4,10 +4,10 @@ import { CountryRow } from './countries.interface'
 import {
   listCountries, getCountry, countryIdExists,
   insertCountry, updateCountry, deleteCountry,
-  COUNTRY_SEARCH_CRITERIA,
+  COUNTRY_SEARCH_CRITERIA, COUNTRY_LIST_SORTING,
 } from './countries.repository'
 
-export { COUNTRY_SEARCH_CRITERIA }
+export { COUNTRY_SEARCH_CRITERIA, COUNTRY_LIST_SORTING }
 
 /** Critérios da pesquisa avançada servidos ao app (D-BA2) — sem expressão SQL. */
 export async function fetchCountrySearchCriteria(): Promise<PublicSearchCriterion[]> {

@@ -1,5 +1,5 @@
 import pool from '@shared/db/connection'
-import { ListQuery, PagedRows, SearchCriterion, escapeLike } from '@shared/list'
+import { ListQuery, ListSorting, PagedRows, SearchCriterion, escapeLike, orderBySql } from '@shared/list'
 import { CfopRow, CfopInput } from './cfop.interface'
 
 /**
@@ -32,6 +32,16 @@ export const CFOP_SEARCH_CRITERIA: readonly SearchCriterion[] = [
   { key: 'active', kind: 'bool', labelKey: 'search.cfop.active', expr: "COALESCE(c.active, 'N') = 'S'" },
 ]
 
+/** Por que campos a lista ordena (SETES-APP#54). */
+export const CFOP_LIST_SORTING: ListSorting = {
+  options: [
+    { key: 'code', labelKey: 'sort.cfop.code', expr: 'c.id', initialDirection: 'asc' },
+    { key: 'description', labelKey: 'sort.cfop.description', expr: 'c.description', initialDirection: 'asc' },
+  ],
+  defaultOrder: 'c.id',
+  tieBreak:     'c.id',
+}
+
 /**
  * Lista PAGINADA (shared/list): página + COUNT com a MESMA cláusula WHERE
  * (D2). Ordenação já é pelo id (código fiscal) — sem desempate extra (D8).
@@ -48,7 +58,7 @@ export async function listCfop(query: ListQuery): Promise<PagedRows<CfopRow>> {
     `SELECT c.id, c.description, c.concise, c.register, c.way,
             c.jurisdiction, CAST(c.note AS CHAR) AS note, c.active
      ${where}
-     ORDER BY c.id
+     ORDER BY ${orderBySql(CFOP_LIST_SORTING, query.sort)}
      LIMIT ? OFFSET ?`,
     [...params, query.pageSize, query.offset]
   )

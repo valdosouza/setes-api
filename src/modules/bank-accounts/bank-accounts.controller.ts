@@ -7,7 +7,7 @@ import { bankAccountDto } from './bank-accounts.dto'
 import {
   BankAccountScope, fetchBankAccounts, fetchBankAccount, createBankAccount,
   editBankAccount, removeBankAccount, fetchBanksLookup,
-  BANK_ACCOUNT_SEARCH_CRITERIA, fetchBankAccountSearchCriteria,
+  BANK_ACCOUNT_SEARCH_CRITERIA, BANK_ACCOUNT_LIST_SORTING, fetchBankAccountSearchCriteria,
 } from './bank-accounts.service'
 
 /** Escopo SEMPRE do JWT (cadastro por institution). */
@@ -18,7 +18,7 @@ function scopeOf(req: Request): BankAccountScope {
 
 export async function list(req: Request, res: Response): Promise<void> {
   try {
-    const query = await parseListQuery(req, 'bank-accounts', BANK_ACCOUNT_SEARCH_CRITERIA)
+    const query = await parseListQuery(req, 'bank-accounts', BANK_ACCOUNT_SEARCH_CRITERIA, BANK_ACCOUNT_LIST_SORTING)
     res.json(pagedEnvelope(query, await fetchBankAccounts(query, scopeOf(req))))
   } catch (err) {
     handleError(res, err, 'bank-accounts GET')

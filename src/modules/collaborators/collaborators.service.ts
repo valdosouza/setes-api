@@ -6,7 +6,7 @@ import {
 import {
   listCollaborators, getCollaborator, collaboratorExists,
   insertCollaboratorCascade, updateCollaboratorCascade, deleteCollaborator,
-  COLLABORATOR_SEARCH_CRITERIA,
+  COLLABORATOR_SEARCH_CRITERIA, COLLABORATOR_LIST_SORTING,
 } from './collaborators.repository'
 
 /**
@@ -33,7 +33,7 @@ function dupEntryTo409(err: any): never {
   throw err
 }
 
-export { COLLABORATOR_SEARCH_CRITERIA }
+export { COLLABORATOR_SEARCH_CRITERIA, COLLABORATOR_LIST_SORTING }
 
 /** Critérios da pesquisa avançada servidos ao app (D-BA2) — sem expressão SQL. */
 export async function fetchCollaboratorSearchCriteria(): Promise<PublicSearchCriterion[]> {

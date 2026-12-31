@@ -33,8 +33,12 @@ const router = Router()
  *         name: criteria
  *         schema: { type: string }
  *         description: 'Pesquisa avançada (D-BA1) — JSON { chave: valor } com as chaves de GET /search-criteria; texto = contém, faixa = { from, to }, lookup = id, options = [valores], bool = true|false. Soma em E com filter. Desconhecida/malformada = 400 SEARCH_CRITERIA_INVALID; valor inválido = 422 SEARCH_CRITERION_INVALID com fields[]'
+ *       - in: query
+ *         name: sort
+ *         schema: { type: string }
+ *         description: 'Ordem da lista — <chave>:asc|desc, com uma chave de sortOptions (paymentType, bankAccount, feeRate, paymentTerm, expirationDate). Vazio vai para o fim. Ausente ou inválida = ordem padrão, sem erro. A resposta traz sort (a aplicada; null = padrão) e sortOptions [{ key, labelKey, initialDirection }]'
  *     responses:
- *       200: { description: 'Envelope paginado { ok, data, page, pageSize, total } — data lista { id (= paymentTypeId), paymentTypeId, paymentTypeDescription, paymentTypeKind, bankAccountId (0 = caixa), bankAccountLabel, feeRate, paymentTerm, expirationDate }' }
+ *       200: { description: 'Envelope paginado { ok, data, page, pageSize, total, sort, sortOptions } — data lista { id (= paymentTypeId), paymentTypeId, paymentTypeDescription, paymentTypeKind, bankAccountId (0 = caixa), bankAccountLabel, feeRate, paymentTerm, expirationDate }' }
  *       401: { description: Não autenticado }
  *       500: { description: Erro interno }
  *   post:

@@ -6,7 +6,7 @@ import {
 import {
   listSalesmen, getSalesman, salesmanExists, listCollaboratorLookup,
   insertSalesman, updateSalesman, deleteSalesman,
-  SALESMAN_SEARCH_CRITERIA,
+  SALESMAN_SEARCH_CRITERIA, SALESMAN_LIST_SORTING,
 } from './salesmen.repository'
 
 /**
@@ -31,7 +31,7 @@ function dupEntryTo409(err: any): never {
   throw err
 }
 
-export { SALESMAN_SEARCH_CRITERIA }
+export { SALESMAN_SEARCH_CRITERIA, SALESMAN_LIST_SORTING }
 
 /** Critérios da pesquisa avançada servidos ao app (D-BA2) — sem expressão SQL. */
 export async function fetchSalesmanSearchCriteria(): Promise<PublicSearchCriterion[]> {

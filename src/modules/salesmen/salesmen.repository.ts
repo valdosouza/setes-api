@@ -1,7 +1,7 @@
 import pool from '@shared/db/connection'
 import { HttpError } from '@shared/errors/http-error'
-import { ListQuery, PagedRows, SearchCriterion, escapeLike } from '@shared/list'
-import { entityRoleSearchCriteria, roleStatusSearchCriteria } from '@shared/entity'
+import { ListQuery, ListSorting, PagedRows, SearchCriterion, escapeLike, orderBySql } from '@shared/list'
+import { entityRoleListSorting, entityRoleSearchCriteria, roleStatusSearchCriteria } from '@shared/entity'
 import {
   SalesmanInput, SalesmanListRow, SalesmanFull, CollaboratorLookupRow,
 } from './salesmen.interface'
@@ -28,6 +28,9 @@ export const SALESMAN_SEARCH_CRITERIA: readonly SearchCriterion[] = [
   ...roleStatusSearchCriteria('salesmen', 's'),
 ]
 
+/** Por que campos a lista ordena (SETES-APP#54) — os do papel, comuns à cadeia. */
+export const SALESMAN_LIST_SORTING: ListSorting = entityRoleListSorting('salesmen', 's')
+
 /**
  * Lista PAGINADA (shared/list): página + COUNT com a MESMA cláusula WHERE.
  * Desempate por s.id mantém o OFFSET estável.
@@ -50,7 +53,7 @@ export async function listSalesmen(
             e.name_company AS nameCompany,
             s.active
      ${where}
-     ORDER BY e.nick_trade, s.id
+     ORDER BY ${orderBySql(SALESMAN_LIST_SORTING, query.sort)}
      LIMIT ? OFFSET ?`,
     [...params, query.pageSize, query.offset]
   )

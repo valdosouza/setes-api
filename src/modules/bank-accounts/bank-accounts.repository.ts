@@ -1,7 +1,7 @@
 import pool from '@shared/db/connection'
 import { HttpError } from '@shared/errors/http-error'
 import { assertSchemaName } from '@shared/field-config'
-import { ListQuery, PagedRows, SearchCriterion, escapeLike } from '@shared/list'
+import { ListQuery, ListSorting, PagedRows, SearchCriterion, escapeLike, orderBySql } from '@shared/list'
 import {
   BankAccountListRow, BankAccountFull, BankAccountInput, BankLookupRow,
 } from './bank-accounts.interface'
@@ -35,6 +35,21 @@ export const BANK_ACCOUNT_SEARCH_CRITERIA: readonly SearchCriterion[] = [
   { key: 'limitValue', kind: 'money', labelKey: 'search.bank-accounts.limitValue', expr: 'a.limit_value' },
 ]
 
+/** Por que campos a lista ordena (SETES-APP#54). Agência e conta são texto de tamanho variável: o LPAD (até o tamanho da coluna) ordena como número. */
+export const BANK_ACCOUNT_LIST_SORTING: ListSorting = {
+  options: [
+    { key: 'bankNumber', labelKey: 'sort.bank-accounts.bankNumber', expr: 'b.number', initialDirection: 'asc' },
+    { key: 'bankDescription', labelKey: 'sort.bank-accounts.bankDescription',
+      expr: 'b.description', initialDirection: 'asc' },
+    { key: 'agency', labelKey: 'sort.bank-accounts.agency',
+      expr: "LPAD(NULLIF(a.agency, ''), 8, '0')", initialDirection: 'asc' },
+    { key: 'number', labelKey: 'sort.bank-accounts.number',
+      expr: "LPAD(NULLIF(a.number, ''), 10, '0')", initialDirection: 'asc' },
+  ],
+  defaultOrder: 'b.description, a.agency, a.number',
+  tieBreak:     'a.id',
+}
+
 /**
  * Lista PAGINADA (shared/list): página + COUNT com a MESMA cláusula WHERE
  * (D2). Desempate por a.id (D8) mantém o OFFSET estável.
@@ -55,7 +70,7 @@ export async function listBankAccounts(
   const [rows] = await pool.query<any[]>(
     `SELECT ${LIST_FIELDS}
      ${where}
-     ORDER BY b.description, a.agency, a.number, a.id
+     ORDER BY ${orderBySql(BANK_ACCOUNT_LIST_SORTING, query.sort)}
      LIMIT ? OFFSET ?`,
     [...params, query.pageSize, query.offset]
   )

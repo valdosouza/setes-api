@@ -11,7 +11,7 @@ import {
   invalidateInterfaceConfig, validateConfigContent, listCatalogConfigs,
 } from '@shared/interface-config'
 import {
-  InterfaceVitrineRow, listVitrine, interfaceExists, vitrineSearchCriteria,
+  InterfaceVitrineRow, listVitrine, interfaceExists, vitrineListSorting, vitrineSearchCriteria,
 } from '@shared/interface-vitrine'
 import { ConfigValueInput } from './interface-configs.interface'
 import {
@@ -31,6 +31,9 @@ import {
 
 /** Lista branca da vitrine deste painel (peça @shared/interface-vitrine — D-BA20). */
 export const INTERFACE_CONFIG_SEARCH_CRITERIA = vitrineSearchCriteria('interface-configs')
+
+/** Por que campos o painel ordena (SETES-APP#54). */
+export const INTERFACE_CONFIG_LIST_SORTING = vitrineListSorting('interface-configs')
 
 /** Critérios da pesquisa avançada servidos ao app (D-BA2) — sem expressão SQL. */
 export async function fetchVitrineSearchCriteria(): Promise<PublicSearchCriterion[]> {

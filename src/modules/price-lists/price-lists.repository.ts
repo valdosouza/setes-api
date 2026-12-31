@@ -1,7 +1,7 @@
 import pool from '@shared/db/connection'
 import { lockInstitutionCounters } from '@shared/db/counters'
 import { assertSchemaName } from '@shared/field-config'
-import { ListQuery, PagedRows, SearchCriterion, escapeLike } from '@shared/list'
+import { ListQuery, ListSorting, PagedRows, SearchCriterion, escapeLike, orderBySql } from '@shared/list'
 import { PriceListRow, PriceListInput } from './price-lists.interface'
 
 /**
@@ -25,6 +25,17 @@ export const PRICE_LIST_SEARCH_CRITERIA: readonly SearchCriterion[] = [
   { key: 'published', kind: 'bool', labelKey: 'search.price-lists.published', expr: "COALESCE(l.published, 'S')", boolValues: ['S', 'N'] },
 ]
 
+/** Por que campos a lista ordena (SETES-APP#54). */
+export const PRICE_LIST_LIST_SORTING: ListSorting = {
+  options: [
+    { key: 'code', labelKey: 'sort.price-lists.code', expr: 'l.id', initialDirection: 'asc' },
+    { key: 'description', labelKey: 'sort.price-lists.description', expr: 'l.description', initialDirection: 'asc' },
+    { key: 'validity', labelKey: 'sort.price-lists.validity', expr: 'l.validity', initialDirection: 'desc' },
+  ],
+  defaultOrder: 'l.description',
+  tieBreak:     'l.id',
+}
+
 /** Lista PAGINADA (shared/list): página + COUNT com a MESMA where. */
 export async function listPriceLists(
   query: ListQuery, schemaName: string, institutionId: number
@@ -41,7 +52,7 @@ export async function listPriceLists(
   const [rows] = await pool.query<any[]>(
     `SELECT ${LIST_FIELDS}
      ${where}
-     ORDER BY l.description, l.id
+     ORDER BY ${orderBySql(PRICE_LIST_LIST_SORTING, query.sort)}
      LIMIT ? OFFSET ?`,
     [...params, query.pageSize, query.offset]
   )

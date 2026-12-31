@@ -13,7 +13,7 @@ import {
   updateServiceTaxRule, updateServiceFiscalClassification,
   listCategoriesLookup, listFinancialPlansLookup, listPriceListsLookup,
   listServiceTaxRulesLookup,
-  SERVICE_SEARCH_CRITERIA,
+  SERVICE_SEARCH_CRITERIA, SERVICE_LIST_SORTING,
 } from './services.repository'
 
 /**
@@ -30,7 +30,7 @@ export interface ServiceScope {
   userId?:       number
 }
 
-export { SERVICE_SEARCH_CRITERIA }
+export { SERVICE_SEARCH_CRITERIA, SERVICE_LIST_SORTING }
 
 /** Critérios da pesquisa avançada servidos ao app (D-BA2) — sem expressão SQL. */
 export async function fetchServiceSearchCriteria(): Promise<PublicSearchCriterion[]> {

@@ -1,5 +1,5 @@
 import pool from '@shared/db/connection'
-import { ListQuery, PagedRows, SearchCriterion, escapeLike } from '@shared/list'
+import { ListQuery, ListSorting, PagedRows, SearchCriterion, escapeLike, orderBySql } from '@shared/list'
 import { StateRow, StateInput, LookupRow } from './states.interface'
 
 // O JOIN em tb_country é relação de BANCO (countryName para exibição no
@@ -17,6 +17,18 @@ export const STATE_SEARCH_CRITERIA: readonly SearchCriterion[] = [
   { key: 'country', kind: 'lookup', labelKey: 'search.states.country', expr: 's.tb_country_id', lookup: '/api/states/countries-lookup' },
   { key: 'aliquota', kind: 'number', labelKey: 'search.states.aliquota', expr: 's.aliquota' },
 ]
+
+/** Por que campos a lista ordena (SETES-APP#54). */
+export const STATE_LIST_SORTING: ListSorting = {
+  options: [
+    { key: 'code', labelKey: 'sort.states.code', expr: 's.id', initialDirection: 'asc' },
+    { key: 'name', labelKey: 'sort.states.name', expr: 's.name', initialDirection: 'asc' },
+    { key: 'abbreviation', labelKey: 'sort.states.abbreviation', expr: 's.abbreviation', initialDirection: 'asc' },
+    { key: 'countryName', labelKey: 'sort.states.countryName', expr: 'c.name', initialDirection: 'asc' },
+  ],
+  defaultOrder: 's.name',
+  tieBreak:     's.id',
+}
 
 /**
  * Lista PAGINADA (shared/list): página + COUNT com a MESMA cláusula WHERE
@@ -43,7 +55,7 @@ export async function listStates(
             s.aliquota,
             c.name          AS countryName
      ${where}
-     ORDER BY s.name, s.id
+     ORDER BY ${orderBySql(STATE_LIST_SORTING, query.sort)}
      LIMIT ? OFFSET ?`,
     [...params, query.pageSize, query.offset]
   )

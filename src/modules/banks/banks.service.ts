@@ -5,10 +5,10 @@ import { BankRow } from './banks.interface'
 import {
   listBanks, getBank, bankNumberExists, getBankByNumber,
   insertBank, updateBank, deleteBank, listBankUsage, reviveBank,
-  BANK_SEARCH_CRITERIA,
+  BANK_SEARCH_CRITERIA, BANK_LIST_SORTING,
 } from './banks.repository'
 
-export { BANK_SEARCH_CRITERIA }
+export { BANK_SEARCH_CRITERIA, BANK_LIST_SORTING }
 
 /** Critérios da pesquisa avançada servidos ao app (D-BA2) — sem expressão SQL. */
 export async function fetchBankSearchCriteria(): Promise<PublicSearchCriterion[]> {

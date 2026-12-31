@@ -15,10 +15,10 @@ import {
   insertInstitutionCascade, updateInstitutionCascade, getInstitutionActivation,
   deleteInstitution, insertDefaultFlags, institutionHasAdmin,
   getSyncApiKey, insertSyncApiKey, switchSyncApiKeyTx, getInstitutionFact,
-  INSTITUTION_SEARCH_CRITERIA,
+  INSTITUTION_SEARCH_CRITERIA, INSTITUTION_LIST_SORTING,
 } from './institutions.repository'
 
-export { INSTITUTION_SEARCH_CRITERIA }
+export { INSTITUTION_SEARCH_CRITERIA, INSTITUTION_LIST_SORTING }
 
 /** Critérios da pesquisa avançada servidos ao app (D-BA2) — sem expressão SQL. */
 export async function fetchInstitutionSearchCriteria(): Promise<PublicSearchCriterion[]> {

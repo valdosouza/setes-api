@@ -14,7 +14,7 @@ import {
   getTradeUnits, saveTradeUnits, getLinks,
   listCategoriesLookup, listFinancialPlansLookup, listPriceListsLookup,
   listBrandsLookup, listMeasuresLookup, listPackagesLookup,
-  MERCHANDISE_SEARCH_CRITERIA,
+  MERCHANDISE_SEARCH_CRITERIA, MERCHANDISE_LIST_SORTING,
 } from './merchandise.repository'
 
 /**
@@ -30,7 +30,7 @@ export interface MerchandiseScope {
 
 const RETRIES = 3
 
-export { MERCHANDISE_SEARCH_CRITERIA }
+export { MERCHANDISE_SEARCH_CRITERIA, MERCHANDISE_LIST_SORTING }
 
 export async function fetchMerchandiseSearchCriteria(): Promise<PublicSearchCriterion[]> {
   return publicCriteria(MERCHANDISE_SEARCH_CRITERIA)

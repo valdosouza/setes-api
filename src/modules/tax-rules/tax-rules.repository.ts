@@ -1,6 +1,6 @@
 import pool from '@shared/db/connection'
 import { HttpError } from '@shared/errors/http-error'
-import { ListQuery, PagedRows, SearchCriterion, escapeLike } from '@shared/list'
+import { ListQuery, ListSorting, PagedRows, SearchCriterion, escapeLike, orderBySql } from '@shared/list'
 import { TAX_RULE_ORIGINS, TAX_RULE_PURPOSES } from './tax-rules.dto'
 import { assertSchema } from '@shared/db/schema'
 import { merchandiseKindSql } from '@shared/product-kind'
@@ -63,6 +63,18 @@ export const TAX_RULE_SEARCH_CRITERIA: readonly SearchCriterion[] = [
   { key: 'hasIbscbs', kind: 'bool', labelKey: 'search.tax-rules.hasIbscbs', expr: 'ibscbs.id IS NOT NULL' },
 ]
 
+/** Por que campos a lista ordena (SETES-APP#54). */
+export const TAX_RULE_LIST_SORTING: ListSorting = {
+  options: [
+    { key: 'code', labelKey: 'sort.tax-rules.code', expr: 'r.id', initialDirection: 'asc' },
+    { key: 'ncm', labelKey: 'sort.tax-rules.ncm', expr: 'r.ncm', initialDirection: 'asc' },
+    { key: 'productName', labelKey: 'sort.tax-rules.productName', expr: 'p.description', initialDirection: 'asc' },
+    { key: 'stateName', labelKey: 'sort.tax-rules.stateName', expr: 'st.name', initialDirection: 'asc' },
+  ],
+  defaultOrder: 'r.ncm DESC',
+  tieBreak:     'r.id',
+}
+
 export async function listTaxRules(
   schemaName: string, institutionId: number, query: ListQuery
 ): Promise<PagedRows<TaxRuleListRow>> {
@@ -104,7 +116,7 @@ export async function listTaxRules(
             (ii.id IS NOT NULL)     AS hasIi,
             (ibscbs.id IS NOT NULL) AS hasIbscbs
      ${where}
-     ORDER BY r.ncm DESC, r.id
+     ORDER BY ${orderBySql(TAX_RULE_LIST_SORTING, query.sort)}
      LIMIT ? OFFSET ?`,
     [...params, query.pageSize, query.offset]
   )

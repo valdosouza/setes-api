@@ -6,7 +6,7 @@ import { ModuleBodyDto } from './modules.dto'
 import {
   listModules, getModule, listEligibleInterfaces, findIneligibleInterfaceIds,
   insertModuleCascade, updateModuleCascade, deleteModuleCascade,
-  MODULE_SEARCH_CRITERIA,
+  MODULE_SEARCH_CRITERIA, MODULE_LIST_SORTING,
 } from './modules.repository'
 
 /**
@@ -23,7 +23,7 @@ import { escapesLicense } from '@shared/auth/require-privilege'
 import type { InstitutionPayload } from '@shared/types/express'
 
 
-export { MODULE_SEARCH_CRITERIA }
+export { MODULE_SEARCH_CRITERIA, MODULE_LIST_SORTING }
 
 /** Critérios da pesquisa avançada servidos ao app (D-BA2) — sem expressão SQL. */
 export async function fetchModuleSearchCriteria(): Promise<PublicSearchCriterion[]> {

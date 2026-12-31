@@ -5,7 +5,7 @@ import {
   getResolvedFields, invalidateFieldConfig, findInterfaceIdByKey, ResolvedField,
 } from '@shared/field-config'
 import {
-  InterfaceVitrineRow, listVitrine, interfaceExists, vitrineSearchCriteria,
+  InterfaceVitrineRow, listVitrine, interfaceExists, vitrineListSorting, vitrineSearchCriteria,
 } from '@shared/interface-vitrine'
 import { assertCanConfigure, canConfigure } from '@shared/auth/configure-privilege'
 import { interfaceAcquiredFor } from '@shared/auth/require-privilege'
@@ -24,6 +24,9 @@ import { getCatalogFieldRequired, upsertFieldConfig } from './interface-fields.r
 
 /** Lista branca da vitrine deste painel (peça @shared/interface-vitrine — D-BA20). */
 export const INTERFACE_FIELD_SEARCH_CRITERIA = vitrineSearchCriteria('interface-fields')
+
+/** Por que campos o painel ordena (SETES-APP#54). */
+export const INTERFACE_FIELD_LIST_SORTING = vitrineListSorting('interface-fields')
 
 /** Critérios da pesquisa avançada servidos ao app (D-BA2) — sem expressão SQL. */
 export async function fetchVitrineSearchCriteria(): Promise<PublicSearchCriterion[]> {

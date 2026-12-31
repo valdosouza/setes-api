@@ -4,7 +4,7 @@ import { ServiceListRow, ServiceListInput } from './service-list.interface'
 import {
   listServiceList, getServiceListItem, serviceListCodeExists,
   insertServiceListItem, updateServiceListItem, deleteServiceListItem,
-  SERVICE_LIST_SEARCH_CRITERIA,
+  SERVICE_LIST_SEARCH_CRITERIA, SERVICE_LIST_LIST_SORTING,
 } from './service-list.repository'
 
 /**
@@ -13,7 +13,7 @@ import {
  * deleted='S'; imutável na edição.
  */
 
-export { SERVICE_LIST_SEARCH_CRITERIA }
+export { SERVICE_LIST_SEARCH_CRITERIA, SERVICE_LIST_LIST_SORTING }
 
 /** Critérios da pesquisa avançada servidos ao app (D-BA2) — sem expressão SQL. */
 export async function fetchServiceListSearchCriteria(): Promise<PublicSearchCriterion[]> {

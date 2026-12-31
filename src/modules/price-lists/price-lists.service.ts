@@ -4,7 +4,7 @@ import { PriceListRow, PriceListInput } from './price-lists.interface'
 import {
   listPriceLists, getPriceList, insertPriceList, updatePriceList,
   softDeletePriceList,
-  PRICE_LIST_SEARCH_CRITERIA,
+  PRICE_LIST_SEARCH_CRITERIA, PRICE_LIST_LIST_SORTING,
 } from './price-lists.repository'
 
 /**
@@ -18,7 +18,7 @@ export interface PriceListScope {
   institutionId: number
 }
 
-export { PRICE_LIST_SEARCH_CRITERIA }
+export { PRICE_LIST_SEARCH_CRITERIA, PRICE_LIST_LIST_SORTING }
 
 /** Critérios da pesquisa avançada servidos ao app (D-BA2) — sem expressão SQL. */
 export async function fetchPriceListSearchCriteria(): Promise<PublicSearchCriterion[]> {

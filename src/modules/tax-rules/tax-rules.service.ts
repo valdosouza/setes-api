@@ -10,7 +10,7 @@ import {
   listTaxRules, getTaxRule, insertTaxRuleCascade, updateTaxRuleCascade,
   deleteTaxRuleCascade, listCatalogs,
   getEmitterStateId, getStateAbbreviation, listCfopOptions,
-  TAX_RULE_SEARCH_CRITERIA, listProductsLookup, listStatesLookup,
+  TAX_RULE_SEARCH_CRITERIA, TAX_RULE_LIST_SORTING, listProductsLookup, listStatesLookup,
 } from './tax-rules.repository'
 import { TaxRuleListRow, TaxRuleDetail, TaxRuleCatalogs, LookupRow } from './tax-rules.interface'
 import { TaxRuleBodyDto } from './tax-rules.dto'
@@ -73,7 +73,7 @@ async function assertCatalogCodes(
   }
 }
 
-export { TAX_RULE_SEARCH_CRITERIA }
+export { TAX_RULE_SEARCH_CRITERIA, TAX_RULE_LIST_SORTING }
 
 /** Critérios da pesquisa avançada servidos ao app (D-BA2) — sem expressão SQL. */
 export async function fetchTaxRuleSearchCriteria(): Promise<PublicSearchCriterion[]> {

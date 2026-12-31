@@ -5,7 +5,7 @@ import { providerCreateDto, providerUpdateDto } from './providers.dto'
 import {
   ProviderScope, fetchProviders, fetchProvider,
   createProvider, editProvider, removeProvider,
-  PROVIDER_SEARCH_CRITERIA, fetchProviderSearchCriteria,
+  PROVIDER_SEARCH_CRITERIA, PROVIDER_LIST_SORTING, fetchProviderSearchCriteria,
 } from './providers.service'
 
 /** Escopo SEMPRE do JWT (o papel é por institution). */
@@ -16,7 +16,7 @@ function scopeOf(req: Request): ProviderScope {
 
 export async function list(req: Request, res: Response): Promise<void> {
   try {
-    const query = await parseListQuery(req, 'providers', PROVIDER_SEARCH_CRITERIA)
+    const query = await parseListQuery(req, 'providers', PROVIDER_SEARCH_CRITERIA, PROVIDER_LIST_SORTING)
     res.json(pagedEnvelope(query, await fetchProviders(query, scopeOf(req))))
   } catch (err) {
     handleError(res, err, 'providers GET')

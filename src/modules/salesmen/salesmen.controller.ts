@@ -5,7 +5,7 @@ import { salesmanCreateDto, salesmanUpdateDto } from './salesmen.dto'
 import {
   SalesmanScope, fetchSalesmen, fetchSalesman, fetchCollaboratorLookup,
   createSalesman, editSalesman, removeSalesman,
-  SALESMAN_SEARCH_CRITERIA, fetchSalesmanSearchCriteria,
+  SALESMAN_SEARCH_CRITERIA, SALESMAN_LIST_SORTING, fetchSalesmanSearchCriteria,
 } from './salesmen.service'
 
 /** Escopo SEMPRE do JWT (o papel é por institution). */
@@ -16,7 +16,7 @@ function scopeOf(req: Request): SalesmanScope {
 
 export async function list(req: Request, res: Response): Promise<void> {
   try {
-    const query = await parseListQuery(req, 'salesmen', SALESMAN_SEARCH_CRITERIA)
+    const query = await parseListQuery(req, 'salesmen', SALESMAN_SEARCH_CRITERIA, SALESMAN_LIST_SORTING)
     res.json(pagedEnvelope(query, await fetchSalesmen(query, scopeOf(req))))
   } catch (err) {
     handleError(res, err, 'salesmen GET')

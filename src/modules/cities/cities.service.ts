@@ -4,10 +4,10 @@ import { CityRow, CityInput, CityCreateInput, LookupRow } from './cities.interfa
 import {
   listCities, getCity, cityIdExists,
   insertCity, updateCity, deleteCity,
-  CITY_SEARCH_CRITERIA, listStatesLookup,
+  CITY_SEARCH_CRITERIA, CITY_LIST_SORTING, listStatesLookup,
 } from './cities.repository'
 
-export { CITY_SEARCH_CRITERIA }
+export { CITY_SEARCH_CRITERIA, CITY_LIST_SORTING }
 
 /** Critérios da pesquisa avançada servidos ao app (D-BA2) — sem expressão SQL. */
 export async function fetchCitySearchCriteria(): Promise<PublicSearchCriterion[]> {

@@ -3,7 +3,7 @@ import pool from '@shared/db/connection'
 import { HttpError } from '@shared/errors/http-error'
 import { ErrorCodes } from '@shared/errors/error-codes'
 import { assertSchemaName } from '@shared/field-config'
-import { ListQuery, PagedRows, SearchCriterion, escapeLike } from '@shared/list'
+import { ListQuery, ListSorting, PagedRows, SearchCriterion, escapeLike, orderBySql } from '@shared/list'
 import { todayFor } from '@shared/time-zone'
 import { allocateProductId, assertIdentifierFree, identifierOrId, lockForIdentifierChange } from '@shared/product-id'
 import { assertPriceListsAlive, listProductPrices, syncProductPrices } from '@shared/price'
@@ -38,6 +38,20 @@ export const SERVICE_SEARCH_CRITERIA: readonly SearchCriterion[] = [
   { key: 'active', kind: 'bool', labelKey: 'search.services.active', expr: "COALESCE(p.active, 'S')", boolValues: ['S', 'N'] },
 ]
 
+/** Por que campos a lista ordena (SETES-APP#54). O identificador é texto de tamanho variável: o LPAD (até o tamanho da coluna) ordena como número. */
+export const SERVICE_LIST_SORTING: ListSorting = {
+  options: [
+    { key: 'code', labelKey: 'sort.services.code', expr: 'p.id', initialDirection: 'asc' },
+    { key: 'description', labelKey: 'sort.services.description', expr: 'p.description', initialDirection: 'asc' },
+    { key: 'identifier', labelKey: 'sort.services.identifier',
+      expr: "LPAD(NULLIF(p.identifier, ''), 50, '0')", initialDirection: 'asc' },
+    { key: 'categoryDescription', labelKey: 'sort.services.categoryDescription',
+      expr: 'c.description', initialDirection: 'asc' },
+  ],
+  defaultOrder: 'p.description',
+  tieBreak:     'p.id',
+}
+
 /** Lista PAGINADA (shared/list): página + COUNT com a MESMA where. */
 export async function listServices(
   query: ListQuery, schemaName: string, institutionId: number
@@ -59,7 +73,7 @@ export async function listServices(
             c.description    AS categoryDescription,
             COALESCE(p.active, 'S') AS active
      ${where}
-     ORDER BY p.description, p.id
+     ORDER BY ${orderBySql(SERVICE_LIST_SORTING, query.sort)}
      LIMIT ? OFFSET ?`,
     [...params, query.pageSize, query.offset]
   )

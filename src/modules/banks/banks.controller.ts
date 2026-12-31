@@ -6,7 +6,7 @@ import { assertClientRequired } from '@shared/field-config'
 import { bankCreateDto, bankUpdateDto } from './banks.dto'
 import {
   fetchBanks, fetchBank, createBank, editBank, removeBank,
-  BANK_SEARCH_CRITERIA, fetchBankSearchCriteria,
+  BANK_SEARCH_CRITERIA, BANK_LIST_SORTING, fetchBankSearchCriteria,
 } from './banks.service'
 
 /**
@@ -16,7 +16,7 @@ import {
 
 export async function list(req: Request, res: Response): Promise<void> {
   try {
-    const query = await parseListQuery(req, 'banks', BANK_SEARCH_CRITERIA)
+    const query = await parseListQuery(req, 'banks', BANK_SEARCH_CRITERIA, BANK_LIST_SORTING)
     res.json(pagedEnvelope(query, await fetchBanks(query)))
   } catch (err) {
     handleError(res, err, 'banks GET')

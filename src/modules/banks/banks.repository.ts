@@ -1,5 +1,5 @@
 import pool from '@shared/db/connection'
-import { ListQuery, PagedRows, SearchCriterion, escapeLike } from '@shared/list'
+import { ListQuery, ListSorting, PagedRows, SearchCriterion, escapeLike, orderBySql } from '@shared/list'
 import { assertSchemaName } from '@shared/field-config'
 import { BankRow } from './banks.interface'
 
@@ -12,6 +12,16 @@ export const BANK_SEARCH_CRITERIA: readonly SearchCriterion[] = [
   { key: 'description', kind: 'text', labelKey: 'search.banks.description', expr: 'description' },
   { key: 'number', kind: 'text', labelKey: 'search.banks.number', expr: 'number' },
 ]
+
+/** Por que campos a lista ordena (SETES-APP#54). */
+export const BANK_LIST_SORTING: ListSorting = {
+  options: [
+    { key: 'number', labelKey: 'sort.banks.number', expr: 'number', initialDirection: 'asc' },
+    { key: 'description', labelKey: 'sort.banks.description', expr: 'description', initialDirection: 'asc' },
+  ],
+  defaultOrder: 'number',
+  tieBreak:     'id',
+}
 
 /**
  * Lista PAGINADA (shared/list): página + COUNT com a MESMA cláusula WHERE
@@ -28,7 +38,7 @@ export async function listBanks(query: ListQuery): Promise<PagedRows<BankRow>> {
   const [rows] = await pool.query<any[]>(
     `SELECT id, number, description
      ${where}
-     ORDER BY number, id
+     ORDER BY ${orderBySql(BANK_LIST_SORTING, query.sort)}
      LIMIT ? OFFSET ?`,
     [...params, query.pageSize, query.offset]
   )

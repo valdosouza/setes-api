@@ -9,7 +9,7 @@ import {
   fetchInstitutions, fetchInstitution, createInstitution,
   editInstitution, removeInstitution,
   fetchSyncApiKey, generateSyncApiKey, switchSyncApiKey,
-  INSTITUTION_SEARCH_CRITERIA, fetchInstitutionSearchCriteria,
+  INSTITUTION_SEARCH_CRITERIA, INSTITUTION_LIST_SORTING, fetchInstitutionSearchCriteria,
 } from './institutions.service'
 
 /**
@@ -49,7 +49,7 @@ export async function fiscalExists(req: Request, res: Response): Promise<void> {
 
 export async function list(req: Request, res: Response): Promise<void> {
   try {
-    const query = await parseListQuery(req, 'institutions', INSTITUTION_SEARCH_CRITERIA)
+    const query = await parseListQuery(req, 'institutions', INSTITUTION_SEARCH_CRITERIA, INSTITUTION_LIST_SORTING)
     res.json(pagedEnvelope(query, await fetchInstitutions(query)))
   } catch (err) {
     handleError(res, err, 'institutions GET')
