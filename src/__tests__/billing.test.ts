@@ -30,11 +30,14 @@ jest.mock('../shared/ibscbs-rate', () => ({
   __esModule: true,
   loadIbscbsAliqTable: jest.fn(async () => [...jest.requireActual('../shared/ibscbs-calculation').IBSCBS_LEGAL_ALIQS]),
 }))
-// IBS.E9.P5: a data de emissão é a do dono único; aqui o default é o real e o bloco do Simples a fixa em 2027
-jest.mock('../shared/invoice/emission-date', () => {
-  const actual = jest.requireActual('../shared/invoice/emission-date')
-  return { ...actual, invoiceEmissionDateFor: jest.fn(actual.invoiceEmissionDateFor) }
-})
+// IBS.E9.P5 e IBS.E9.P9: a data de emissão é a do dono único; aqui nenhum teste do faturamento usa a real (o resultado não pode
+// mudar com o relógio) — o `beforeEach` do arquivo a fixa em EMISSION_DATE (2026); os blocos IBS.E9.P5 (2027) e IBS.E9.P4 fixam a
+// deles. Só as sondas da cerca do relógio devolvem a função real ao dublê, de propósito: afirmam o que a cerca faz com a leitura,
+// nunca o valor da data
+jest.mock('../shared/invoice/emission-date', () => ({
+  ...jest.requireActual('../shared/invoice/emission-date'),
+  invoiceEmissionDateFor: jest.fn(),
+}))
 jest.mock('../shared/service-ibscbs-declaration', () => ({
   __esModule: true,
   declareServiceIbscbs: jest.fn().mockResolvedValue({ group: null, nbs: null, omitted: ['not-classified'] }),
@@ -137,6 +140,15 @@ const mockOrderReturn = jest.requireMock('../shared/order-return') as any
 const mockCommission = jest.requireMock('../shared/commission') as any
 const mockInputPrint = jest.requireMock('../modules/billing/billing.input-print') as any
 const mockContent = jest.requireMock('../modules/billing/billing.content') as any
+const mockEmissionDate = (jest.requireMock('../shared/invoice/emission-date') as any).invoiceEmissionDateFor as jest.Mock
+// o `todayFor` do setup global (src/test-setup/time-zone.mock.ts) lê o relógio de verdade — a cerca abaixo conta essas leituras
+const mockTodayFor = (jest.requireMock('@shared/time-zone') as any).todayFor as jest.Mock
+/**
+ * IBS.E9.P9: a data de emissão padrão dos testes. 2026: valem o IBS de 0,1% e a CBS de 0,9% da norma (RF-BC-11) e o Simples no DAS
+ * ainda não declara (RF-CAL-04); é a data dos vetores neutros IAD-001 a IAD-003. Os blocos IBS.E9.P5 (2027) e IBS.E9.P4 fixam a
+ * deles no `beforeEach` do bloco, e o caso que pede outra data a troca no próprio teste.
+ */
+const EMISSION_DATE = '2026-11-10'
 /** Um conteúdo que a NF-e aceita (destinatário PJ contribuinte e um item com unidade). */
 const goodContent = (over: { recipient?: any; items?: any[] } = {}) => ({
   recipient: {
@@ -150,11 +162,116 @@ const goodContent = (over: { recipient?: any; items?: any[] } = {}) => ({
 
 const inst = { institutionId: 1, userId: 7, role: 'admin', schemaName: 'setes_setes' }
 
+// IBS.E9.P9 — a cerca: nenhum teste deste arquivo usa a data de negócio que o `todayFor` lê do relógio. Com a data real, o arquivo
+// mudava de resultado na virada de 2026 para 2027 sem mudança de código (PM-70). A conta é própria (`clockReads`), e não a
+// `mock.calls` do dublê, que um `jest.clearAllMocks()` de teste ou de bloco apagaria antes da conferência (gate adversarial do
+// passo); só conta a chamada que cai na implementação do setup, a que lê o relógio — o teste que fixa o próprio `todayFor`
+// (`mockResolvedValueOnce`) não lê relógio nenhum. Limite conhecido: a cerca não vê leitura que não passe por este dublê
+// (`new Date()`, `todayIn`); a data que foi à nota por outro caminho cai nos testes que a afirmam igual a EMISSION_DATE.
+const clockTodayFor = mockTodayFor.getMockImplementation()!
+let clockReads = 0
+const countedTodayFor = (...args: unknown[]) => { clockReads += 1; return clockTodayFor(...args) }
+mockTodayFor.mockImplementation(countedTodayFor)   // desde a carga do arquivo: a leitura num `beforeAll` de bloco também conta
+// A cerca só vale se o arquivo a aplica a TODO teste: cada `beforeEach` do arquivo arma um teste, a conferência chamada pelo
+// `afterEach` do arquivo conta um, e o `afterAll` cobra a conta — quem tirar o `afterEach`, ou o puser dentro de um bloco, derruba o
+// arquivo (gate adversarial do delta). O último teste do arquivo afirma o mesmo, com nome.
+let testsArmed = 0
+let testsChecked = 0
+/**
+ * Falha se o relógio foi lido desde a última conferência, e zera a conta: o teste acusado não derruba o seguinte.
+ * `fromHook`: é a conferência do `afterEach` do arquivo, a que o `afterAll` cobra (as sondas chamam sem ele).
+ */
+function assertNoClockRead(fromHook = false): void {
+  if (fromHook) testsChecked += 1
+  const reads = clockReads
+  clockReads = 0
+  if (reads > 0) {
+    throw new Error(`IBS.E9.P9: este teste leu a data de negócio do relógio (todayFor) ${reads} vez(es), contando o que um gancho leu `
+      + "antes dele — fixe a data no teste, com data literal (nunca tirada do relógio): a de emissão por "
+      + "mockEmissionDate.mockResolvedValue('AAAA-MM-DD'), outra data de negócio por mockTodayFor.mockResolvedValueOnce('AAAA-MM-DD')")
+  }
+}
+
 beforeEach(() => {
+  testsArmed += 1
   jest.clearAllMocks()
+  // IBS.E9.P9: todo teste começa com a data de emissão fixa (os blocos IBS.E9.P5 e IBS.E9.P4 fixam a deles no `beforeEach` do bloco)
+  mockEmissionDate.mockReset()
+  mockEmissionDate.mockResolvedValue(EMISSION_DATE)
+  // ... e com o `todayFor` contado pela cerca, sem resposta fixa que um teste anterior tenha deixado na fila
+  mockTodayFor.mockReset()
+  mockTodayFor.mockImplementation(countedTodayFor)
   // Q-A8: o validate termina lendo tb_order_billing — default "tem condições"
   // (as sequências antigas não precisam saber; o teste da issue sobrescreve)
   mockQuery.mockResolvedValue([[{ 1: 1 }]])
+})
+
+afterEach(() => assertNoClockRead(true))
+
+afterAll(() => {
+  // conta a mais não é falta: um `beforeAll` de bloco que lança pula o `beforeEach` do arquivo e ainda passa pelo `afterEach`
+  if (testsChecked < testsArmed) {
+    throw new Error(`IBS.E9.P9: a cerca do relógio conferiu ${testsChecked} de ${testsArmed} testes deste arquivo — a linha `
+      + '`afterEach(() => assertNoClockRead(true))` tem de existir assim (com o `true`) e no nível do arquivo, fora de qualquer describe')
+  }
+})
+
+// As sondas da cerca (gate adversarial do IBS.E9.P9). Chamam a conferência dentro do teste: ela zera a conta, e por isso o
+// `afterEach` do arquivo não reprova a própria sonda.
+describe('IBS.E9.P9 — a cerca do relógio', () => {
+  const realEmissionDate = jest.requireActual('../shared/invoice/emission-date').invoiceEmissionDateFor
+  const ACCUSES_ONE_READ = /^IBS\.E9\.P9: este teste leu a data de negócio do relógio \(todayFor\) 1 vez\(es\)/
+
+  // primeiro teste do arquivo, de propósito: este `beforeAll` roda antes de qualquer `beforeEach`, e só a contagem instalada na
+  // carga do arquivo vê a leitura dele
+  describe('leitura num beforeAll', () => {
+    beforeAll(async () => { await mockTodayFor('setes_setes', 1) })
+
+    it('[FIXED MEDIUM] a leitura feita antes do primeiro teste do bloco é acusada nele', () => {
+      expect(assertNoClockRead).toThrow(ACCUSES_ONE_READ)
+    })
+  })
+
+  it('[RESISTED] a função real de volta ao dublê da data: a cerca acusa a leitura do relógio', async () => {
+    mockEmissionDate.mockImplementation(realEmissionDate)
+    await expect(mockEmissionDate('setes_setes', 1)).resolves.toMatch(/^\d{4}-\d{2}-\d{2}$/)   // a data real, pelo `todayFor`
+    expect(assertNoClockRead).toThrow(ACCUSES_ONE_READ)
+    expect(assertNoClockRead).not.toThrow()   // a conferência zerou a conta
+  })
+
+  it('[FIXED MEDIUM] limpar os dublês depois da leitura não a esconde da cerca', async () => {
+    mockEmissionDate.mockImplementation(realEmissionDate)
+    await mockEmissionDate('setes_setes', 1)
+    jest.clearAllMocks()
+    expect(mockTodayFor).not.toHaveBeenCalled()   // a conta do dublê foi apagada...
+    expect(assertNoClockRead).toThrow(ACCUSES_ONE_READ)   // ... a da cerca, não
+  })
+
+  it('[FIXED LOW] o `todayFor` fixado pelo teste não é leitura do relógio', async () => {
+    mockTodayFor.mockResolvedValueOnce('2025-03-04')
+    mockEmissionDate.mockImplementation(realEmissionDate)
+    await expect(mockEmissionDate('setes_setes', 1)).resolves.toBe('2025-03-04')
+    expect(assertNoClockRead).not.toThrow()
+  })
+
+  // par em ordem (a do arquivo): o primeiro deixa a sobra, o segundo prova que o `beforeEach` do arquivo a descartou e rearmou a
+  // contagem. Sozinho (`-t`) ou em ordem invertida, o segundo passa sem provar o rearme.
+  describe('a resposta fixa que sobra de um teste não chega ao seguinte', () => {
+    const LEFTOVER = 'sobra do teste anterior'   // não é data, de propósito: o relógio nunca devolve este valor
+    // a sobra não sai deste bloco: em ordem invertida ela chegaria ao `beforeAll` do bloco seguinte, antes do `beforeEach` do arquivo
+    afterAll(() => { mockTodayFor.mockReset(); mockTodayFor.mockImplementation(countedTodayFor) })
+
+    it('(preparo) deixa na fila uma resposta fixa do `todayFor` que ninguém consome', () => {
+      mockTodayFor.mockResolvedValueOnce(LEFTOVER)
+      expect(mockTodayFor.getMockImplementation()).toBe(countedTodayFor)   // a contagem está armada
+    })
+
+    it('[FIXED LOW] o teste seguinte não recebe o que sobrou: lê o relógio e é acusado', async () => {
+      mockEmissionDate.mockImplementation(realEmissionDate)
+      await expect(mockEmissionDate('setes_setes', 1)).resolves.not.toBe(LEFTOVER)
+      expect(assertNoClockRead).toThrow(ACCUSES_ONE_READ)
+    })
+  })
 })
 
 // ---------------------------------------------------------------------
@@ -379,7 +496,7 @@ describe('validateOrder', () => {
     const report = await validateOrder(inst as any, { orderId: 10 })
     expect(report.issues).toEqual([{ scope: 'order', field: 'ibscbsAssessment', message: refusal.message }])
     // pergunta na data que o faturamento usaria (sem serviço: o dono único da data de emissão), sem trava
-    expect(assessment.previewIbscbsAssessmentRefusal).toHaveBeenCalledWith(expect.anything(), 'setes_setes', 1, expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/))
+    expect(assessment.previewIbscbsAssessmentRefusal).toHaveBeenCalledWith(expect.anything(), 'setes_setes', 1, EMISSION_DATE)
   })
 
   it('D-IB99: a prévia do serviço já trouxe a MESMA recusa → uma issue só (scope ibscbs), sem repetir', async () => {
@@ -877,7 +994,7 @@ describe('invoiceOrder', () => {
       items: [{ productId: expect.any(Number), field: 'item.1' }],
       competenceDate: inv.issueInvoice.mock.calls[0][4].dtEmission,
     })
-    expect(inv.issueInvoice.mock.calls[0][4].dtEmission).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+    expect(inv.issueInvoice.mock.calls[0][4].dtEmission).toBe(EMISSION_DATE)
     expect(inv.issueInvoice.mock.calls[0][4].service.ibscbs).toEqual({ group: null, nbs: null, omitted: ['not-classified'] })
     expect(result.ibscbs).toEqual({ declared: false, omitted: ['not-classified'] })
   })
@@ -1881,13 +1998,13 @@ describe('IBS.E9.P3 — classificação de IBS/CBS da mercadoria', () => {
     queueInvoice([itemRow({ id: 1 })], [{ icms, ibscbs: { classificationCode: '999999' } }])
     await expect(invoiceOrder(inst as any, { orderId: 10, useMvaOriginal: false })).rejects.toMatchObject({
       statusCode: 422, code: 'IBSCBS_CLASSIFICATION_NOT_FOUND',
-      fields: [{ field: 'item.1', message: expect.stringMatching(/cClassTrib 999999 .* não está vigente em \d{4}-\d{2}-\d{2}/) }],
+      fields: [{ field: 'item.1', message: expect.stringMatching(new RegExp(`cClassTrib 999999 .* não está vigente em ${EMISSION_DATE}$`)) }],
     })
     expect((pool as any).getConnection).not.toHaveBeenCalled()
     // conferido no modelo 55, na data de emissão (a mesma que o faturamento usa para a nota)
     const [, code, model, date] = mockFindClassificationAt.mock.calls[0]
     expect([code, model]).toEqual(['999999', '55'])
-    expect(date).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+    expect(date).toBe(EMISSION_DATE)
   })
 
   it('dois itens com problema: UM 422 com os dois no fields (código do primeiro); o /validate lista os dois sem lançar', async () => {
@@ -2016,8 +2133,6 @@ describe('IBS.E9.P3 — classificação de IBS/CBS da mercadoria', () => {
 
 describe('IBS.E9.P5 — IBS/CBS do Simples no DAS', () => {
   const mockIssueInvoice = (jest.requireMock('../shared/invoice') as any).issueInvoice as jest.Mock
-  const mockEmissionDate = (jest.requireMock('../shared/invoice/emission-date') as any).invoiceEmissionDateFor as jest.Mock
-  const emissionActual = jest.requireActual('../shared/invoice/emission-date').invoiceEmissionDateFor
   const mockAssessmentAt = (jest.requireMock('../shared/ibscbs-assessment') as any).ibscbsAssessmentAt as jest.Mock
   const mockRateAt = (jest.requireMock('../shared/ibscbs-simples-rate') as any).simplesRateAt as jest.Mock
   const mockConfig = (jest.requireMock('../shared/interface-config') as any).getConfigContent as jest.Mock
@@ -2036,7 +2151,6 @@ describe('IBS.E9.P5 — IBS/CBS do Simples no DAS', () => {
     mockConfig.mockReset()
     mockConfig.mockResolvedValue(null)
   })
-  afterAll(() => { mockEmissionDate.mockReset(); mockEmissionDate.mockImplementation(emissionActual) })
 
   /** Fila do /invoice até o laço dos itens, com o emitente no regime dado (default: Simples) e a atividade padrão. */
   function queueInvoice(items: any[], opts: { regime?: string; activity?: string | null; simplesRegime?: string | null } = {}) {
@@ -2236,8 +2350,6 @@ describe('IBS.E9.P5 — IBS/CBS do Simples no DAS', () => {
 
 describe('IBS.E9.P4 — IBS/CBS do regime regular', () => {
   const mockFindClassificationAt = (jest.requireMock('../shared/ibscbs-classification') as any).findClassificationAt as jest.Mock
-  const mockEmissionDate = (jest.requireMock('../shared/invoice/emission-date') as any).invoiceEmissionDateFor as jest.Mock
-  const emissionActual = jest.requireActual('../shared/invoice/emission-date').invoiceEmissionDateFor
   const mockRateTable = (jest.requireMock('../shared/ibscbs-rate') as any).loadIbscbsAliqTable as jest.Mock
   const LEGAL = jest.requireActual('../shared/ibscbs-calculation').IBSCBS_LEGAL_ALIQS
   const LINE = { code: '000001', cst: '000', applicable: true, requiresRegularTaxation: false, ibsReductionPpm: 0, cbsReductionPpm: 0 }
@@ -2254,7 +2366,6 @@ describe('IBS.E9.P4 — IBS/CBS do regime regular', () => {
     mockFindClassificationAt.mockReset()
     mockFindClassificationAt.mockImplementation(async (_q: unknown, code: string) => (code === '999999' ? null : { ...LINE, code }))
   })
-  afterAll(() => { mockEmissionDate.mockReset(); mockEmissionDate.mockImplementation(emissionActual) })
 
   function queueInvoice(items: any[], piecesByItem: Array<Record<string, unknown>>, regime?: string) {
     mockOrderBase()
@@ -2484,5 +2595,15 @@ describe('NFE.E1.P6 — copyOrderFiscalNumber (POST /api/billing/:orderId/fiscal
     sync.mockRejectedValueOnce(Object.assign(new Error('Deadlock found'), { code: 'ER_LOCK_DEADLOCK', errno: 1213 }))
     expect(await copyOrderFiscalNumber(inst as any, 10)).toMatchObject({ situation: 'authorized' })
     expect(steps).toEqual(['BEGIN', 'ROLLBACK', 'release', 'BEGIN', 'sync', 'COMMIT', 'release'])
+  })
+})
+
+// Último bloco do arquivo, de propósito (teste novo entra ACIMA dele): quando este teste roda, todos os outros já passaram pelo
+// `afterEach` do arquivo. É a prova com nome de que a cerca do relógio vale para o arquivo inteiro; o `afterAll` do arquivo cobra o
+// mesmo em qualquer ordem, e também quando este teste fica de fora (`-t`).
+describe('IBS.E9.P9 — a cerca do relógio vale para o arquivo inteiro', () => {
+  it('[FIXED MEDIUM] todo teste que rodou antes deste foi conferido pelo afterEach do arquivo', () => {
+    expect(testsArmed).toBeGreaterThanOrEqual(1)                   // este teste foi armado pelo `beforeEach` do arquivo...
+    expect(testsChecked).toBeGreaterThanOrEqual(testsArmed - 1)    // ... e todos os de antes dele foram conferidos
   })
 })
