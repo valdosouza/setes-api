@@ -10,7 +10,7 @@ import {
   listOrders, getOrder, openOrder, addItem, updateItem, removeItem,
   cancelOrder, listProductsLookup, getNegotiation, saveNegotiation, listPaymentTypesLookup,
   listBanksLookup,
-  ORDER_SEARCH_CRITERIA, listCustomerLookup, listSalesmanLookup,
+  ORDER_SEARCH_CRITERIA, ORDER_LIST_SORTING, listCustomerLookup, listSalesmanLookup,
 } from './orders.repository'
 import { EnabledPaymentType } from '@shared/payment-types'
 import { listActiveSalesmanLookup } from './orders.repository'
@@ -23,7 +23,7 @@ export interface OrdersScope {
   role?:         string
 }
 
-export { ORDER_SEARCH_CRITERIA }
+export { ORDER_SEARCH_CRITERIA, ORDER_LIST_SORTING }
 
 /** Critérios da pesquisa avançada servidos ao app (D-BA2) — sem expressão SQL. */
 export async function fetchOrderSearchCriteria(): Promise<PublicSearchCriterion[]> {

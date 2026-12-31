@@ -1,7 +1,7 @@
 import { PoolConnection } from 'mysql2/promise'
 import pool from '@shared/db/connection'
 import { HttpError } from '@shared/errors/http-error'
-import { ListQuery, PagedRows, SearchCriterion, escapeLike } from '@shared/list'
+import { ListQuery, ListSorting, PagedRows, SearchCriterion, escapeLike, orderBySql } from '@shared/list'
 import {
   saveEntityFiscalChain, getEntityFiscalFull,
   entityRoleSearchCriteria, roleStatusSearchCriteria,
@@ -44,6 +44,19 @@ export const CUSTOMER_SEARCH_CRITERIA: readonly SearchCriterion[] = [
   ...roleStatusSearchCriteria('customers', 'c'),
 ]
 
+/** Por que campos a lista de clientes ordena (PAG.E3.P1). O nome fantasia cai na
+ *  razão social quando falta, como a linha mostra. */
+export const CUSTOMER_LIST_SORTING: ListSorting = {
+  options: [
+    { key: 'code', labelKey: 'sort.customers.code', expr: 'c.id', initialDirection: 'asc' },
+    { key: 'nickTrade', labelKey: 'sort.customers.nickTrade',
+      expr: 'COALESCE(e.nick_trade, e.name_company)', initialDirection: 'asc' },
+    { key: 'nameCompany', labelKey: 'sort.customers.nameCompany', expr: 'e.name_company', initialDirection: 'asc' },
+  ],
+  defaultOrder: 'e.nick_trade',
+  tieBreak:     'c.id',
+}
+
 /**
  * Lista PAGINADA (shared/list): página + COUNT com a MESMA cláusula WHERE
  * (D2) — o filtro de carteira (salesmanId) vale para os dois SELECTs por
@@ -70,7 +83,7 @@ export async function listCustomers(
             e.name_company AS nameCompany,
             c.active
      ${where}
-     ORDER BY e.nick_trade, c.id
+     ORDER BY ${orderBySql(CUSTOMER_LIST_SORTING, query.sort)}
      LIMIT ? OFFSET ?`,
     [...params, query.pageSize, query.offset]
   )

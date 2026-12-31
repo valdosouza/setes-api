@@ -8,7 +8,7 @@ import {
   CustomerScope, fetchCustomers, fetchCustomer, createCustomer,
   editCustomer, removeCustomer, fetchSalesmanLookup, fetchCarrierLookup,
   fetchCustomerPartnership, saveCustomerPartnership,
-  customerSearchCriteriaFor, fetchCustomerSearchCriteria,
+  customerSearchCriteriaFor, fetchCustomerSearchCriteria, CUSTOMER_LIST_SORTING,
 } from './customers.service'
 import { fetchCollaboratorLookup } from './customers.service'
 
@@ -20,7 +20,8 @@ function scopeOf(req: Request): CustomerScope {
 
 export async function list(req: Request, res: Response): Promise<void> {
   try {
-    const query = await parseListQuery(req, 'customers', await customerSearchCriteriaFor(scopeOf(req)))
+    const query = await parseListQuery(req, 'customers', await customerSearchCriteriaFor(scopeOf(req)),
+      CUSTOMER_LIST_SORTING)
     res.json(pagedEnvelope(query, await fetchCustomers(query, scopeOf(req))))
   } catch (err) {
     handleError(res, err, 'customers GET')

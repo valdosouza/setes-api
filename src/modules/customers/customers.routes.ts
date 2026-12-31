@@ -109,8 +109,12 @@ router.get('/collaborator-lookup', privilegeAct(PRIVILEGE_VISUALIZAR, 'partnersh
  *         name: criteria
  *         schema: { type: string }
  *         description: 'Pesquisa avançada (D-BA1) — JSON { chave: valor } com as chaves de GET /search-criteria; texto = contém, faixa = { from, to }, lookup = id, options = [valores], bool = true|false. Soma em E com filter. Desconhecida/malformada = 400 SEARCH_CRITERIA_INVALID; valor inválido = 422 SEARCH_CRITERION_INVALID com fields[]'
+ *       - in: query
+ *         name: sort
+ *         schema: { type: string }
+ *         description: 'Ordem da lista — <chave>:asc|desc, com uma chave de sortOptions (code, nickTrade, nameCompany). Vazio vai para o fim. Ausente ou inválida = ordem padrão, sem erro'
  *     responses:
- *       200: { description: 'Envelope paginado { ok, data, page, pageSize, total } — data lista { id, nickTrade, nameCompany, active }' }
+ *       200: { description: 'Envelope paginado { ok, data, page, pageSize, total, sort (aplicada; null = padrão), sortOptions [{ key, labelKey, initialDirection }] } — data lista { id, nickTrade, nameCompany, active }' }
  *       400: { description: 'criteria malformado ou com chave desconhecida' }
  *       401: { description: Não autenticado }
  *       422: { description: 'Valor inválido em critério (fields[])' }
