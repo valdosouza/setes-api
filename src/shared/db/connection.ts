@@ -12,7 +12,10 @@ const pool = mysql.createPool({
   waitForConnections: true,
   connectionLimit: 20,
   // DECIMAL como number no JSON (senão o driver devolve string "12.00" e
-  // quebra o fromJson do app). Precisão ok: nossos DECIMAL são (10,2).
+  // quebra o fromJson do app). Precisão: o número do JavaScript é exato até 15
+  // dígitos significativos; os tetos do ERP web (`@shared/validation/order-item-value`)
+  // ficam em 13. Vale para o que o ERP web grava: a migration 093 abriu 19 dígitos
+  // nas colunas de valor do item, e o que chegar por fora acima de 15 é lido arredondado.
   decimalNumbers: true,
   // Q-TZ1 (Valdo 2026-09-30, prompt_pesquisa_avancada.md §10): INSTANTES em UTC.
   // O driver serializa/lê DATETIME/TIMESTAMP em UTC ('Z') — TEM que concordar com

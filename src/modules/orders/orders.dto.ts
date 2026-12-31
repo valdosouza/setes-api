@@ -1,17 +1,23 @@
 import { z } from 'zod'
-import { isValidIsoDate } from '@shared/validation'
+import { isValidIsoDate, orderItemMoney, orderItemQuantity, refineItemTotal } from '@shared/validation'
 
 export const openOrderDto = z.object({
   customerId: z.number().int().positive(),
   salesmanId: z.number().int().positive().nullable().optional(),
 })
 
+/**
+ * Item do pedido (setes-api:NFE.E3.P1, PM-69): os tetos e as casas são os de `@shared/validation/order-item-value`. Sem eles o
+ * item aceitava qualquer valor a partir de zero: o que não cabia na coluna era cortado e a casa decimal a mais, arredondada, sem
+ * erro (o banco roda sem modo estrito). O item de R$ 10.000,00 ou mais passou a caber pela migration 093, que alargou a coluna;
+ * os tetos recusam o que ainda não cabe. Regra da casa: o que valida é o que grava.
+ */
 export const orderItemDto = z.object({
   productId:     z.number().int().positive(),
-  quantity:      z.number().gt(0).default(1),
-  unitValue:     z.number().min(0),
-  discountValue: z.number().min(0).nullable().optional(),
-})
+  quantity:      orderItemQuantity.default(1),
+  unitValue:     orderItemMoney,
+  discountValue: orderItemMoney.nullable().optional(),
+}).superRefine(refineItemTotal)
 
 /** 'YYYY-MM-DD' de calendário real (mesma guarda do contrato/boleto/cheque). */
 // Formato E existencia no calendario (gate socratico da Onda 1, fase Primeiro

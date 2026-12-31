@@ -7,7 +7,7 @@ import { z } from 'zod'
  * imprevistos acontecem — data livre, decisão do Valdo).
  */
 
-import { isValidIsoDate } from '@shared/validation'
+import { isValidIsoDate, orderItemMoney, orderItemQuantity, refineItemTotal } from '@shared/validation'
 
 // Formato E existência (gate adversarial da Onda 1): '2026-13-45' passava
 // pelo regex e o MariaDB sem strict mode gravava '0000-00-00'.
@@ -18,18 +18,18 @@ export const openOrderDto = z.object({
 })
 
 /**
- * Tetos do DECIMAL do baseline (gate adversarial da Onda 1, MEDIUM-2): sem
- * eles, `unitValue: 1e12` voltava 201 e o MariaDB gravava 9999.999999 — a API
- * dizia "gravei" para um valor que não guardou, e a nota nascia com total
- * diferente do enviado. tb_order_item: quantity DECIMAL(10,4), unit_value
- * DECIMAL(10,6). Regra da casa: o que valida é o que grava (02-VALIDACAO.md).
+ * Tetos do item (gate adversarial da Onda 1, MEDIUM-2): sem eles, `unitValue: 1e12` voltava 201 e o MariaDB gravava o valor
+ * cortado — a API dizia "gravei" para um valor que não guardou, e a nota nascia com total diferente do enviado. Desde o
+ * setes-api:NFE.E3.P1 (PM-69) os tetos e as casas são os de `@shared/validation/order-item-value`, os mesmos do pedido de venda:
+ * a coluna `unit_value` passou a `DECIMAL(19,6)` (migration 093) e o item de R$ 10.000,00 ou mais cabe inteiro. Regra da casa:
+ * o que valida é o que grava (02-VALIDACAO.md).
  */
 export const orderItemDto = z.object({
   productId:     z.number().int().positive(),
-  quantity:      z.number().gt(0).max(999999.9999, 'Quantidade acima do limite').default(1),
-  unitValue:     z.number().min(0).max(9999.999999, 'Valor unitário acima do limite'),
-  discountValue: z.number().min(0).max(9999.999999).nullable().optional(),
-})
+  quantity:      orderItemQuantity.default(1),
+  unitValue:     orderItemMoney,
+  discountValue: orderItemMoney.nullable().optional(),
+}).superRefine(refineItemTotal)
 
 export const monthlyRunDto = z.object({
   year:  z.number().int().min(2020).max(2100),
