@@ -146,11 +146,6 @@ describe.each(LISTS)('%s', (moduleKey, route, sorting, before) => {
 
 /** Listas paginadas que ainda NÃO ordenam: quantas chamadas do módulo e por quê. */
 const EXCEPTIONS: Record<string, { calls: number; reason: string }> = {
-  'service-orders':         { calls: 1, reason: 'lista de processo — setes-api:PAG.E3.P3' },
-  'order-returns':          { calls: 1, reason: 'lista de processo — setes-api:PAG.E3.P3' },
-  'bank-slips':             { calls: 1, reason: 'lista de processo — setes-api:PAG.E3.P3' },
-  'checks':                 { calls: 1, reason: 'lista de processo — setes-api:PAG.E3.P3' },
-  'settlements':            { calls: 2, reason: 'títulos e baixados, listas de processo — setes-api:PAG.E3.P3' },
   'users':                  { calls: 1, reason: 'o app lê da auth-api — auth-api:AUTH.E6.P1' },
   'privileges':             { calls: 1, reason: 'o app lê da auth-api — auth-api:AUTH.E6.P1' },
   'interfaces':             { calls: 1, reason: 'o app lê da auth-api — auth-api:AUTH.E6.P1' },
@@ -160,6 +155,8 @@ const EXCEPTIONS: Record<string, { calls: number; reason: string }> = {
 }
 /** Provadas no list-sort.test.ts (os pilotos do PAG.E3.P1). */
 const PILOTS = ['customers', 'orders']
+/** Provadas no list-sort-processes.test.ts (PAG.E3.P3); `settlements` tem duas listas. */
+const PROCESSES = ['service-orders', 'order-returns', 'bank-slips', 'checks', 'settlements', 'settlements']
 
 interface ListCall { moduleKey: string; declares: boolean }
 
@@ -203,7 +200,7 @@ describe('cerca — lista paginada nova nasce declarando a ordenação (SETES-AP
   const files = (fs.readdirSync(src, { recursive: true }) as string[])
     .filter(f => f.endsWith('.ts') && !/__tests__|shared[\\/]list[\\/]/.test(f))
   const calls = files.flatMap(f => listCalls(fs.readFileSync(path.join(src, f), 'utf8')))
-  const proven = [...LISTS.map(l => l[0]), ...PILOTS]
+  const proven = [...LISTS.map(l => l[0]), ...PILOTS, ...PROCESSES]
 
   it('toda lista paginada declara, e está provada, ou é exceção com motivo', () => {
     expect(calls.length).toBeGreaterThan(30)
@@ -214,11 +211,11 @@ describe('cerca — lista paginada nova nasce declarando a ordenação (SETES-AP
   it('a cerca reprova a lista nova sem declaração, a que não foi provada e a exceção que sobra', () => {
     const silent = listCalls(`async function f() { await parseListQuery(\n req, 'brand-new',\n CRITERIA) }`)
     expect(fenceErrors([...calls, ...silent], proven)).toEqual([expect.stringMatching(/^brand-new: lista paginada sem/)])
-    const third = listCalls(`parseListQuery(req, 'settlements', X, undefined)`)
-    expect(fenceErrors([...calls, ...third], proven)).toEqual([expect.stringMatching(/^settlements: lista paginada sem/)])
+    const third = listCalls(`parseListQuery(req, 'state-tax-rates', X, undefined)`)
+    expect(fenceErrors([...calls, ...third], proven)).toEqual([expect.stringMatching(/^state-tax-rates: lista paginada sem/)])
     const unproven = listCalls(`parseListQuery(req, 'brand-new', X, NEW_LIST_SORTING)`)
     expect(fenceErrors([...calls, ...unproven], proven)).toEqual([expect.stringMatching(/^brand-new: declara/)])
-    expect(fenceErrors(calls.filter(c => c.moduleKey !== 'checks'), proven))
-      .toEqual([expect.stringMatching(/^checks: exceção sobrando/)])
+    expect(fenceErrors(calls.filter(c => c.moduleKey !== 'users'), proven))
+      .toEqual([expect.stringMatching(/^users: exceção sobrando/)])
   })
 })

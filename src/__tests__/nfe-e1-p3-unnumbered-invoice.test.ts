@@ -28,13 +28,13 @@ describe('NFE.E1.P3 — o 55 não é numerado no faturamento', () => {
     expect(users.map(rel)).toEqual(['shared/invoice/invoice.ts'])
   })
 
-  it('`number_seq` fora da peça só aparece como critério de BUSCA das duas listas e na ORDENAÇÃO da lista de vendas — ninguém cunha por outro SQL', () => {
+  it('`number_seq` fora da peça só aparece como critério de BUSCA das duas listas e na ORDENAÇÃO delas — ninguém cunha por outro SQL', () => {
     const lines = sourceFiles(SRC).filter(f => f !== INVOICE)
       .flatMap(f => code(f).split('\n').filter(l => /number_seq/i.test(l)).map(l => `${rel(f)}: ${l.trim()}`))
-    // PAG.E3.P1: a 3ª linha é LEITURA — a opção de ordenar os pedidos pelo número da nota (não cunha nada)
-    expect(lines).toHaveLength(3)
+    // PAG.E3.P1 e P3: duas linhas são LEITURA — a opção de ordenar pedidos e OS pelo número da nota (não cunham nada)
+    expect(lines).toHaveLength(4)
     expect(lines.filter(l => /^modules\/(orders|service-orders)\/[a-z-]+\.repository\.ts: .*expr: 'inv\.number_seq'/.test(l))).toHaveLength(2)
-    expect(lines.filter(l => /^modules\/orders\/orders\.repository\.ts: expr: 'NULLIF\(inv\.number_seq, 0\)', initialDirection: 'desc' \},$/.test(l))).toHaveLength(1)
+    expect(lines.filter(l => /^modules\/(orders|service-orders)\/[a-z-]+\.repository\.ts: (\{ key: 'invoiceNumber', .*)?expr: 'NULLIF\(inv\.number_seq, 0\)', initialDirection: 'desc' \},$/.test(l))).toHaveLength(2)
   })
 
   it('nenhum SQL fora da peça calcula número de nota por MAX/CAST sobre `number` de tb_invoice', () => {

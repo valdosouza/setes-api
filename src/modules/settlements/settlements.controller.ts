@@ -9,7 +9,7 @@ import {
   SettlementScope, fetchBills, settle, fetchSettled, reverse,
   fetchStatements,
   retargetCharge,
-  BILL_SEARCH_CRITERIA, SETTLED_SEARCH_CRITERIA, fetchBillSearchCriteria, fetchSettledSearchCriteria, fetchBillEntityLookup, fetchBillPaymentTypesLookup,
+  BILL_SEARCH_CRITERIA, BILL_LIST_SORTING, SETTLED_SEARCH_CRITERIA, SETTLED_LIST_SORTING, fetchBillSearchCriteria, fetchSettledSearchCriteria, fetchBillEntityLookup, fetchBillPaymentTypesLookup,
 } from './settlements.service'
 import { fetchChargePaymentTypes, fetchBankAccountLookup } from './settlements.service'
 
@@ -24,7 +24,7 @@ export async function bills(req: Request, res: Response): Promise<void> {
     const statusRaw = String(req.query.status ?? '')
     const status = statusRaw === 'open' || statusRaw === 'settled' ? statusRaw : ''
     const kind   = String(req.query.kind ?? '')
-    const query  = await parseListQuery(req, 'settlements', BILL_SEARCH_CRITERIA)
+    const query  = await parseListQuery(req, 'settlements', BILL_SEARCH_CRITERIA, BILL_LIST_SORTING)
     res.json(pagedEnvelope(query, await fetchBills(status, kind, query, scopeOf(req))))
   } catch (err) {
     handleError(res, err, 'settlements/bills GET')
@@ -49,7 +49,7 @@ export async function create(req: Request, res: Response): Promise<void> {
 
 export async function settled(req: Request, res: Response): Promise<void> {
   try {
-    const query = await parseListQuery(req, 'settlements', SETTLED_SEARCH_CRITERIA)
+    const query = await parseListQuery(req, 'settlements', SETTLED_SEARCH_CRITERIA, SETTLED_LIST_SORTING)
     res.json(pagedEnvelope(query, await fetchSettled(query, scopeOf(req))))
   } catch (err) {
     handleError(res, err, 'settlements/settled GET')

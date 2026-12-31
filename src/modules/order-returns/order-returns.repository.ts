@@ -6,7 +6,7 @@ import { assertOrderOpen } from '@shared/order'
 import { HttpError } from '@shared/errors/http-error'
 import { assertSchemaName } from '@shared/field-config'
 import { assertItemQuantityFits, assertOrderSumsFit, itemTotalFits } from '@shared/validation'
-import { ListQuery, PagedRows, escapeLike, SearchCriterion } from '@shared/list'
+import { ListQuery, PagedRows, escapeLike, SearchCriterion, ListSorting, orderBySql } from '@shared/list'
 import { withDeadlockRetry } from '@shared/db/deadlock-retry'
 import { lockInstitutionCounters } from '@shared/db/counters'
 import { getOrderBilling, upsertOrderBilling, normalizeDeadline } from '@shared/order-billing'
@@ -34,6 +34,23 @@ export const ORDER_RETURN_SEARCH_CRITERIA: readonly SearchCriterion[] = [
   { key: 'dtRecord', kind: 'date', labelKey: 'search.order-returns.dtRecord', expr: 'o.dt_record', storage: 'date' },
   { key: 'totalValue', kind: 'money', labelKey: 'search.order-returns.totalValue', expr: 'COALESCE(t.total_value, 0)' },
 ]
+
+/** ORDENAÇÃO da lista (SETES-APP#54; PAG.E3.P3) — número e origem com o mesmo substituto que a linha mostra. */
+export const ORDER_RETURN_LIST_SORTING: ListSorting = {
+  options: [
+    { key: 'number', labelKey: 'sort.order-returns.number',
+      expr: 'COALESCE(a.number, r.id)', initialDirection: 'desc' },
+    { key: 'customerName', labelKey: 'sort.order-returns.customerName',
+      expr: 'COALESCE(ce.nick_trade, ce.name_company)', initialDirection: 'asc' },
+    { key: 'originNumber', labelKey: 'sort.order-returns.originNumber',
+      expr: 'COALESCE(s.number, r.tb_order_id_ori)', initialDirection: 'desc' },
+    { key: 'dtRecord', labelKey: 'sort.order-returns.dtRecord', expr: 'o.dt_record', initialDirection: 'desc' },
+    { key: 'totalValue', labelKey: 'sort.order-returns.totalValue',
+      expr: 'COALESCE(t.total_value, 0)', initialDirection: 'desc' },
+  ],
+  defaultOrder: 'o.status',
+  tieBreak:     'r.id DESC, r.terminal',
+}
 
 /**
  * Repositório da Devolução de Mercadoria — backbone tb_order + ramo
@@ -94,7 +111,7 @@ export async function listReturns(
                 AND i.terminal = r.terminal AND i.deleted = 'N') AS itemsCount,
             COALESCE(t.total_value, 0) AS totalValue
      ${where}
-     ORDER BY o.status, r.id DESC
+     ORDER BY ${orderBySql(ORDER_RETURN_LIST_SORTING, query.sort)}
      LIMIT ? OFFSET ?`,
     [...params, query.pageSize, query.offset]
   )

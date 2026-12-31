@@ -12,7 +12,7 @@ import { toCents } from '@shared/money'   // Q-G27: guarda única virou peça
 import { isLockWaitTimeout, isDeadlock } from '@shared/db/contention'
 import { assertSchemaName } from '@shared/field-config'
 import { assertOrderSumsFit } from '@shared/validation'
-import { ListQuery, PagedRows, SearchCriterion, escapeLike } from '@shared/list'
+import { ListQuery, PagedRows, SearchCriterion, ListSorting, escapeLike, orderBySql } from '@shared/list'
 import { upsertOrderBilling } from '@shared/order-billing'
 import { issueInvoice, InvoiceServiceDraft } from '@shared/invoice'
 import { recordEndedLifeSequenceLine } from '@shared/invoice-sequence-control'
@@ -83,10 +83,27 @@ export const SERVICE_ORDER_SEARCH_CRITERIA: readonly SearchCriterion[] = [
     expr: 'inv.number_seq' },
 ]
 
+/** ORDENAÇÃO da lista (SETES-APP#54; PAG.E3.P3) — só o que a linha mostra. */
+export const SERVICE_ORDER_LIST_SORTING: ListSorting = {
+  options: [
+    { key: 'number', labelKey: 'sort.service-orders.number', expr: 'c.number', initialDirection: 'desc' },
+    { key: 'customerName', labelKey: 'sort.service-orders.customerName',
+      expr: 'COALESCE(e.nick_trade, e.name_company)', initialDirection: 'asc' },
+    { key: 'dtRecord', labelKey: 'sort.service-orders.dtRecord', expr: 'o.dt_record', initialDirection: 'desc' },
+    { key: 'totalValue', labelKey: 'sort.service-orders.totalValue',
+      expr: 'COALESCE(t.total_value, 0)', initialDirection: 'desc' },
+    // coluna GERADA numérica (migration 045): vale 0 na nota sem número — aqui, vazio
+    { key: 'invoiceNumber', labelKey: 'sort.service-orders.invoiceNumber',
+      expr: 'NULLIF(inv.number_seq, 0)', initialDirection: 'desc' },
+  ],
+  defaultOrder: "(o.status = 'A') DESC, c.number DESC",
+  tieBreak:     'c.id DESC, c.terminal',
+}
+
 /**
  * Lista PAGINADA (shared/list): página + COUNT com a MESMA cláusula WHERE
  * (D2). O subselect itemsCount fica SÓ no SELECT da página (não pesa o
- * COUNT); ORDER BY já tem desempate composto (number DESC, id DESC) —
+ * COUNT); ORDER BY da declaração, com a chave completa no desempate —
  * OFFSET estável (D8).
  */
 export async function listOrders(
@@ -137,7 +154,7 @@ export async function listOrders(
                      WHERE ev.tb_institution_id = inv.tb_institution_id AND ev.tb_invoice_id = inv.id
                        AND ev.terminal = inv.terminal AND ev.kind = 'E' AND ev.deleted = 'N') AS webIssued
      ${where}
-     ORDER BY (o.status = 'A') DESC, c.number DESC, c.id DESC
+     ORDER BY ${orderBySql(SERVICE_ORDER_LIST_SORTING, query.sort)}
      LIMIT ? OFFSET ?`,
     [...params, query.pageSize, query.offset]
   )

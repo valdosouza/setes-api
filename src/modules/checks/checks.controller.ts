@@ -10,7 +10,7 @@ import {
   fetchBankAccountsLookup, fetchProvidersLookup, fetchOpenPayables,
   depositCheckAction, discountCheckAction, returnCheckRefundAction,
   returnCheckGoodAction, useCheckInPaymentAction, returnCheckAction, reverseCheckAction,
-  CHECK_SEARCH_CRITERIA, fetchCheckSearchCriteria,
+  CHECK_SEARCH_CRITERIA, CHECK_LIST_SORTING, fetchCheckSearchCriteria,
 } from './checks.service'
 
 /** Escopo SEMPRE do JWT (institution + autor das ações). */
@@ -22,7 +22,7 @@ function scopeOf(req: Request): CheckScope {
 export async function list(req: Request, res: Response): Promise<void> {
   try {
     const status = parseState(req.query.status)
-    const query = await parseListQuery(req, 'checks', CHECK_SEARCH_CRITERIA)
+    const query = await parseListQuery(req, 'checks', CHECK_SEARCH_CRITERIA, CHECK_LIST_SORTING)
     res.json(pagedEnvelope(query, await fetchChecks(status, query, scopeOf(req))))
   } catch (err) {
     handleError(res, err, 'checks GET')

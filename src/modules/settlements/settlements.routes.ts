@@ -43,8 +43,12 @@ const router = Router()
  *         name: criteria
  *         schema: { type: string }
  *         description: 'Pesquisa avançada (D-BA1) — JSON { chave: valor } com as chaves de GET …/search-criteria; texto = contém, faixa = { from, to }, lookup = id, options = [valores], bool = true|false. Soma em E com filter e com a aba (status). Desconhecida/malformada = 400 SEARCH_CRITERIA_INVALID; valor inválido = 422 SEARCH_CRITERION_INVALID com fields[]'
+ *       - in: query
+ *         name: sort
+ *         schema: { type: string }
+ *         description: 'Ordem da lista — <chave>:asc|desc, com uma chave de sortOptions (entityName, number, dtExpiration, tagValue, balance). Vazio vai para o fim. Ausente ou inválida = ordem padrão, sem erro'
  *     responses:
- *       200: { description: 'Envelope paginado { ok, data, page, pageSize, total } — data lista { orderId, parcel, number, kind, situation, operation, stage, dtExpiration, tagValue, paidValue, balance, entityName, paymentTypeId, paymentTypeDescription }' }
+ *       200: { description: 'Envelope paginado { ok, data, page, pageSize, total, sort (aplicada; null = padrão), sortOptions [{ key, labelKey, initialDirection }] } — data lista { orderId, parcel, number, kind, situation, operation, stage, dtExpiration, tagValue, paidValue, balance, entityName, paymentTypeId, paymentTypeDescription }' }
  *       401: { description: Não autenticado }
  *       500: { description: Erro interno }
  */
@@ -226,8 +230,12 @@ router.post('/', controller.create)
  *         name: criteria
  *         schema: { type: string }
  *         description: 'Pesquisa avançada (D-BA1) — JSON { chave: valor } com as chaves de GET …/search-criteria; texto = contém, faixa = { from, to }, lookup = id, options = [valores], bool = true|false. Soma em E com filter e com a aba (status). Desconhecida/malformada = 400 SEARCH_CRITERIA_INVALID; valor inválido = 422 SEARCH_CRITERION_INVALID com fields[]'
+ *       - in: query
+ *         name: sort
+ *         schema: { type: string }
+ *         description: 'Ordem da lista — <chave>:asc|desc, com uma chave de sortOptions (entityName, number, paidValue, dtPayment, dtRealPayment, settledCode). Vazio vai para o fim. Ausente ou inválida = ordem padrão, sem erro'
  *     responses:
- *       200: { description: 'Envelope paginado { ok, data, page, pageSize, total } — data lista { orderId, parcel, event, number, kind, entityName, paidValue, dtPayment, dtRealPayment, settledCode, status, originEvent, reversalReason }' }
+ *       200: { description: 'Envelope paginado { ok, data, page, pageSize, total, sort (aplicada; null = padrão), sortOptions [{ key, labelKey, initialDirection }] } — data lista { orderId, parcel, event, number, kind, entityName, paidValue, dtPayment, dtRealPayment, settledCode, status, originEvent, reversalReason }' }
  *       401: { description: Não autenticado }
  */
 router.get('/settled', controller.settled)

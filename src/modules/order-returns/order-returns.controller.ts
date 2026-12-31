@@ -6,7 +6,7 @@ import { openReturnDto, returnItemQuantityDto } from './order-returns.dto'
 import {
   OrderReturnsScope, fetchReturns, fetchReturn, createReturn,
   editItemQuantity, deleteItem, removeReturn,
-  ORDER_RETURN_SEARCH_CRITERIA, fetchOrderReturnSearchCriteria, fetchCustomerLookup,
+  ORDER_RETURN_SEARCH_CRITERIA, ORDER_RETURN_LIST_SORTING, fetchOrderReturnSearchCriteria, fetchCustomerLookup,
 } from './order-returns.service'
 import { fetchCfopLookup } from './order-returns.service'
 
@@ -28,7 +28,7 @@ export async function list(req: Request, res: Response): Promise<void> {
   try {
     const status = String(req.query.status ?? '')
     const parsed = status === 'A' || status === 'F' ? status : ''
-    const query = await parseListQuery(req, 'order-returns', ORDER_RETURN_SEARCH_CRITERIA)
+    const query = await parseListQuery(req, 'order-returns', ORDER_RETURN_SEARCH_CRITERIA, ORDER_RETURN_LIST_SORTING)
     res.json(pagedEnvelope(query, await fetchReturns(parsed, query, scopeOf(req))))
   } catch (err) {
     handleError(res, err, 'order-returns GET')

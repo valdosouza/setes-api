@@ -5,7 +5,7 @@ import { OrderReturnListRow, OrderReturnFull, OrderReturnLookupRow } from './ord
 import {
   listReturns, getReturn, openReturn, updateItemQuantity, removeItem,
   cancelReturn,
-  ORDER_RETURN_SEARCH_CRITERIA, listCustomerLookup,
+  ORDER_RETURN_SEARCH_CRITERIA, ORDER_RETURN_LIST_SORTING, listCustomerLookup,
 } from './order-returns.repository'
 import { listCfopLookup, CfopLookupRow } from './order-returns.repository'
 
@@ -17,7 +17,7 @@ export interface OrderReturnsScope {
   role?:         string
 }
 
-export { ORDER_RETURN_SEARCH_CRITERIA }
+export { ORDER_RETURN_SEARCH_CRITERIA, ORDER_RETURN_LIST_SORTING }
 
 /** Critérios da pesquisa avançada servidos ao app (D-BA2) — sem expressão SQL. */
 export async function fetchOrderReturnSearchCriteria(): Promise<PublicSearchCriterion[]> {
