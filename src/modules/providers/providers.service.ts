@@ -4,7 +4,7 @@ import { ProviderInput, ProviderListRow, ProviderFull } from './providers.interf
 import {
   listProviders, getProvider, providerExists,
   insertProviderCascade, updateProviderCascade, deleteProvider,
-  PROVIDER_SEARCH_CRITERIA,
+  PROVIDER_SEARCH_CRITERIA, PROVIDER_LIST_SORTING,
 } from './providers.repository'
 
 /**
@@ -29,7 +29,7 @@ function dupEntryTo409(err: any): never {
   throw err
 }
 
-export { PROVIDER_SEARCH_CRITERIA }
+export { PROVIDER_SEARCH_CRITERIA, PROVIDER_LIST_SORTING }
 
 /** Critérios da pesquisa avançada servidos ao app (D-BA2) — sem expressão SQL. */
 export async function fetchProviderSearchCriteria(): Promise<PublicSearchCriterion[]> {

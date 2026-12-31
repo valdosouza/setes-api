@@ -4,10 +4,10 @@ import { StateRow, StateInput, LookupRow } from './states.interface'
 import {
   listStates, getState, stateIdExists,
   insertState, updateState, deleteState,
-  STATE_SEARCH_CRITERIA, listCountriesLookup,
+  STATE_SEARCH_CRITERIA, STATE_LIST_SORTING, listCountriesLookup,
 } from './states.repository'
 
-export { STATE_SEARCH_CRITERIA }
+export { STATE_SEARCH_CRITERIA, STATE_LIST_SORTING }
 
 /** Critérios da pesquisa avançada servidos ao app (D-BA2) — sem expressão SQL. */
 export async function fetchStateSearchCriteria(): Promise<PublicSearchCriterion[]> {

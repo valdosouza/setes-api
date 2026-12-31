@@ -7,7 +7,7 @@ import { contractDto } from './contracts.dto'
 import {
   ContractScope, fetchContracts, fetchContract, createContract,
   editContract, removeContract, fetchProductsLookup,
-  CONTRACT_SEARCH_CRITERIA, fetchContractSearchCriteria, fetchCustomerLookup, fetchPaymentTypesLookup,
+  CONTRACT_SEARCH_CRITERIA, CONTRACT_LIST_SORTING, fetchContractSearchCriteria, fetchCustomerLookup, fetchPaymentTypesLookup,
 } from './contracts.service'
 
 /** Escopo SEMPRE do JWT (cadastro por institution). */
@@ -18,7 +18,7 @@ function scopeOf(req: Request): ContractScope {
 
 export async function list(req: Request, res: Response): Promise<void> {
   try {
-    const query = await parseListQuery(req, 'contracts', CONTRACT_SEARCH_CRITERIA)
+    const query = await parseListQuery(req, 'contracts', CONTRACT_SEARCH_CRITERIA, CONTRACT_LIST_SORTING)
     res.json(pagedEnvelope(query, await fetchContracts(query, scopeOf(req))))
   } catch (err) {
     handleError(res, err, 'contracts GET')

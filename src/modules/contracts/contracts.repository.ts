@@ -5,7 +5,7 @@ import { PoolConnection } from 'mysql2/promise'
 import { HttpError } from '@shared/errors/http-error'
 import { assertPaymentTypesEnabled } from '@shared/payment-types'
 import { assertSchemaName } from '@shared/field-config'
-import { ListQuery, PagedRows, SearchCriterion, escapeLike } from '@shared/list'
+import { ListQuery, ListSorting, PagedRows, SearchCriterion, escapeLike, orderBySql } from '@shared/list'
 import { listEnabledPaymentTypes } from '@shared/payment-types'
 import {
   ContractListRow, ContractFull, ContractInput, ProductLookupRow,
@@ -39,6 +39,21 @@ export const CONTRACT_SEARCH_CRITERIA: readonly SearchCriterion[] = [
   { key: 'active', kind: 'bool', labelKey: 'search.contracts.active', expr: 'c.active', boolValues: ['S', 'N'] },
 ]
 
+/** Por que campos a lista ordena (SETES-APP#54). */
+export const CONTRACT_LIST_SORTING: ListSorting = {
+  options: [
+    { key: 'code', labelKey: 'sort.contracts.code', expr: 'c.id', initialDirection: 'asc' },
+    { key: 'customerName', labelKey: 'sort.contracts.customerName',
+      expr: 'COALESCE(e.nick_trade, e.name_company)', initialDirection: 'asc' },
+    { key: 'dtStart', labelKey: 'sort.contracts.dtStart', expr: 'c.dt_start', initialDirection: 'desc' },
+    { key: 'dtEnd', labelKey: 'sort.contracts.dtEnd', expr: 'c.dt_end', initialDirection: 'desc' },
+    { key: 'monthlyValue', labelKey: 'sort.contracts.monthlyValue',
+      expr: 'COALESCE(mv.total, 0)', initialDirection: 'desc' },
+  ],
+  defaultOrder: 'customerName',
+  tieBreak:     'c.id',
+}
+
 /**
  * Lista PAGINADA (shared/list): página + COUNT com a MESMA cláusula WHERE
  * (D2). Ordenação por customerName já tinha desempate por c.id (D8).
@@ -69,7 +84,7 @@ export async function listContracts(
             COALESCE(mv.total, 0) AS monthlyValue,
             c.active
      ${where}
-     ORDER BY customerName, c.id
+     ORDER BY ${orderBySql(CONTRACT_LIST_SORTING, query.sort)}
      LIMIT ? OFFSET ?`,
     [...params, query.pageSize, query.offset]
   )

@@ -1,7 +1,7 @@
 import pool from '@shared/db/connection'
 import { HttpError } from '@shared/errors/http-error'
-import { ListQuery, PagedRows, SearchCriterion, escapeLike } from '@shared/list'
-import { entityRoleSearchCriteria, roleStatusSearchCriteria, saveEntityFiscalChain, getEntityFiscalFull } from '@shared/entity'
+import { ListQuery, ListSorting, PagedRows, SearchCriterion, escapeLike, orderBySql } from '@shared/list'
+import { entityRoleListSorting, entityRoleSearchCriteria, roleStatusSearchCriteria, saveEntityFiscalChain, getEntityFiscalFull } from '@shared/entity'
 import { upsertEntityTax, getEntityTax } from '@shared/entity-tax/entity-tax.repository'
 import { ProviderInput, ProviderListRow, ProviderFull } from './providers.interface'
 import {
@@ -31,6 +31,9 @@ export const PROVIDER_SEARCH_CRITERIA: readonly SearchCriterion[] = [
   ...roleStatusSearchCriteria('providers', 'p'),
 ]
 
+/** Por que campos a lista ordena (SETES-APP#54) — os do papel, comuns à cadeia. */
+export const PROVIDER_LIST_SORTING: ListSorting = entityRoleListSorting('providers', 'p')
+
 /**
  * Lista PAGINADA (shared/list): página + COUNT com a MESMA cláusula WHERE.
  * Desempate por p.id mantém o OFFSET estável.
@@ -53,7 +56,7 @@ export async function listProviders(
             e.name_company AS nameCompany,
             p.active
      ${where}
-     ORDER BY e.nick_trade, p.id
+     ORDER BY ${orderBySql(PROVIDER_LIST_SORTING, query.sort)}
      LIMIT ? OFFSET ?`,
     [...params, query.pageSize, query.offset]
   )

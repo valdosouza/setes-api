@@ -7,7 +7,7 @@ import {
 import {
   listLinked, listCatalog, linkExists, linkOrCreatePaymentType,
   updateLink, unlinkPaymentType,
-  PAYMENT_TYPE_SEARCH_CRITERIA,
+  PAYMENT_TYPE_SEARCH_CRITERIA, PAYMENT_TYPE_LIST_SORTING,
 } from './payment-types.repository'
 import { listFinancialPlansLookup, FinancialPlanLookupRow } from './payment-types.repository'
 
@@ -25,7 +25,7 @@ export interface PaymentTypeScope {
   institutionId: number
 }
 
-export { PAYMENT_TYPE_SEARCH_CRITERIA }
+export { PAYMENT_TYPE_SEARCH_CRITERIA, PAYMENT_TYPE_LIST_SORTING }
 
 /** Critérios da pesquisa avançada servidos ao app (D-BA2) — sem expressão SQL. */
 export async function fetchPaymentTypeSearchCriteria(): Promise<PublicSearchCriterion[]> {

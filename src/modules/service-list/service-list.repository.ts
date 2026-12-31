@@ -1,5 +1,5 @@
 import pool from '@shared/db/connection'
-import { ListQuery, PagedRows, SearchCriterion, escapeLike } from '@shared/list'
+import { ListQuery, ListSorting, PagedRows, SearchCriterion, escapeLike, orderBySql } from '@shared/list'
 import { ServiceListRow, ServiceListInput } from './service-list.interface'
 
 /** Repositório de setes_central.tb_service_list (catálogo central — Super). */
@@ -19,6 +19,16 @@ export const SERVICE_LIST_SEARCH_CRITERIA: readonly SearchCriterion[] = [
   { key: 'active', kind: 'bool', labelKey: 'search.service-list.active', expr: "COALESCE(s.active, 'S')", boolValues: ['S', 'N'] },
 ]
 
+/** Por que campos a lista ordena (SETES-APP#54). O item é texto 'N.NN': o DECIMAL ordena pelo número (2.01 antes de 10.01). */
+export const SERVICE_LIST_LIST_SORTING: ListSorting = {
+  options: [
+    { key: 'code', labelKey: 'sort.service-list.code', expr: 'CAST(s.id AS DECIMAL(6,2))', initialDirection: 'asc' },
+    { key: 'description', labelKey: 'sort.service-list.description', expr: 's.description', initialDirection: 'asc' },
+  ],
+  defaultOrder: "CAST(SUBSTRING_INDEX(s.id, '.', 1) AS UNSIGNED)",
+  tieBreak:     's.id',
+}
+
 /** Lista PAGINADA (shared/list): página + COUNT com a MESMA where. Ordem
  *  numérica pelo item (1.01 … 40.01), não alfabética. */
 export async function listServiceList(query: ListQuery): Promise<PagedRows<ServiceListRow>> {
@@ -31,7 +41,7 @@ export async function listServiceList(query: ListQuery): Promise<PagedRows<Servi
 
   const [rows] = await pool.query<any[]>(
     `SELECT ${FIELDS} ${where}
-     ORDER BY CAST(SUBSTRING_INDEX(s.id, '.', 1) AS UNSIGNED), s.id
+     ORDER BY ${orderBySql(SERVICE_LIST_LIST_SORTING, query.sort)}
      LIMIT ? OFFSET ?`,
     [...params, query.pageSize, query.offset]
   )

@@ -1,6 +1,6 @@
 import pool from '@shared/db/connection'
 import { assertSchemaName } from '@shared/field-config'
-import { ListQuery, PagedRows, SearchCriterion, escapeLike } from '@shared/list'
+import { ListQuery, ListSorting, PagedRows, SearchCriterion, escapeLike, orderBySql } from '@shared/list'
 import { InterfaceVitrineRow } from './interface-vitrine.types'
 
 /**
@@ -30,6 +30,22 @@ export function vitrineSearchCriteria(moduleKey: string): SearchCriterion[] {
   ]
 }
 
+/** Por que campos a vitrine ordena (SETES-APP#54). A descrição do catálogo é o nome TÉCNICO — o app
+ *  mostra o traduzido (D-BA29) —, e é assim que a opção se chama. */
+export function vitrineListSorting(moduleKey: string): ListSorting {
+  return {
+    options: [
+      { key: 'code', labelKey: `sort.${moduleKey}.code`, expr: 'i.id', initialDirection: 'asc' },
+      { key: 'technicalName', labelKey: `sort.${moduleKey}.technicalName`, expr: 'i.description', initialDirection: 'asc' },
+    ],
+    defaultOrder: 'i.description',
+    tieBreak:     'i.id',
+  }
+}
+
+/** Só o rótulo muda entre os dois painéis: o SQL da ordem é o mesmo. */
+const VITRINE_SORTING = vitrineListSorting('interface-vitrine')
+
 export async function listVitrine(
   query: ListQuery, schemaName: string, institutionId: number
 ): Promise<PagedRows<InterfaceVitrineRow>> {
@@ -57,7 +73,7 @@ export async function listVitrine(
               WHERE mhi.tb_interface_id = i.id
                 AND mhi.deleted = 'N' AND mhi.active = 'S') AS moduleNames
      ${where}
-     ORDER BY i.description, i.id
+     ORDER BY ${orderBySql(VITRINE_SORTING, query.sort)}
      LIMIT ? OFFSET ?`,
     [...params, query.pageSize, query.offset]
   )

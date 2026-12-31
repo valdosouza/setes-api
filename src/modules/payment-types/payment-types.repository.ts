@@ -1,7 +1,7 @@
 import pool from '@shared/db/connection'
 import { HttpError } from '@shared/errors/http-error'
 import { assertSchemaName } from '@shared/field-config'
-import { ListQuery, PagedRows, SearchCriterion, escapeLike } from '@shared/list'
+import { ListQuery, ListSorting, PagedRows, SearchCriterion, escapeLike, orderBySql } from '@shared/list'
 import { PAYMENT_TYPE_KINDS } from '@shared/payment-types'
 import { ensureCatalogPaymentType, upsertLink } from '@shared/payment-types'
 import {
@@ -29,6 +29,16 @@ export const PAYMENT_TYPE_SEARCH_CRITERIA: readonly SearchCriterion[] = [
   { key: 'tef', kind: 'bool', labelKey: 'search.payment-types.tef', expr: 'h.tef', boolValues: ['S', 'N'] },
   { key: 'maxParcels', kind: 'number', labelKey: 'search.payment-types.maxParcels', expr: 'h.max_parcels' },
 ]
+
+/** Por que campos a lista ordena (SETES-APP#54). */
+export const PAYMENT_TYPE_LIST_SORTING: ListSorting = {
+  options: [
+    { key: 'idNfce', labelKey: 'sort.payment-types.idNfce', expr: 'pt.id_nfce', initialDirection: 'asc' },
+    { key: 'description', labelKey: 'sort.payment-types.description', expr: 'pt.description', initialDirection: 'asc' },
+  ],
+  defaultOrder: 'pt.description',
+  tieBreak:     'pt.id',
+}
 
 /** Formas VINCULADAS à institution (lista da tela) — atributos do vínculo
  *  + descrições dos Planos de Conta (LEFT JOIN, 0 = não definido).
@@ -69,7 +79,7 @@ export async function listLinked(
             fpc.description   AS financialPlanCreDescription,
             fpd.description   AS financialPlanDebDescription
      ${where}
-     ORDER BY pt.description, pt.id
+     ORDER BY ${orderBySql(PAYMENT_TYPE_LIST_SORTING, query.sort)}
      LIMIT ? OFFSET ?`,
     [...params, query.pageSize, query.offset]
   )

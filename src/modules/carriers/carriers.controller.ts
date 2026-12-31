@@ -5,7 +5,7 @@ import { carrierCreateDto, carrierUpdateDto } from './carriers.dto'
 import {
   CarrierScope, fetchCarriers, fetchCarrier,
   createCarrier, editCarrier, removeCarrier,
-  CARRIER_SEARCH_CRITERIA, fetchCarrierSearchCriteria,
+  CARRIER_SEARCH_CRITERIA, CARRIER_LIST_SORTING, fetchCarrierSearchCriteria,
 } from './carriers.service'
 
 /** Escopo SEMPRE do JWT (o papel é por institution). */
@@ -16,7 +16,7 @@ function scopeOf(req: Request): CarrierScope {
 
 export async function list(req: Request, res: Response): Promise<void> {
   try {
-    const query = await parseListQuery(req, 'carriers', CARRIER_SEARCH_CRITERIA)
+    const query = await parseListQuery(req, 'carriers', CARRIER_SEARCH_CRITERIA, CARRIER_LIST_SORTING)
     res.json(pagedEnvelope(query, await fetchCarriers(query, scopeOf(req))))
   } catch (err) {
     handleError(res, err, 'carriers GET')

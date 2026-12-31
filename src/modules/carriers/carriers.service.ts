@@ -4,7 +4,7 @@ import { CarrierInput, CarrierListRow, CarrierFull } from './carriers.interface'
 import {
   listCarriers, getCarrier, carrierExists,
   insertCarrierCascade, updateCarrierCascade, deleteCarrier,
-  CARRIER_SEARCH_CRITERIA,
+  CARRIER_SEARCH_CRITERIA, CARRIER_LIST_SORTING,
 } from './carriers.repository'
 
 /**
@@ -29,7 +29,7 @@ function dupEntryTo409(err: any): never {
   throw err
 }
 
-export { CARRIER_SEARCH_CRITERIA }
+export { CARRIER_SEARCH_CRITERIA, CARRIER_LIST_SORTING }
 
 /** Critérios da pesquisa avançada servidos ao app (D-BA2) — sem expressão SQL. */
 export async function fetchCarrierSearchCriteria(): Promise<PublicSearchCriterion[]> {

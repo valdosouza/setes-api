@@ -6,12 +6,12 @@ import { assertClientRequired } from '@shared/field-config'
 import { cityCreateDto, cityUpdateDto } from './cities.dto'
 import {
   fetchCities, fetchCity, createCity, editCity, removeCity,
-  CITY_SEARCH_CRITERIA, fetchCitySearchCriteria, fetchStatesLookup,
+  CITY_SEARCH_CRITERIA, CITY_LIST_SORTING, fetchCitySearchCriteria, fetchStatesLookup,
 } from './cities.service'
 
 export async function list(req: Request, res: Response): Promise<void> {
   try {
-    const query   = await parseListQuery(req, 'cities', CITY_SEARCH_CRITERIA)
+    const query   = await parseListQuery(req, 'cities', CITY_SEARCH_CRITERIA, CITY_LIST_SORTING)
     const stateId = parseOptionalQueryId(req, 'stateId') ?? undefined
     res.json(pagedEnvelope(query, await fetchCities(query, stateId)))
   } catch (err) {

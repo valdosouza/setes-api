@@ -16,7 +16,7 @@ function scopeOf(req: Request): service.MerchandiseScope {
 
 export async function list(req: Request, res: Response): Promise<void> {
   try {
-    const query = await parseListQuery(req, 'merchandise', service.MERCHANDISE_SEARCH_CRITERIA)
+    const query = await parseListQuery(req, 'merchandise', service.MERCHANDISE_SEARCH_CRITERIA, service.MERCHANDISE_LIST_SORTING)
     res.json(pagedEnvelope(query, await service.fetchMerchandiseList(query, scopeOf(req))))
   } catch (err) {
     handleError(res, err, 'merchandise GET')

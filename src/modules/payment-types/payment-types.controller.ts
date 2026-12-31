@@ -6,7 +6,7 @@ import { assertClientRequired } from '@shared/field-config'
 import { paymentTypeLinkDto, paymentTypeLinkUpdateDto } from './payment-types.dto'
 import {
   PaymentTypeScope, fetchLinked, fetchCatalog, saveLink, editLink, removeLink,
-  PAYMENT_TYPE_SEARCH_CRITERIA, fetchPaymentTypeSearchCriteria,
+  PAYMENT_TYPE_SEARCH_CRITERIA, PAYMENT_TYPE_LIST_SORTING, fetchPaymentTypeSearchCriteria,
 } from './payment-types.service'
 import { fetchFinancialPlansLookup } from './payment-types.service'
 
@@ -18,7 +18,7 @@ function scopeOf(req: Request): PaymentTypeScope {
 
 export async function list(req: Request, res: Response): Promise<void> {
   try {
-    const query = await parseListQuery(req, 'payment-types', PAYMENT_TYPE_SEARCH_CRITERIA)
+    const query = await parseListQuery(req, 'payment-types', PAYMENT_TYPE_SEARCH_CRITERIA, PAYMENT_TYPE_LIST_SORTING)
     res.json(pagedEnvelope(query, await fetchLinked(query, scopeOf(req))))
   } catch (err) {
     handleError(res, err, 'payment-types GET')

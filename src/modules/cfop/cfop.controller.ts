@@ -6,7 +6,7 @@ import { assertClientRequired } from '@shared/field-config'
 import { cfopCreateDto, cfopUpdateDto, CFOP_CODE_RE } from './cfop.dto'
 import {
   fetchCfopList, fetchCfop, createCfop, editCfop, removeCfop,
-  CFOP_SEARCH_CRITERIA, fetchCfopSearchCriteria,
+  CFOP_SEARCH_CRITERIA, CFOP_LIST_SORTING, fetchCfopSearchCriteria,
 } from './cfop.service'
 
 /** O id do CFOP é STRING (código fiscal) — validação própria, sem parseId. */
@@ -21,7 +21,7 @@ function parseCode(req: Request, res: Response): string | null {
 
 export async function list(req: Request, res: Response): Promise<void> {
   try {
-    const query = await parseListQuery(req, 'cfop', CFOP_SEARCH_CRITERIA)
+    const query = await parseListQuery(req, 'cfop', CFOP_SEARCH_CRITERIA, CFOP_LIST_SORTING)
     res.json(pagedEnvelope(query, await fetchCfopList(query)))
   } catch (err) {
     handleError(res, err, 'cfop GET')

@@ -1,7 +1,7 @@
 import pool from '@shared/db/connection'
 import { HttpError } from '@shared/errors/http-error'
-import { ListQuery, PagedRows, SearchCriterion, escapeLike } from '@shared/list'
-import { entityRoleSearchCriteria, roleStatusSearchCriteria, saveEntityFiscalChain, getEntityFiscalFull } from '@shared/entity'
+import { ListQuery, ListSorting, PagedRows, SearchCriterion, escapeLike, orderBySql } from '@shared/list'
+import { entityRoleListSorting, entityRoleSearchCriteria, roleStatusSearchCriteria, saveEntityFiscalChain, getEntityFiscalFull } from '@shared/entity'
 import {
   CollaboratorInput, CollaboratorListRow, CollaboratorFull,
 } from './collaborators.interface'
@@ -32,6 +32,9 @@ export const COLLABORATOR_SEARCH_CRITERIA: readonly SearchCriterion[] = [
   ...roleStatusSearchCriteria('collaborators', 'c'),
 ]
 
+/** Por que campos a lista ordena (SETES-APP#54) — os do papel, comuns à cadeia. */
+export const COLLABORATOR_LIST_SORTING: ListSorting = entityRoleListSorting('collaborators', 'c')
+
 /**
  * Lista PAGINADA (shared/list): página + COUNT com a MESMA cláusula WHERE
  * (D2). Desempate por c.id (D8) mantém o OFFSET estável.
@@ -54,7 +57,7 @@ export async function listCollaborators(
             e.name_company AS nameCompany,
             c.active
      ${where}
-     ORDER BY e.nick_trade, c.id
+     ORDER BY ${orderBySql(COLLABORATOR_LIST_SORTING, query.sort)}
      LIMIT ? OFFSET ?`,
     [...params, query.pageSize, query.offset]
   )

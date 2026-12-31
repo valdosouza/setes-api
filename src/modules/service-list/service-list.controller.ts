@@ -6,7 +6,7 @@ import { serviceListCreateDto, serviceListUpdateDto, SERVICE_LIST_CODE_RE } from
 import {
   fetchServiceList, fetchServiceListItem, createServiceListItem,
   editServiceListItem, removeServiceListItem,
-  SERVICE_LIST_SEARCH_CRITERIA, fetchServiceListSearchCriteria,
+  SERVICE_LIST_SEARCH_CRITERIA, SERVICE_LIST_LIST_SORTING, fetchServiceListSearchCriteria,
 } from './service-list.service'
 
 /** id de rota é o item da lista (string 'N.NN') — validado pelo regex. */
@@ -22,7 +22,7 @@ function parseCode(req: Request, res: Response): string | null {
 
 export async function list(req: Request, res: Response): Promise<void> {
   try {
-    const query = await parseListQuery(req, 'service-list', SERVICE_LIST_SEARCH_CRITERIA)
+    const query = await parseListQuery(req, 'service-list', SERVICE_LIST_SEARCH_CRITERIA, SERVICE_LIST_LIST_SORTING)
     res.json(pagedEnvelope(query, await fetchServiceList(query)))
   } catch (err) {
     handleError(res, err, 'service-list GET')

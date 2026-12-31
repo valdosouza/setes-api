@@ -5,7 +5,7 @@ import { collaboratorCreateDto, collaboratorUpdateDto } from './collaborators.dt
 import {
   CollaboratorScope, fetchCollaborators, fetchCollaborator,
   createCollaborator, editCollaborator, removeCollaborator,
-  COLLABORATOR_SEARCH_CRITERIA, fetchCollaboratorSearchCriteria,
+  COLLABORATOR_SEARCH_CRITERIA, COLLABORATOR_LIST_SORTING, fetchCollaboratorSearchCriteria,
 } from './collaborators.service'
 
 /** Escopo SEMPRE do JWT (o papel é por institution). */
@@ -16,7 +16,7 @@ function scopeOf(req: Request): CollaboratorScope {
 
 export async function list(req: Request, res: Response): Promise<void> {
   try {
-    const query = await parseListQuery(req, 'collaborators', COLLABORATOR_SEARCH_CRITERIA)
+    const query = await parseListQuery(req, 'collaborators', COLLABORATOR_SEARCH_CRITERIA, COLLABORATOR_LIST_SORTING)
     res.json(pagedEnvelope(query, await fetchCollaborators(query, scopeOf(req))))
   } catch (err) {
     handleError(res, err, 'collaborators GET')

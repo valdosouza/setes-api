@@ -1,6 +1,6 @@
 import pool from '@shared/db/connection'
 import { HttpError } from '@shared/errors/http-error'
-import { ListQuery, PagedRows, SearchCriterion, escapeLike } from '@shared/list'
+import { ListQuery, ListSorting, PagedRows, SearchCriterion, escapeLike, orderBySql } from '@shared/list'
 import { assertSchema } from '@shared/db/schema'
 import { SQL_CLIENT_INTERFACE } from '@shared/catalog/vendor-only'
 import { ModuleRow, ModuleInterfaceLookupRow } from './modules.interface'
@@ -45,6 +45,16 @@ export const MODULE_SEARCH_CRITERIA: readonly SearchCriterion[] = [
   { key: 'description', kind: 'text', labelKey: 'search.modules.description', expr: 'm.description' },
 ]
 
+/** Por que campos a lista ordena (SETES-APP#54). A ordem padrão é a posição no menu. */
+export const MODULE_LIST_SORTING: ListSorting = {
+  options: [
+    { key: 'code', labelKey: 'sort.modules.code', expr: 'm.id', initialDirection: 'asc' },
+    { key: 'description', labelKey: 'sort.modules.description', expr: 'm.description', initialDirection: 'asc' },
+  ],
+  defaultOrder: 'COALESCE(m.position, 999999)',
+  tieBreak:     'm.id',
+}
+
 export async function listModules(
   schemaName: string, query: ListQuery
 ): Promise<PagedRows<ModuleRow>> {
@@ -59,7 +69,7 @@ export async function listModules(
   const [rows] = await pool.query<any[]>(
     `SELECT ${selectFields(s)}
      ${where}
-     ORDER BY COALESCE(m.position, 999999), m.id
+     ORDER BY ${orderBySql(MODULE_LIST_SORTING, query.sort)}
      LIMIT ? OFFSET ?`,
     [...params, query.pageSize, query.offset]
   )

@@ -8,7 +8,7 @@ import {
 import {
   listContracts, getContract, insertContract, updateContract,
   softDeleteContract, listProductsLookup,
-  CONTRACT_SEARCH_CRITERIA, listCustomerLookup, listPaymentTypesLookup,
+  CONTRACT_SEARCH_CRITERIA, CONTRACT_LIST_SORTING, listCustomerLookup, listPaymentTypesLookup,
 } from './contracts.repository'
 
 /**
@@ -26,7 +26,7 @@ export interface ContractScope {
   role?:         string
 }
 
-export { CONTRACT_SEARCH_CRITERIA }
+export { CONTRACT_SEARCH_CRITERIA, CONTRACT_LIST_SORTING }
 
 /** Critérios da pesquisa avançada servidos ao app (D-BA2) — sem expressão SQL. */
 export async function fetchContractSearchCriteria(): Promise<PublicSearchCriterion[]> {

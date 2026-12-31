@@ -3,7 +3,7 @@ import { ListQuery, PagedRows, PublicSearchCriterion, publicCriteria } from '@sh
 import { CfopRow, CfopInput } from './cfop.interface'
 import {
   listCfop, getCfop, cfopCodeExists, insertCfop, updateCfop, deleteCfop,
-  CFOP_SEARCH_CRITERIA,
+  CFOP_SEARCH_CRITERIA, CFOP_LIST_SORTING,
 } from './cfop.repository'
 
 /**
@@ -12,7 +12,7 @@ import {
  * deleted='S'; imutável na edição.
  */
 
-export { CFOP_SEARCH_CRITERIA }
+export { CFOP_SEARCH_CRITERIA, CFOP_LIST_SORTING }
 
 /** Critérios da pesquisa avançada servidos ao app (D-BA2) — sem expressão SQL. */
 export async function fetchCfopSearchCriteria(): Promise<PublicSearchCriterion[]> {

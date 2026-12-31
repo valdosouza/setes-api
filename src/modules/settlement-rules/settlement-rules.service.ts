@@ -8,7 +8,7 @@ import {
   listSettlementRules, getSettlementRule, insertSettlementRule,
   updateSettlementRule, softDeleteSettlementRule,
   listPaymentTypesLookup, listBankAccountsLookup,
-  SETTLEMENT_RULE_SEARCH_CRITERIA,
+  SETTLEMENT_RULE_SEARCH_CRITERIA, SETTLEMENT_RULE_LIST_SORTING,
 } from './settlement-rules.repository'
 
 /**
@@ -24,7 +24,7 @@ export interface SettlementRuleScope {
   institutionId: number
 }
 
-export { SETTLEMENT_RULE_SEARCH_CRITERIA }
+export { SETTLEMENT_RULE_SEARCH_CRITERIA, SETTLEMENT_RULE_LIST_SORTING }
 
 /** Critérios da pesquisa avançada servidos ao app (D-BA2) — sem expressão SQL. */
 export async function fetchSettlementRuleSearchCriteria(): Promise<PublicSearchCriterion[]> {

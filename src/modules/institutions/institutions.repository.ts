@@ -1,6 +1,6 @@
 import pool from '@shared/db/connection'
 import { HttpError } from '@shared/errors/http-error'
-import { ListQuery, PagedRows, SearchCriterion, escapeLike } from '@shared/list'
+import { ListQuery, ListSorting, PagedRows, SearchCriterion, escapeLike, orderBySql } from '@shared/list'
 import { entityRoleSearchCriteria, roleStatusSearchCriteria, saveEntityFiscalChain, getEntityFiscalFull } from '@shared/entity'
 import { SETES_INSTITUTION_ID, SETES_SCHEMA } from '@shared/auth/roles'
 import { pendingInviteSql } from '@shared/user/invite'
@@ -36,6 +36,18 @@ export const INSTITUTION_SEARCH_CRITERIA: readonly SearchCriterion[] = [
   ...roleStatusSearchCriteria('institutions', 'i'),
 ]
 
+/** Por que campos a lista ordena (SETES-APP#54). */
+export const INSTITUTION_LIST_SORTING: ListSorting = {
+  options: [
+    { key: 'code', labelKey: 'sort.institutions.code', expr: 'i.id', initialDirection: 'asc' },
+    { key: 'nickTrade', labelKey: 'sort.institutions.nickTrade',
+      expr: 'COALESCE(e.nick_trade, e.name_company)', initialDirection: 'asc' },
+    { key: 'schemaName', labelKey: 'sort.institutions.schemaName', expr: 'i.schema_name', initialDirection: 'asc' },
+  ],
+  defaultOrder: 'e.nick_trade',
+  tieBreak:     'i.id',
+}
+
 /**
  * Lista PAGINADA (shared/list): página + COUNT com a MESMA cláusula WHERE
  * (D2). Desempate por i.id (D8) mantém o OFFSET estável.
@@ -58,7 +70,7 @@ export async function listInstitutions(query: ListQuery): Promise<PagedRows<Inst
             i.active,
             i.source_kind  AS sourceKind
      ${where}
-     ORDER BY e.nick_trade, i.id
+     ORDER BY ${orderBySql(INSTITUTION_LIST_SORTING, query.sort)}
      LIMIT ? OFFSET ?`,
     [...params, query.pageSize, query.offset]
   )

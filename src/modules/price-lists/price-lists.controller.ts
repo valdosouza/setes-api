@@ -7,7 +7,7 @@ import { priceListDto } from './price-lists.dto'
 import {
   PriceListScope, fetchPriceLists, fetchPriceList, createPriceList,
   editPriceList, removePriceList,
-  PRICE_LIST_SEARCH_CRITERIA, fetchPriceListSearchCriteria,
+  PRICE_LIST_SEARCH_CRITERIA, PRICE_LIST_LIST_SORTING, fetchPriceListSearchCriteria,
 } from './price-lists.service'
 
 /** Escopo SEMPRE do JWT (cadastro por institution). */
@@ -18,7 +18,7 @@ function scopeOf(req: Request): PriceListScope {
 
 export async function list(req: Request, res: Response): Promise<void> {
   try {
-    const query = await parseListQuery(req, 'price-lists', PRICE_LIST_SEARCH_CRITERIA)
+    const query = await parseListQuery(req, 'price-lists', PRICE_LIST_SEARCH_CRITERIA, PRICE_LIST_LIST_SORTING)
     res.json(pagedEnvelope(query, await fetchPriceLists(query, scopeOf(req))))
   } catch (err) {
     handleError(res, err, 'price-lists GET')

@@ -7,7 +7,7 @@ import { moduleBodyDto } from './modules.dto'
 import {
   fetchModules, fetchModule, fetchEligibleInterfaces,
   createModule, editModule, removeModule,
-  MODULE_SEARCH_CRITERIA, fetchModuleSearchCriteria,
+  MODULE_SEARCH_CRITERIA, MODULE_LIST_SORTING, fetchModuleSearchCriteria,
 } from './modules.service'
 
 /**
@@ -17,7 +17,7 @@ import {
 
 export async function list(req: Request, res: Response): Promise<void> {
   try {
-    const query = await parseListQuery(req, 'modules', MODULE_SEARCH_CRITERIA)
+    const query = await parseListQuery(req, 'modules', MODULE_SEARCH_CRITERIA, MODULE_LIST_SORTING)
     res.json(pagedEnvelope(query, await fetchModules(req.institution!.schemaName, query)))
   } catch (err) {
     handleError(res, err, 'modules GET')

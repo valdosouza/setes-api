@@ -4,7 +4,7 @@ import { handleError, parseBody, parseId } from '@shared/http/controller-utils'
 import { parseListQuery, pagedEnvelope } from '@shared/list'
 import { configValueDto } from './interface-configs.dto'
 import {
-  fetchVitrine, fetchVitrineSearchCriteria, INTERFACE_CONFIG_SEARCH_CRITERIA, fetchResolvedConfigs, fetchResolvedConfigsByKey,
+  fetchVitrine, fetchVitrineSearchCriteria, INTERFACE_CONFIG_SEARCH_CRITERIA, INTERFACE_CONFIG_LIST_SORTING, fetchResolvedConfigs, fetchResolvedConfigsByKey,
   saveConfigValue, saveConfigValueByKey,
 } from './interface-configs.service'
 import { ErrorCodes } from '@shared/errors/error-codes'
@@ -14,7 +14,7 @@ const MODULE_KEY_RE  = /^[a-z][a-z0-9_-]{0,99}$/
 
 export async function list(req: Request, res: Response): Promise<void> {
   try {
-    const query = await parseListQuery(req, 'interface-configs', INTERFACE_CONFIG_SEARCH_CRITERIA)
+    const query = await parseListQuery(req, 'interface-configs', INTERFACE_CONFIG_SEARCH_CRITERIA, INTERFACE_CONFIG_LIST_SORTING)
     res.json(pagedEnvelope(query, await fetchVitrine(req.institution!, query)))
   } catch (err) {
     handleError(res, err, 'interface-configs GET')

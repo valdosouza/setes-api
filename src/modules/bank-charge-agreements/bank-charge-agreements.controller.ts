@@ -8,7 +8,7 @@ import { chargeAgreementDto } from './bank-charge-agreements.dto'
 import {
   ChargeAgreementScope, fetchChargeAgreements, fetchChargeAgreement, createChargeAgreement,
   editChargeAgreement, removeChargeAgreement, fetchBankAccountsLookup,
-  CHARGE_AGREEMENT_SEARCH_CRITERIA, fetchChargeAgreementSearchCriteria,
+  CHARGE_AGREEMENT_SEARCH_CRITERIA, CHARGE_AGREEMENT_LIST_SORTING, fetchChargeAgreementSearchCriteria,
 } from './bank-charge-agreements.service'
 
 /** Escopo SEMPRE do JWT (cadastro por institution). */
@@ -19,7 +19,7 @@ function scopeOf(req: Request): ChargeAgreementScope {
 
 export async function list(req: Request, res: Response): Promise<void> {
   try {
-    const query = await parseListQuery(req, 'bank-charge-agreements', CHARGE_AGREEMENT_SEARCH_CRITERIA)
+    const query = await parseListQuery(req, 'bank-charge-agreements', CHARGE_AGREEMENT_SEARCH_CRITERIA, CHARGE_AGREEMENT_LIST_SORTING)
     res.json(pagedEnvelope(query, await fetchChargeAgreements(query, scopeOf(req))))
   } catch (err) {
     handleError(res, err, 'bank-charge-agreements GET')

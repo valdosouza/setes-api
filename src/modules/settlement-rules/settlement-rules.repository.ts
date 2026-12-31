@@ -1,7 +1,7 @@
 import pool from '@shared/db/connection'
 import { HttpError } from '@shared/errors/http-error'
 import { assertSchemaName } from '@shared/field-config'
-import { ListQuery, PagedRows, SearchCriterion, escapeLike } from '@shared/list'
+import { ListQuery, ListSorting, PagedRows, SearchCriterion, escapeLike, orderBySql } from '@shared/list'
 import {
   SettlementRuleListRow, SettlementRuleFull, SettlementRuleInput,
   SettlementRuleCreateInput, PaymentTypeLookupRow, BankAccountLookupRow,
@@ -15,15 +15,17 @@ import {
  * D1); conta > 0 validada em tb_bank_account na transação (regra 2).
  */
 
+const ACCOUNT_LABEL = `CASE WHEN c.tb_bank_account_id > 0 AND a.id IS NOT NULL
+       THEN CONCAT(COALESCE(b.description, ''), ' — ',
+                      COALESCE(a.agency, ''), '/', COALESCE(a.number, ''))
+       ELSE NULL END`
+
 const LIST_FIELDS = `c.tb_payment_types_id AS id,
             c.tb_payment_types_id AS paymentTypeId,
             pt.description        AS paymentTypeDescription,
             pt.kind               AS paymentTypeKind,
             c.tb_bank_account_id  AS bankAccountId,
-            CASE WHEN c.tb_bank_account_id > 0 AND a.id IS NOT NULL
-                 THEN CONCAT(COALESCE(b.description, ''), ' — ',
-                             COALESCE(a.agency, ''), '/', COALESCE(a.number, ''))
-                 ELSE NULL END   AS bankAccountLabel,
+            ${ACCOUNT_LABEL}   AS bankAccountLabel,
             c.fee_rate            AS feeRate,
             c.payment_term        AS paymentTerm,
             DATE_FORMAT(c.expiration_date, '%Y-%m-%d') AS expirationDate`
@@ -53,6 +55,22 @@ export const SETTLEMENT_RULE_SEARCH_CRITERIA: readonly SearchCriterion[] = [
   { key: 'expirationDate', kind: 'date', labelKey: 'search.settlement-rules.expirationDate', expr: 'c.expiration_date' },
 ]
 
+/** Por que campos a lista ordena (SETES-APP#54). Conta de destino pelo rótulo inteiro da linha; caixa (sem conta) vai ao fim. */
+export const SETTLEMENT_RULE_LIST_SORTING: ListSorting = {
+  options: [
+    { key: 'paymentType', labelKey: 'sort.settlement-rules.paymentType',
+      expr: 'pt.description', initialDirection: 'asc' },
+    { key: 'bankAccount', labelKey: 'sort.settlement-rules.bankAccount', expr: ACCOUNT_LABEL, initialDirection: 'asc' },
+    { key: 'feeRate', labelKey: 'sort.settlement-rules.feeRate', expr: 'c.fee_rate', initialDirection: 'desc' },
+    { key: 'paymentTerm', labelKey: 'sort.settlement-rules.paymentTerm',
+      expr: 'c.payment_term', initialDirection: 'desc' },
+    { key: 'expirationDate', labelKey: 'sort.settlement-rules.expirationDate',
+      expr: 'c.expiration_date', initialDirection: 'desc' },
+  ],
+  defaultOrder: 'pt.description',
+  tieBreak:     'c.tb_payment_types_id',
+}
+
 /** Lista PAGINADA (shared/list): página + COUNT com a MESMA where (D2 da paginação). */
 export async function listSettlementRules(
   query: ListQuery, schemaName: string, institutionId: number
@@ -69,7 +87,7 @@ export async function listSettlementRules(
   const [rows] = await pool.query<any[]>(
     `SELECT ${LIST_FIELDS}
      ${where}
-     ORDER BY pt.description, c.tb_payment_types_id
+     ORDER BY ${orderBySql(SETTLEMENT_RULE_LIST_SORTING, query.sort)}
      LIMIT ? OFFSET ?`,
     [...params, query.pageSize, query.offset]
   )

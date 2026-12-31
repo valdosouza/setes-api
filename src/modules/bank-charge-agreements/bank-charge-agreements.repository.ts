@@ -1,7 +1,7 @@
 import pool from '@shared/db/connection'
 import { HttpError } from '@shared/errors/http-error'
 import { assertSchemaName } from '@shared/field-config'
-import { ListQuery, PagedRows, SearchCriterion, escapeLike } from '@shared/list'
+import { ListQuery, ListSorting, PagedRows, SearchCriterion, escapeLike, orderBySql } from '@shared/list'
 import {
   ChargeAgreementListRow, ChargeAgreementFull, ChargeAgreementInput, BankAccountLookupRow,
 } from './bank-charge-agreements.interface'
@@ -41,6 +41,19 @@ export const CHARGE_AGREEMENT_SEARCH_CRITERIA: readonly SearchCriterion[] = [
     expr: 'ag.active', boolValues: ['S', 'N'] },
 ]
 
+/** Por que campos a lista ordena (SETES-APP#54). Conta corrente pelo rótulo inteiro, como na linha. */
+export const CHARGE_AGREEMENT_LIST_SORTING: ListSorting = {
+  options: [
+    { key: 'code', labelKey: 'sort.bank-charge-agreements.code', expr: 'ag.id', initialDirection: 'asc' },
+    { key: 'agreement', labelKey: 'sort.bank-charge-agreements.agreement',
+      expr: 'ag.agreement', initialDirection: 'asc' },
+    { key: 'bankAccount', labelKey: 'sort.bank-charge-agreements.bankAccount',
+      expr: ACCOUNT_LABEL, initialDirection: 'asc' },
+  ],
+  defaultOrder: 'ag.agreement',
+  tieBreak:     'ag.id',
+}
+
 /** Lista PAGINADA: página + COUNT com a MESMA where (D2 da paginação). */
 export async function listChargeAgreements(
   query: ListQuery, schemaName: string, institutionId: number
@@ -57,7 +70,7 @@ export async function listChargeAgreements(
   const [rows] = await pool.query<any[]>(
     `SELECT ${LIST_FIELDS}
      ${where}
-     ORDER BY ag.agreement, ag.id
+     ORDER BY ${orderBySql(CHARGE_AGREEMENT_LIST_SORTING, query.sort)}
      LIMIT ? OFFSET ?`,
     [...params, query.pageSize, query.offset]
   )

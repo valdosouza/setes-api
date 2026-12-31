@@ -6,7 +6,7 @@ import {
 import {
   listChargeAgreements, getChargeAgreement, insertChargeAgreement,
   updateChargeAgreement, softDeleteChargeAgreement, listBankAccountsLookup,
-  CHARGE_AGREEMENT_SEARCH_CRITERIA,
+  CHARGE_AGREEMENT_SEARCH_CRITERIA, CHARGE_AGREEMENT_LIST_SORTING,
 } from './bank-charge-agreements.repository'
 
 /** Regras do módulo: escopo SEMPRE da institution do JWT; conta validada na transação. */
@@ -15,7 +15,7 @@ export interface ChargeAgreementScope {
   institutionId: number
 }
 
-export { CHARGE_AGREEMENT_SEARCH_CRITERIA }
+export { CHARGE_AGREEMENT_SEARCH_CRITERIA, CHARGE_AGREEMENT_LIST_SORTING }
 
 /** Critérios da pesquisa avançada servidos ao app (D-BA2) — sem expressão SQL. */
 export async function fetchChargeAgreementSearchCriteria(): Promise<PublicSearchCriterion[]> {

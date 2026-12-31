@@ -6,7 +6,7 @@ import { assertClientRequired } from '@shared/field-config'
 import { countryCreateDto, countryUpdateDto } from './countries.dto'
 import {
   fetchCountries, fetchCountry, createCountry, editCountry, removeCountry,
-  COUNTRY_SEARCH_CRITERIA, fetchCountrySearchCriteria,
+  COUNTRY_SEARCH_CRITERIA, COUNTRY_LIST_SORTING, fetchCountrySearchCriteria,
 } from './countries.service'
 
 /**
@@ -16,7 +16,7 @@ import {
 
 export async function list(req: Request, res: Response): Promise<void> {
   try {
-    const query = await parseListQuery(req, 'countries', COUNTRY_SEARCH_CRITERIA)
+    const query = await parseListQuery(req, 'countries', COUNTRY_SEARCH_CRITERIA, COUNTRY_LIST_SORTING)
     res.json(pagedEnvelope(query, await fetchCountries(query)))
   } catch (err) {
     handleError(res, err, 'countries GET')

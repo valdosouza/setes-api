@@ -7,7 +7,7 @@ import {
 import {
   listServiceTaxRules, getServiceTaxRule, insertServiceTaxRule,
   updateServiceTaxRule, softDeleteServiceTaxRule, listServiceListLookup, listNationalCodeLookup,
-  SERVICE_TAX_RULE_SEARCH_CRITERIA, listCitiesLookup,
+  SERVICE_TAX_RULE_SEARCH_CRITERIA, SERVICE_TAX_RULE_LIST_SORTING, listCitiesLookup,
 } from './service-tax-rules.repository'
 
 /**
@@ -21,7 +21,7 @@ export interface ServiceTaxRuleScope {
   institutionId: number
 }
 
-export { SERVICE_TAX_RULE_SEARCH_CRITERIA }
+export { SERVICE_TAX_RULE_SEARCH_CRITERIA, SERVICE_TAX_RULE_LIST_SORTING }
 
 /** Critérios da pesquisa avançada servidos ao app (D-BA2) — sem expressão SQL. */
 export async function fetchServiceTaxRuleSearchCriteria(): Promise<PublicSearchCriterion[]> {

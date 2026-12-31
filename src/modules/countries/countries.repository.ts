@@ -1,5 +1,5 @@
 import pool from '@shared/db/connection'
-import { ListQuery, PagedRows, SearchCriterion, escapeLike } from '@shared/list'
+import { ListQuery, ListSorting, PagedRows, SearchCriterion, escapeLike, orderBySql } from '@shared/list'
 import { CountryRow } from './countries.interface'
 
 /**
@@ -10,6 +10,16 @@ import { CountryRow } from './countries.interface'
 export const COUNTRY_SEARCH_CRITERIA: readonly SearchCriterion[] = [
   { key: 'name', kind: 'text', labelKey: 'search.countries.name', expr: 'name' },
 ]
+
+/** Por que campos a lista ordena (SETES-APP#54). */
+export const COUNTRY_LIST_SORTING: ListSorting = {
+  options: [
+    { key: 'code', labelKey: 'sort.countries.code', expr: 'id', initialDirection: 'asc' },
+    { key: 'name', labelKey: 'sort.countries.name', expr: 'name', initialDirection: 'asc' },
+  ],
+  defaultOrder: 'name',
+  tieBreak:     'id',
+}
 
 /**
  * Lista PAGINADA (shared/list): página + COUNT com a MESMA cláusula WHERE
@@ -26,7 +36,7 @@ export async function listCountries(query: ListQuery): Promise<PagedRows<Country
   const [rows] = await pool.query<any[]>(
     `SELECT id, name
      ${where}
-     ORDER BY name, id
+     ORDER BY ${orderBySql(COUNTRY_LIST_SORTING, query.sort)}
      LIMIT ? OFFSET ?`,
     [...params, query.pageSize, query.offset]
   )

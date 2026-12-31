@@ -3,7 +3,7 @@ import pool from '@shared/db/connection'
 import { HttpError } from '@shared/errors/http-error'
 import { ErrorCodes } from '@shared/errors/error-codes'
 import { assertSchemaName } from '@shared/field-config'
-import { ListQuery, PagedRows, SearchCriterion, escapeLike } from '@shared/list'
+import { ListQuery, ListSorting, PagedRows, SearchCriterion, escapeLike, orderBySql } from '@shared/list'
 import { TAX_RULE_ORIGINS, TAX_RULE_PURPOSES, countTaxRulesForProduct } from '@shared/tax-rule'
 import { allocateProductId, assertIdentifierFree, identifierOrId, lockForIdentifierChange } from '@shared/product-id'
 import { gtinIdentity } from '@shared/validation'
@@ -43,6 +43,20 @@ export const MERCHANDISE_SEARCH_CRITERIA: readonly SearchCriterion[] = [
   { key: 'active', kind: 'bool', labelKey: 'search.merchandise.active', expr: "COALESCE(p.active, 'S')", boolValues: ['S', 'N'] },
 ]
 
+/** Por que campos a lista ordena (SETES-APP#54). O identificador é texto de tamanho variável: o LPAD (até o tamanho da coluna) ordena como número. */
+export const MERCHANDISE_LIST_SORTING: ListSorting = {
+  options: [
+    { key: 'code', labelKey: 'sort.merchandise.code', expr: 'p.id', initialDirection: 'asc' },
+    { key: 'description', labelKey: 'sort.merchandise.description', expr: 'p.description', initialDirection: 'asc' },
+    { key: 'identifier', labelKey: 'sort.merchandise.identifier',
+      expr: "LPAD(NULLIF(p.identifier, ''), 50, '0')", initialDirection: 'asc' },
+    { key: 'categoryDescription', labelKey: 'sort.merchandise.categoryDescription',
+      expr: 'c.description', initialDirection: 'asc' },
+  ],
+  defaultOrder: 'p.description',
+  tieBreak:     'p.id',
+}
+
 const KIND_WHERE = merchandiseKindSql('p')
 
 /** Lista PAGINADA (shared/list): página + COUNT com a MESMA where. Filtro rápido: descrição/código (contém) OU GTIN (exato). */
@@ -77,7 +91,7 @@ export async function listMerchandise(
             m.ncm            AS ncm,
             COALESCE(p.active, 'S') AS active
      ${where}
-     ORDER BY p.description, p.id
+     ORDER BY ${orderBySql(MERCHANDISE_LIST_SORTING, query.sort)}
      LIMIT ? OFFSET ?`,
     [...params, query.pageSize, query.offset]
   )
