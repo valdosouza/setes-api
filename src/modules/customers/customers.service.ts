@@ -10,11 +10,11 @@ import {
   insertCustomerCascade, updateCustomerCascade, deleteCustomer,
   listSalesmanLookup, listCarrierLookup,
   getCustomerPartnership, setCustomerPartnership,
-  CUSTOMER_SEARCH_CRITERIA,
+  CUSTOMER_SEARCH_CRITERIA, CUSTOMER_LIST_SORTING,
 } from './customers.repository'
 import { listCollaboratorLookup, CollaboratorLookupRow } from './customers.repository'
 
-export { CUSTOMER_SEARCH_CRITERIA }
+export { CUSTOMER_SEARCH_CRITERIA, CUSTOMER_LIST_SORTING }
 
 /**
  * Regras do módulo customers (Fase 3 Entidade Única): o reuso por documento

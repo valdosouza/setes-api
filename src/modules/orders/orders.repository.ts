@@ -8,7 +8,7 @@ import { assertSchemaName } from '@shared/field-config'
 import { assertOrderSumsFit } from '@shared/validation'
 import { withDeadlockRetry } from '@shared/db/deadlock-retry'
 import { lockInstitutionCounters } from '@shared/db/counters'
-import { ListQuery, PagedRows, escapeLike, SearchCriterion } from '@shared/list'
+import { ListQuery, ListSorting, PagedRows, escapeLike, orderBySql, SearchCriterion } from '@shared/list'
 import { assertOrderOpen, getOrderFinancialBase } from '@shared/order'
 import { getOrderBilling, upsertOrderBilling, normalizeDeadline, parseDeadline } from '@shared/order-billing'
 import {
@@ -49,6 +49,29 @@ export const ORDER_SEARCH_CRITERIA: readonly SearchCriterion[] = [
     expr: 'ob.tb_payment_types_id', lookup: '/api/orders/payment-types-lookup' },
   { key: 'hasService', kind: 'bool', labelKey: 'search.orders.hasService', expr: 'os.id IS NOT NULL' },
 ]
+
+/**
+ * Por que campos a lista de pedidos ordena (PAG.E3.P1) — as expressões do que a linha mostra.
+ * O "abertos primeiro" é só da ordem padrão: a escolhida vale por inteiro. O desempate é o resto
+ * da chave primária da tb_order_sale (o id sozinho se repete entre terminais).
+ */
+export const ORDER_LIST_SORTING: ListSorting = {
+  options: [
+    { key: 'number', labelKey: 'sort.orders.number', expr: 'COALESCE(s.number, s.id)', initialDirection: 'desc' },
+    { key: 'customerName', labelKey: 'sort.orders.customerName',
+      expr: 'COALESCE(ce.nick_trade, ce.name_company)', initialDirection: 'asc' },
+    { key: 'salesman', labelKey: 'sort.orders.salesman',
+      expr: 'COALESCE(se.nick_trade, se.name_company)', initialDirection: 'asc' },
+    { key: 'dtRecord', labelKey: 'sort.orders.dtRecord', expr: 'o.dt_record', initialDirection: 'desc' },
+    { key: 'totalValue', labelKey: 'sort.orders.totalValue',
+      expr: 'COALESCE(t.total_value, 0)', initialDirection: 'desc' },
+    // coluna GERADA numérica (migration 045): vale 0 na nota sem número — aqui, vazio
+    { key: 'invoiceNumber', labelKey: 'sort.orders.invoiceNumber',
+      expr: 'NULLIF(inv.number_seq, 0)', initialDirection: 'desc' },
+  ],
+  defaultOrder: `(o.status = 'A') DESC, s.number DESC`,
+  tieBreak:     's.id DESC, s.terminal, s.tb_salesman_id',
+}
 
 /**
  * Repositório do Pedido de Venda/Conjugado. Backbone tb_order + ramo
@@ -114,7 +137,7 @@ export async function listOrders(
             inv.model AS invoiceModel,
             inv.number AS invoiceNumber
      ${where}
-     ORDER BY (o.status = 'A') DESC, s.number DESC, s.id DESC
+     ORDER BY ${orderBySql(ORDER_LIST_SORTING, query.sort)}
      LIMIT ? OFFSET ?`,
     [...params, query.pageSize, query.offset]
   )

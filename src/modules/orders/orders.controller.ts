@@ -8,7 +8,7 @@ import {
   OrdersScope, fetchOrders, fetchOrder, createOrder, createItem,
   editItem, deleteItem, removeOrder, fetchProductsLookup,
   fetchNegotiation, updateNegotiation, fetchPaymentTypesLookup, fetchBanksLookup,
-  ORDER_SEARCH_CRITERIA, fetchOrderSearchCriteria, fetchCustomerLookup, fetchSalesmanLookup,
+  ORDER_SEARCH_CRITERIA, ORDER_LIST_SORTING, fetchOrderSearchCriteria, fetchCustomerLookup, fetchSalesmanLookup,
 } from './orders.service'
 import { fetchActiveSalesmanLookup } from './orders.service'
 
@@ -30,7 +30,7 @@ export async function list(req: Request, res: Response): Promise<void> {
   try {
     const status = String(req.query.status ?? '')
     const parsed = status === 'A' || status === 'F' ? status : ''
-    const query = await parseListQuery(req, 'orders', ORDER_SEARCH_CRITERIA)
+    const query = await parseListQuery(req, 'orders', ORDER_SEARCH_CRITERIA, ORDER_LIST_SORTING)
     res.json(pagedEnvelope(query, await fetchOrders(parsed, query, scopeOf(req))))
   } catch (err) {
     handleError(res, err, 'orders GET')
