@@ -5,6 +5,7 @@ import pool from '@shared/db/connection'
 import { merchandiseKindSql } from '@shared/product-kind'
 import { HttpError } from '@shared/errors/http-error'
 import { assertSchemaName } from '@shared/field-config'
+import { assertOrderSumsFit } from '@shared/validation'
 import { withDeadlockRetry } from '@shared/db/deadlock-retry'
 import { lockInstitutionCounters } from '@shared/db/counters'
 import { ListQuery, PagedRows, escapeLike, SearchCriterion } from '@shared/list'
@@ -202,8 +203,16 @@ export async function listProductsLookup(
 // Helpers transacionais
 // ---------------------------------------------------------------------
 
+/**
+ * Recalcula o `tb_order_totalizer` do pedido. Com `refuse` (setes-api:NFE.E3.P1, PM-69), confere ANTES de gravar que as somas
+ * lidas cabem nas colunas do totalizador (`assertOrderSumsFit`) e lança 422 se não couberem — a transação de quem chamou desfaz
+ * tudo. `refuse` é o campo do corpo que vai em `fields`, ou `true` quando o ato não tem campo. Passa `refuse` quem INCLUI ou
+ * ALTERA item; a exclusão não passa (só diminui a soma: o pedido que já está acima do teto tem de poder ser reduzido), nem o
+ * faturamento (não mexe em item). A cerca `nfe-e3-p1-item-value.test.ts` conta as chamadas com e sem.
+ */
 async function recalcTotalizer(
-  conn: PoolConnection, schemaName: string, institutionId: number, orderId: number
+  conn: PoolConnection, schemaName: string, institutionId: number, orderId: number,
+  opts: { refuse?: string | true } = {}
 ): Promise<number> {
   const [sums] = await conn.query<any[]>(
     `SELECT COUNT(*)                                   AS itemsQtde,
@@ -216,6 +225,7 @@ async function recalcTotalizer(
     [orderId, institutionId]
   )
   const s = sums[0]
+  if (opts.refuse) assertOrderSumsFit(s, opts.refuse === true ? undefined : opts.refuse)
   const total = Math.round((Number(s.productValue) - Number(s.discountValue)) * 100) / 100
   await conn.query(
     `INSERT INTO \`${schemaName}\`.tb_order_totalizer
@@ -403,7 +413,7 @@ export async function addItem(
 
     const itemId = await insertItem(conn, schemaName, institutionId, orderId,
       isService ? SERVICE_KIND : SALE_KIND, input)
-    await recalcTotalizer(conn, schemaName, institutionId, orderId)
+    await recalcTotalizer(conn, schemaName, institutionId, orderId, { refuse: 'unitValue' })
 
     await conn.commit()
     return itemId
@@ -439,7 +449,7 @@ export async function updateItem(
     if (result.affectedRows === 0) {
       throw new HttpError(404, `Item ${itemId} não encontrado no pedido ${orderId}`)
     }
-    await recalcTotalizer(conn, schemaName, institutionId, orderId)
+    await recalcTotalizer(conn, schemaName, institutionId, orderId, { refuse: 'unitValue' })
 
     await conn.commit()
   } catch (err) {

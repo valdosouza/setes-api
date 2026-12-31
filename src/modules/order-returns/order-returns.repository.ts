@@ -5,6 +5,7 @@ import { merchandiseKindSql } from '@shared/product-kind'
 import { assertOrderOpen } from '@shared/order'
 import { HttpError } from '@shared/errors/http-error'
 import { assertSchemaName } from '@shared/field-config'
+import { assertItemQuantityFits, assertOrderSumsFit, itemTotalFits } from '@shared/validation'
 import { ListQuery, PagedRows, escapeLike, SearchCriterion } from '@shared/list'
 import { withDeadlockRetry } from '@shared/db/deadlock-retry'
 import { lockInstitutionCounters } from '@shared/db/counters'
@@ -226,8 +227,16 @@ export async function getReturnableProducts(
 // Helpers transacionais (molde orders — máquina de estados no repositório)
 // ---------------------------------------------------------------------
 
+/**
+ * Recalcula o `tb_order_totalizer` da devolução (sem desconto). Com `refuse` (setes-api:NFE.E3.P1, PM-69), confere ANTES de gravar que as somas
+ * lidas cabem nas colunas do totalizador (`assertOrderSumsFit`) e lança 422 se não couberem — a transação de quem chamou desfaz
+ * tudo. `refuse` é o campo do corpo que vai em `fields`, ou `true` quando o ato não tem campo. Passa `refuse` quem INCLUI ou
+ * ALTERA item; a exclusão não passa (só diminui a soma: o pedido que já está acima do teto tem de poder ser reduzido), nem o
+ * faturamento (não mexe em item). A cerca `nfe-e3-p1-item-value.test.ts` conta as chamadas com e sem.
+ */
 async function recalcTotalizer(
-  conn: PoolConnection, schemaName: string, institutionId: number, orderId: number
+  conn: PoolConnection, schemaName: string, institutionId: number, orderId: number,
+  opts: { refuse?: string | true } = {}
 ): Promise<void> {
   const [sums] = await conn.query<any[]>(
     `SELECT COUNT(*)                                AS itemsQtde,
@@ -239,6 +248,8 @@ async function recalcTotalizer(
     [orderId, institutionId]
   )
   const s = sums[0]
+  // a devolução não tem desconto (grava 0 no totalizador): a terceira soma da guarda é 0
+  if (opts.refuse) assertOrderSumsFit({ ...s, discountValue: 0 }, opts.refuse === true ? undefined : opts.refuse)
   const total = Math.round(Number(s.productValue) * 100) / 100
   await conn.query(
     `INSERT INTO \`${schemaName}\`.tb_order_totalizer
@@ -299,6 +310,21 @@ export async function openReturn(
     throw new HttpError(422, 'Pedido sem saldo devolvível',
       [{ field: 'saleOrderId', message: 'Todos os itens já foram devolvidos ou estão em devolução aberta' }],
       'NOTHING_RETURNABLE')
+  }
+  // NFE.E3.P1: a quantidade de cada item é o vendido do produto SOMADO nas linhas da venda — pode passar do que a coluna do item
+  // guarda sem que nenhuma linha passe. Recusa antes de qualquer gravação (gravada, seria cortada antes de a soma ser lida).
+  // E o valor do item é essa quantidade somada × o unitário da linha MAIS RECENTE do produto (`getReturnableProducts`, decisão
+  // 2026-08-24): com o mesmo produto em linhas de preços muito diferentes, o total do item passa do teto numa venda pequena
+  // (10.000 × R$ 1,00 e 1 × R$ 9.000,00 viram 10.001 × R$ 9.000,00). A recusa diz o produto e a conta — a da soma, sozinha, não diria.
+  for (const rp of returnable) {
+    assertItemQuantityFits(rp.available)
+    if (!itemTotalFits(rp.available, rp.unitValue)) {
+      const quantity = rp.available.toLocaleString('pt-BR', { maximumFractionDigits: 4 })
+      const unit = rp.unitValue.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 6 })
+      throw new HttpError(422,
+        `A devolução não abre: o produto ${rp.productId} entra com a quantidade vendida somada (${quantity}) × o valor ` +
+        `unitário da linha mais recente da venda (R$ ${unit}), e esse total passa de R$ 9.999.999,99, o maior que o pedido guarda`)
+    }
   }
 
   // N2 (re-score socrático da Rodada 3): abrir devolução cunha MAX(id)+1 e
@@ -393,7 +419,7 @@ export async function openReturn(
            rp.available, rp.unitValue]
         )
       }
-      await recalcTotalizer(conn, schemaName, institutionId, id)
+      await recalcTotalizer(conn, schemaName, institutionId, id, { refuse: true })
 
       await conn.commit()
       return id
@@ -454,7 +480,7 @@ export async function updateItemQuantity(
     if (result.affectedRows === 0) {
       throw new HttpError(404, `Item ${itemId} não encontrado na devolução ${orderId}`)
     }
-    await recalcTotalizer(conn, schemaName, institutionId, orderId)
+    await recalcTotalizer(conn, schemaName, institutionId, orderId, { refuse: 'quantity' })
 
     await conn.commit()
   } catch (err) {

@@ -11,6 +11,7 @@ import { assertServiceProduct, serviceProductIssue } from '@shared/service-produ
 import { toCents } from '@shared/money'   // Q-G27: guarda única virou peça
 import { isLockWaitTimeout, isDeadlock } from '@shared/db/contention'
 import { assertSchemaName } from '@shared/field-config'
+import { assertOrderSumsFit } from '@shared/validation'
 import { ListQuery, PagedRows, SearchCriterion, escapeLike } from '@shared/list'
 import { upsertOrderBilling } from '@shared/order-billing'
 import { issueInvoice, InvoiceServiceDraft } from '@shared/invoice'
@@ -241,9 +242,16 @@ export async function listProductsLookup(
 // Helpers transacionais
 // ---------------------------------------------------------------------
 
-/** Recalcula o tb_order_totalizer da ordem (upsert — PK id/inst/terminal). */
+/**
+ * Recalcula o `tb_order_totalizer` da ordem (upsert — PK id/inst/terminal). Com `refuse` (setes-api:NFE.E3.P1, PM-69), confere ANTES de gravar que as somas
+ * lidas cabem nas colunas do totalizador (`assertOrderSumsFit`) e lança 422 se não couberem — a transação de quem chamou desfaz
+ * tudo. `refuse` é o campo do corpo que vai em `fields`, ou `true` quando o ato não tem campo. Passa `refuse` quem INCLUI ou
+ * ALTERA item; a exclusão não passa (só diminui a soma: o pedido que já está acima do teto tem de poder ser reduzido), nem o
+ * faturamento (não mexe em item). A cerca `nfe-e3-p1-item-value.test.ts` conta as chamadas com e sem.
+ */
 async function recalcTotalizer(
-  conn: PoolConnection, schemaName: string, institutionId: number, orderId: number
+  conn: PoolConnection, schemaName: string, institutionId: number, orderId: number,
+  opts: { refuse?: string | true } = {}
 ): Promise<number> {
   const [sums] = await conn.query<any[]>(
     `SELECT COUNT(*)                                   AS itemsQtde,
@@ -256,6 +264,7 @@ async function recalcTotalizer(
     [orderId, institutionId]
   )
   const s = sums[0]
+  if (opts.refuse) assertOrderSumsFit(s, opts.refuse === true ? undefined : opts.refuse)
   const total = Math.round((Number(s.productValue) - Number(s.discountValue)) * 100) / 100
   await conn.query(
     `INSERT INTO \`${schemaName}\`.tb_order_totalizer
@@ -461,7 +470,7 @@ export async function addItem(
     assertItemValue(input)
 
     const itemId = await insertServiceItem(conn, schemaName, institutionId, orderId, input)
-    await recalcTotalizer(conn, schemaName, institutionId, orderId)
+    await recalcTotalizer(conn, schemaName, institutionId, orderId, { refuse: 'unitValue' })
 
     await conn.commit()
     return itemId
@@ -497,7 +506,7 @@ export async function updateItem(
     if (result.affectedRows === 0) {
       throw new HttpError(404, `Item ${itemId} não encontrado na ordem ${orderId}`)
     }
-    await recalcTotalizer(conn, schemaName, institutionId, orderId)
+    await recalcTotalizer(conn, schemaName, institutionId, orderId, { refuse: 'unitValue' })
 
     await conn.commit()
   } catch (err) {
@@ -748,7 +757,8 @@ export async function monthlyRun(
             )
             local.injected += 1
           }
-          await recalcTotalizer(conn, schemaName, institutionId, orderId)
+          // a soma que não cabe desfaz só este cliente e vai para `errors[]` (o catch abaixo); a rotina segue
+          await recalcTotalizer(conn, schemaName, institutionId, orderId, { refuse: true })
 
           await conn.commit()
           return local

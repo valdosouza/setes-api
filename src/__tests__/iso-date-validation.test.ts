@@ -81,11 +81,13 @@ describe('a classe inteira: DTOs que gravam data em artefato imutável', () => {
 describe('item da OS: o DTO respeita o DECIMAL do banco', () => {
   const base = { productId: 1, quantity: 1 }
 
-  it('valor acima do DECIMAL(10,6) é RECUSADO, não truncado em silêncio', () => {
+  it('valor acima do teto do item é RECUSADO, não truncado em silêncio', () => {
     // antes: 1e12 voltava 201 e o banco gravava 9999.999999 — a nota nascia
-    // com total diferente do enviado
+    // com total diferente do enviado. NFE.E3.P1 (PM-69): a coluna passou a DECIMAL(19,6) (migration 093) e o teto do item,
+    // a 9.999.999,999999 (`@shared/validation/order-item-value`) — o item de R$ 10.000,00 ou mais cabe inteiro
     expect(orderItemDto.safeParse({ ...base, unitValue: 1e12 }).success).toBe(false)
-    expect(orderItemDto.safeParse({ ...base, unitValue: 10000 }).success).toBe(false)
+    expect(orderItemDto.safeParse({ ...base, unitValue: 10000000 }).success).toBe(false)
+    expect(orderItemDto.safeParse({ ...base, unitValue: 10000 }).success).toBe(true)
     expect(orderItemDto.safeParse({ ...base, unitValue: 9999.999999 }).success).toBe(true)
   })
 

@@ -158,7 +158,7 @@ describe('rotina mensal × competência (D-A29) e OS só com item (D-G33)', () =
       .mockResolvedValueOnce([[{ nextId: 3 }]])                 // id do item
       .mockResolvedValueOnce([{}])                              // INSERT item
       .mockResolvedValueOnce([{}])                              // INSERT fato da competência
-      .mockResolvedValueOnce([[{ productValue: 100, discountValue: 0 }]])   // recalcTotalizer
+      .mockResolvedValueOnce([[{ itemsQtde: 1, productQtde: 1, productValue: 100, discountValue: 0 }]])   // recalcTotalizer
     const report = await monthlyRun({ year: 2026, month: 9 }, 'setes_setes', 1, 7)
     expect(report).toMatchObject({ processed: 1, opened: 0, injected: 1, skipped: 0 })
     // D-A35: a 1ª consulta é a varredura (sem FOR UPDATE); o lock vem DEPOIS
