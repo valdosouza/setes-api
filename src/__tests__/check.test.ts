@@ -387,7 +387,7 @@ describe('useCheckInPayment (P — D2)', () => {
     const conn = fakeConn()
     conn.query.mockResolvedValueOnce([CHECK_ROW]).mockResolvedValueOnce([[]])
       .mockResolvedValueOnce([[{ balance: 100, operation: 'D' }]]) // saldo aberto do título (a PAGAR)
-      .mockResolvedValueOnce([[{ entityId: 400 }]]) // tb_order_financial do PA
+      .mockResolvedValueOnce([[{ entityId: 400 }]]) // o credor do título (peça title-entity)
       .mockResolvedValueOnce([[{ nextEvent: 1 }]]).mockResolvedValueOnce([{}])
     fs.findOpenCashierIdTx.mockResolvedValueOnce(42)
     fs.settleOneTitle.mockResolvedValueOnce({ settledCode: 11, statementId: 20, event: 1, operation: 'D', paymentTypeId: 6 })
@@ -401,6 +401,30 @@ describe('useCheckInPayment (P — D2)', () => {
     expect(eventParams).toContain(400)
     // Q-A24: a leitura do título traz a operação (JOIN tb_financial_bills)
     expect(String(conn.query.mock.calls[2][0])).toMatch(/b\.operation[\s\S]*INNER JOIN[\s\S]*tb_financial_bills[\s\S]*FOR UPDATE/)
+  })
+  it.each([
+    ['título de devolução: grava o CLIENTE da devolução, não quem entregou o cheque', [{ entityId: 77 }], 77],
+    ['título sem entidade em nenhuma origem: paga como antes, com o favorecido vazio', [{ entityId: null }], null],
+  ])('FIN.E5.P6 — %s', async (_label, entityRows, expected) => {
+    const conn = fakeConn()
+    conn.query.mockResolvedValueOnce([CHECK_ROW])
+      .mockResolvedValueOnce([[{ event: 1, kind: 'R', entityId: 500 }]]) // o cheque veio do cliente 500
+      .mockResolvedValueOnce([[{ balance: 100, operation: 'D' }]])
+      .mockResolvedValueOnce([entityRows])
+      .mockResolvedValueOnce([[{ nextEvent: 2 }]]).mockResolvedValueOnce([{}])
+    fs.findOpenCashierIdTx.mockResolvedValueOnce(42)
+    fs.settleOneTitle.mockResolvedValueOnce({ settledCode: 11, statementId: 20, event: 1, operation: 'D', paymentTypeId: 6 })
+    await expect(useCheckInPayment(conn as any, 'setes_setes', 1, 7,
+      { checkId: 1, dtRecord: '2026-09-10', orderId: 50, parcel: 3 })).resolves.toEqual({ event: 2, settledCode: 11 })
+    const [entitySql, entityParams] = conn.query.mock.calls[3]
+    expect(entitySql).toMatch(/tb_order_stock_adjust oaj/)
+    expect(entityParams).toEqual([1, 50, 3])
+    const [insertSql, eventParams] = conn.query.mock.calls[5]
+    expect(insertSql).toMatch(/INSERT INTO `setes_setes`\.tb_check_event/)
+    // (institution, cheque, evento, tipo, data, ENTIDADE, código, baixa, ordem, terminal, parcela, …)
+    expect(eventParams.slice(0, 11)).toEqual([1, 1, 2, 'P', '2026-09-10', expected, 11, 1, 50, 0, 3])
+    // só o evento novo é gravado: o R do cheque não é tocado
+    expect(conn.query.mock.calls.filter(c => /^\s*(INSERT|UPDATE|DELETE)/.test(String(c[0])))).toHaveLength(1)
   })
   it('Q-A24 (HIGH da re-prova final): título a RECEBER -> 422 CHECK_TITLE_NOT_PAYABLE, nada baixado', async () => {
     const conn = fakeConn()

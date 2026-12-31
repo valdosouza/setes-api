@@ -6,6 +6,7 @@ import { ListQuery, NO_CRITERIA, compileCriteria } from '../shared/list'
 import {
   BILL_SEARCH_CRITERIA, SETTLED_SEARCH_CRITERIA, listBillEntityLookup, listBills, listSettled,
 } from '../modules/settlements/settlements.repository'
+import { getTitleEntityIdTx } from '../shared/financial-settlement'
 
 jest.mock('../shared/db/connection', () => ({
   __esModule: true, default: { query: jest.fn(), getConnection: jest.fn() },
@@ -84,4 +85,24 @@ it('o lookup oferece as entidades das mesmas origens', async () => {
   expect(sql).toContain(`SELECT DISTINCT ${ENTITY_ID} AS id FROM \`setes_x\`.tb_financial f`)
   expect(sql.match(/tb_entity e\b/g)).toHaveLength(1)
   expect(params).toEqual([7, '%ana%', '%ana%', '%ana%'])
+})
+
+describe('getTitleEntityIdTx — a entidade de um título, na conexão de quem chama', () => {
+  it('uma leitura só, sem trava, pelas mesmas origens e com a chave do título', async () => {
+    const conn = { query: jest.fn().mockResolvedValue([[{ entityId: '42' }]]) }
+    mockQuery.mockReset()
+    await expect(getTitleEntityIdTx(conn as any, 'setes_x', 7, 50, 2)).resolves.toBe(42)
+    expect(mockQuery).not.toHaveBeenCalled()
+    expect(conn.query).toHaveBeenCalledTimes(1)
+    const [sql, params] = conn.query.mock.calls[0]
+    expectBranches(flat(sql))
+    expect(flat(sql)).toContain(`SELECT ${ENTITY_ID} AS entityId FROM`)
+    expect(sql).not.toMatch(/FOR UPDATE/)
+    expect(params).toEqual([7, 50, 2])
+  })
+
+  it.each([[[]], [[{ entityId: null }]]])('sem entidade devolve nulo (%j)', async rows => {
+    await expect(getTitleEntityIdTx({ query: jest.fn().mockResolvedValue([rows]) } as any, 'setes_x', 7, 50, 2))
+      .resolves.toBeNull()
+  })
 })

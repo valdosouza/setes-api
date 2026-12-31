@@ -3,7 +3,7 @@ import { PoolConnection } from 'mysql2/promise'
 import { assertSchema } from '@shared/db/schema'
 import { HttpError } from '@shared/errors/http-error'
 import {
-  settleOneTitle, findOpenCashierIdTx, insertStatement, nextSettledCode, StatementLine,
+  settleOneTitle, findOpenCashierIdTx, insertStatement, nextSettledCode, getTitleEntityIdTx, StatementLine,
 } from '@shared/financial-settlement'
 import { reverseOnePayment, ReversalCore } from '@shared/financial-settlement/settlement-batch'
 import { OPEN_BALANCE_SQL } from '@shared/financial-settlement/title-balance'
@@ -637,18 +637,14 @@ export async function useCheckInPayment(
   if (cashierId === null) {
     throw new HttpError(409, 'Nenhum caixa aberto — abra o caixa para pagar com cheque', undefined, 'NO_OPEN_CASHIER')
   }
-  const [supplier] = await conn.query<any[]>(
-    `SELECT COALESCE(ofn.tb_entity_id, NULL) AS entityId
-       FROM \`${s}\`.tb_order_financial ofn
-      WHERE ofn.id = ? AND ofn.tb_institution_id = ? AND ofn.terminal = 0`,
-    [input.orderId, institutionId]
-  )
+  // FIN.E5.P6: o favorecido é o CREDOR do título — fornecedor, colaborador ou, na devolução, o cliente
+  const payeeEntityId = await getTitleEntityIdTx(conn, s, institutionId, input.orderId, input.parcel)
   const settle = await settleOneTitle(conn, schemaName, institutionId, userId, {
     orderId: input.orderId, parcel: input.parcel, paidValue: check.value, dtPayment: input.dtRecord,
     bankAccountId: 0, cashierId, history: `Pagamento com cheque ${check.number}`,
   })
   const event = await insertCheckEvent(conn, s, institutionId, check.id, userId, {
-    kind: 'P', dtRecord: input.dtRecord, entityId: supplier[0]?.entityId ?? null,
+    kind: 'P', dtRecord: input.dtRecord, entityId: payeeEntityId,
     settledCode: settle.settledCode, paymentEvent: settle.event,
     orderId: input.orderId, terminal: 0, parcel: input.parcel,
   })
