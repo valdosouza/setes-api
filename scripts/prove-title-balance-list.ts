@@ -33,12 +33,21 @@ function check(label: string, ok: boolean, detail = ''): void {
   console.log(`${ok ? 'OK   ' : 'FALHA'} ${label}${detail ? ` — ${detail}` : ''}`)
 }
 
+/** A mesma entidade da lista real (PAG.E3.P4): a venda por subconsulta, para não repetir título. */
+const ENTITY_ID = `COALESCE(osv.tb_customer_id, ofn.tb_entity_id,
+  (SELECT MIN(osl.tb_customer_id) FROM \`${S}\`.tb_order_sale osl
+    WHERE osl.id = f.tb_order_id AND osl.tb_institution_id = f.tb_institution_id AND osl.terminal = f.terminal),
+  oaj.tb_entity_id, opu.tb_provider_id)`
 const ENTITY_JOINS = `
      LEFT JOIN \`${S}\`.tb_order_service osv
         ON osv.id = f.tb_order_id AND osv.tb_institution_id = f.tb_institution_id AND osv.terminal = f.terminal
      LEFT JOIN \`${S}\`.tb_order_financial ofn
         ON ofn.id = f.tb_order_id AND ofn.tb_institution_id = f.tb_institution_id AND ofn.terminal = f.terminal
-     LEFT JOIN setes_central.tb_entity e ON e.id = COALESCE(osv.tb_customer_id, ofn.tb_entity_id)`
+     LEFT JOIN \`${S}\`.tb_order_stock_adjust oaj
+        ON oaj.id = f.tb_order_id AND oaj.tb_institution_id = f.tb_institution_id AND oaj.terminal = f.terminal
+     LEFT JOIN \`${S}\`.tb_order_purchase opu
+        ON opu.id = f.tb_order_id AND opu.tb_institution_id = f.tb_institution_id AND opu.terminal = f.terminal
+     LEFT JOIN setes_central.tb_entity e ON e.id = ${ENTITY_ID}`
 
 /** A lista ANTIGA (antes da D-BA37): HAVING sobre a forma correlacionada; COUNT envolvendo o SELECT. */
 async function oldList(status: 'open' | 'settled' | '', kind: string, filter: string, page: number, pageSize: number, inst: number) {
@@ -153,7 +162,7 @@ async function main(): Promise<void> {
   const crit = compileCriteria(JSON.stringify({ balance: { from: 100, to: 500 } }), BILL_SEARCH_CRITERIA)
   const [cb, tCrit] = await timed(() => listBills('open', '', q(1, pageSize, '', crit), S, inst))
   console.log(`  aba open + saldo 100..500 (${cb.total}): ${tCrit} ms`)
-  const [[ent]] = await pool.query<any[]>(`SELECT COALESCE(osv.tb_customer_id, ofn.tb_entity_id) AS id FROM \`${S}\`.tb_financial f ${ENTITY_JOINS} WHERE f.tb_institution_id = ? AND f.deleted = 'N' LIMIT 1`, [inst])
+  const [[ent]] = await pool.query<any[]>(`SELECT ${ENTITY_ID} AS id FROM \`${S}\`.tb_financial f ${ENTITY_JOINS} WHERE f.tb_institution_id = ? AND f.deleted = 'N' LIMIT 1`, [inst])
   const critE = compileCriteria(JSON.stringify({ entity: ent.id }), BILL_SEARCH_CRITERIA)
   const [ce, tEnt] = await timed(() => listBills('open', '', q(1, pageSize, '', critE), S, inst))
   console.log(`  aba open + entidade ${ent.id} (${ce.total}): ${tEnt} ms`)
