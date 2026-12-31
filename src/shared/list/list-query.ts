@@ -1,6 +1,7 @@
 import { Request } from 'express'
 import { getConfigContent } from '@shared/interface-config'
 import { CompiledCriteria, NO_CRITERIA, SearchCriterion, compileCriteria } from './search-criteria'
+import { AppliedSort, ListSorting, parseSort, publicSortOptions } from './list-sort'
 import { DEFAULT_TIME_ZONE, institutionZone } from '@shared/time-zone'
 
 /**
@@ -37,6 +38,10 @@ export interface ListQuery {
    *  branca do módulo — o repository anexa `criteria.sql` ao WHERE e
    *  `criteria.params` aos params, nos DOIS SELECTs (página e COUNT). */
   criteria: CompiledCriteria
+  /** Ordem escolhida (SETES-APP#54); null = a padrão. Só na lista que declara ordenação. */
+  sort?:    AppliedSort | null
+  /** A declaração da lista — o envelope tira dela as opções servidas ao app. */
+  sorting?: ListSorting
 }
 
 export { escapeLike } from './escape-like'
@@ -51,9 +56,11 @@ function toInt(value: unknown, fallback: number): number {
  * Com [searchCriteria] (lista branca do módulo) compila `?criteria=<json>`.
  * Com [moduleKey], o default de pageSize sai da config `page_size` do módulo
  * (módulo sem catálogo ou request sem JWT caem no DEFAULT_PAGE_SIZE).
+ * Com [sorting] (declaração do módulo) lê `?sort=<chave>:asc|desc`; inválido = ordem padrão.
  */
 export async function parseListQuery(
-  req: Request, moduleKey?: string, searchCriteria?: readonly SearchCriterion[]
+  req: Request, moduleKey?: string, searchCriteria?: readonly SearchCriterion[],
+  sorting?: ListSorting
 ): Promise<ListQuery> {
   // Pesquisa avançada (D-BA1): valida ANTES de qualquer I/O. Módulo sem
   // critérios declarados + `criteria` enviado = chave desconhecida (400).
@@ -74,7 +81,8 @@ export async function parseListQuery(
   }
   const pageSize = Math.min(toInt(req.query.pageSize, fallback), MAX_PAGE_SIZE)
 
-  return { filter, page, pageSize, offset: (page - 1) * pageSize, criteria }
+  return { filter, page, pageSize, offset: (page - 1) * pageSize, criteria,
+    ...(sorting ? { sort: parseSort(req.query.sort, sorting), sorting } : {}) }
 }
 
 /** Par (linhas da página, total com o mesmo WHERE) que os repositories devolvem. */
@@ -83,7 +91,8 @@ export interface PagedRows<T> {
   total: number
 }
 
-/** Corpo da resposta paginada — metadados no topo, `data` segue sendo o array (D3). */
+/** Corpo da resposta paginada — metadados no topo, `data` segue sendo o array (D3).
+ *  `sort` (a ordem aplicada) e `sortOptions` só na lista que declara ordenação. */
 export function pagedEnvelope<T>(query: ListQuery, result: PagedRows<T>) {
   return {
     ok:       true as const,
@@ -91,5 +100,9 @@ export function pagedEnvelope<T>(query: ListQuery, result: PagedRows<T>) {
     page:     query.page,
     pageSize: query.pageSize,
     total:    result.total,
+    ...(query.sorting ? {
+      sort:        query.sort ? `${query.sort.key}:${query.sort.direction}` : null,
+      sortOptions: publicSortOptions(query.sorting),
+    } : {}),
   }
 }
