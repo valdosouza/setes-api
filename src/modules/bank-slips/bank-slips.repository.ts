@@ -2,7 +2,7 @@ import pool from '@shared/db/connection'
 import { assertSchemaName } from '@shared/field-config'
 import { withDeadlockRetry } from '@shared/db/deadlock-retry'
 import { OPEN_BALANCE_SQL } from '@shared/financial-settlement'
-import { ListQuery, PagedRows, escapeLike, SearchCriterion } from '@shared/list'
+import { ListQuery, PagedRows, escapeLike, SearchCriterion, ListSorting, orderBySql } from '@shared/list'
 import { PENDING_EFFECT_WHERE } from '@shared/bank-slip-registration'
 import {
   LAST_EVENT_KIND_SQL, stateFromLastEvent, BankSlipState,
@@ -65,6 +65,23 @@ export const BANK_SLIP_SEARCH_CRITERIA: readonly SearchCriterion[] = [
     expr: 'bs.tb_bank_charge_agreement_id', lookup: '/api/bank-slips/agreement-lookup' },
 ]
 
+/** ORDENAÇÃO da lista (SETES-APP#54; PAG.E3.P3). O nome do cliente é calculado com o
+ * schema no texto: ordena pelo APELIDO da coluna, o mesmo valor que a linha mostra. */
+export const BANK_SLIP_LIST_SORTING: ListSorting = {
+  options: [
+    { key: 'code', labelKey: 'sort.bank-slips.code', expr: 'bs.id', initialDirection: 'desc' },
+    { key: 'customerName', labelKey: 'sort.bank-slips.customerName', expr: 'customerName', initialDirection: 'asc' },
+    // texto de tamanho variável: completa com zeros para ordenar como número
+    { key: 'ourNumber', labelKey: 'sort.bank-slips.ourNumber',
+      expr: "LPAD(NULLIF(bs.our_number, ''), 30, '0')", initialDirection: 'desc' },
+    { key: 'dtExpiration', labelKey: 'sort.bank-slips.dtExpiration',
+      expr: 'bs.dt_expiration', initialDirection: 'desc' },
+    { key: 'value', labelKey: 'sort.bank-slips.value', expr: 'bs.value', initialDirection: 'desc' },
+  ],
+  defaultOrder: 'bs.dt_expiration DESC',
+  tieBreak:     'bs.id DESC',
+}
+
 /** Clientes de TODOS os títulos do boleto, 1 linha por boleto (escopo pela institution — `?`). */
 const SLIP_CUSTOMERS_JOIN = (s: string) => `
      LEFT JOIN (SELECT t.tb_institution_id, t.tb_bank_slip_id,
@@ -120,7 +137,7 @@ export async function listBankSlips(
             ${PENDING_EFFECTS_SQL(s)} AS pendingBankEffects
      ${where}
      ${having}
-     ORDER BY bs.dt_expiration DESC, bs.id DESC
+     ORDER BY ${orderBySql(BANK_SLIP_LIST_SORTING, query.sort)}
      LIMIT ? OFFSET ?`,
     [...params, ...havingParams, query.pageSize, query.offset]
   )

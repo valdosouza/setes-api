@@ -14,7 +14,7 @@ import {
 } from './settlements.interface'
 import {
   listBills, settleBatch, listSettled, reverseSettlement, listStatements,
-  BILL_SEARCH_CRITERIA, SETTLED_SEARCH_CRITERIA, listBillEntityLookup, listBillPaymentTypesLookup,
+  BILL_SEARCH_CRITERIA, BILL_LIST_SORTING, SETTLED_SEARCH_CRITERIA, SETTLED_LIST_SORTING, listBillEntityLookup, listBillPaymentTypesLookup,
 } from './settlements.repository'
 import { listEnabledPaymentTypes, EnabledPaymentType } from '@shared/payment-types'
 import { listBankAccountLookup, BankAccountLookupRow } from '@shared/bank-account'
@@ -31,7 +31,7 @@ export interface SettlementScope {
   userId:        number
 }
 
-export { BILL_SEARCH_CRITERIA, SETTLED_SEARCH_CRITERIA }
+export { BILL_SEARCH_CRITERIA, BILL_LIST_SORTING, SETTLED_SEARCH_CRITERIA, SETTLED_LIST_SORTING }
 
 /** Critérios da pesquisa avançada dos TÍTULOS e das BAIXAS (D-BA2) — sem expressão SQL. */
 export async function fetchBillSearchCriteria(): Promise<PublicSearchCriterion[]> {

@@ -9,7 +9,7 @@ import {
   listChecks, getCheck, listBanksLookup, listBankAccountsLookup,
   listProvidersLookup, listOpenPayables,
   deposit, discount, returnRefund, returnGood, payWith, returnToOrigin, reverse,
-  CHECK_SEARCH_CRITERIA,
+  CHECK_SEARCH_CRITERIA, CHECK_LIST_SORTING,
 } from './checks.repository'
 import {
   DepositCheckDto, DiscountCheckDto, ReturnCheckRefundDto, ReturnCheckGoodDto,
@@ -32,7 +32,7 @@ export function parseState(raw: unknown): CheckState | '' {
   throw new HttpError(400, 'status inválido', [{ field: 'status', message: 'Valor inválido' }], 'INVALID_STATUS')
 }
 
-export { CHECK_SEARCH_CRITERIA }
+export { CHECK_SEARCH_CRITERIA, CHECK_LIST_SORTING }
 
 /** Critérios da pesquisa avançada dos cheques (D-BA2) — sem expressão SQL. */
 export async function fetchCheckSearchCriteria(): Promise<PublicSearchCriterion[]> {

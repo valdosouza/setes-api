@@ -8,7 +8,7 @@ import {
 import {
   BankSlipScope, parseState, parsePendingOnly, fetchBankSlips, fetchBankSlipWithRegistrations, fetchAgreementsLookup,
   fetchOpenTitles, issueSlip, settleSlip, cancelSlip, reverseSlip,
-  BANK_SLIP_SEARCH_CRITERIA, fetchBankSlipSearchCriteria, fetchAgreementSearchLookup,
+  BANK_SLIP_SEARCH_CRITERIA, BANK_SLIP_LIST_SORTING, fetchBankSlipSearchCriteria, fetchAgreementSearchLookup,
 } from './bank-slips.service'
 
 /** Escopo SEMPRE do JWT (institution + autor das ações). */
@@ -21,7 +21,7 @@ export async function list(req: Request, res: Response): Promise<void> {
   try {
     const status = parseState(req.query.status)
     const pendingOnly = parsePendingOnly(req.query.pending)
-    const query = await parseListQuery(req, 'bank-slips', BANK_SLIP_SEARCH_CRITERIA)
+    const query = await parseListQuery(req, 'bank-slips', BANK_SLIP_SEARCH_CRITERIA, BANK_SLIP_LIST_SORTING)
     res.json(pagedEnvelope(query, await fetchBankSlips(status, query, scopeOf(req), pendingOnly)))
   } catch (err) {
     handleError(res, err, 'bank-slips GET')

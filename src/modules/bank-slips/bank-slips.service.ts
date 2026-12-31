@@ -8,7 +8,7 @@ import {
 import {
   listBankSlips, getBankSlip, listAgreementsLookup, listOpenTitles,
   issue, settle, reverse,
-  BANK_SLIP_SEARCH_CRITERIA, listAgreementSearchLookup,
+  BANK_SLIP_SEARCH_CRITERIA, BANK_SLIP_LIST_SORTING, listAgreementSearchLookup,
 } from './bank-slips.repository'
 import {
   IssueBankSlipDto, SettleBankSlipDto, CancelBankSlipDto, ReverseBankSlipDto,
@@ -44,7 +44,7 @@ export function parsePendingOnly(raw: unknown): boolean {
   throw new HttpError(400, 'pending inválido (true | false)', [{ field: 'pending', message: 'Valor inválido' }], 'INVALID_STATUS')
 }
 
-export { BANK_SLIP_SEARCH_CRITERIA }
+export { BANK_SLIP_SEARCH_CRITERIA, BANK_SLIP_LIST_SORTING }
 
 /** Critérios da pesquisa avançada dos boletos (D-BA2) — sem expressão SQL. */
 export async function fetchBankSlipSearchCriteria(): Promise<PublicSearchCriterion[]> {

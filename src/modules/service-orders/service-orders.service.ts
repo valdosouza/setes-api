@@ -19,10 +19,10 @@ import {
   listOrders, getOrder, openOrder, addItem, updateItem, removeItem,
   cancelOrder, monthlyRun, generateInvoice, listProductsLookup, contractPaymentDay,
   contractBillingReference, orderExists,
-  SERVICE_ORDER_SEARCH_CRITERIA, listCustomerLookup,
+  SERVICE_ORDER_SEARCH_CRITERIA, SERVICE_ORDER_LIST_SORTING, listCustomerLookup,
 } from './service-orders.repository'
 
-export { SERVICE_ORDER_SEARCH_CRITERIA }
+export { SERVICE_ORDER_SEARCH_CRITERIA, SERVICE_ORDER_LIST_SORTING }
 import {
   ORDER_NO_CONTRACT_DUE_DAY_MSG, ORDER_NO_CONTRACT_PAYMENT_TYPE_MSG,
   ORDER_STANDALONE_DUE_DAY_MSG, ORDER_STANDALONE_PAYMENT_TYPE_MSG,

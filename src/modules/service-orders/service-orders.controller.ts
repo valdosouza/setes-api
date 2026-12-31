@@ -10,7 +10,7 @@ import {
   ServiceOrderScope, fetchOrders, fetchOrder, createOrder, createItem,
   editItem, deleteItem, removeOrder, runMonthly, invoiceOrder,
   invoiceOrderBatch, expirationSuggestion, fetchProductsLookup,
-  SERVICE_ORDER_SEARCH_CRITERIA, fetchServiceOrderSearchCriteria, fetchCustomerLookup,
+  SERVICE_ORDER_SEARCH_CRITERIA, SERVICE_ORDER_LIST_SORTING, fetchServiceOrderSearchCriteria, fetchCustomerLookup,
 } from './service-orders.service'
 import { fetchPaymentTypesLookup } from './service-orders.service'
 
@@ -34,7 +34,7 @@ export async function list(req: Request, res: Response): Promise<void> {
   try {
     const status = String(req.query.status ?? '')
     const parsed = status === 'A' || status === 'F' ? status : ''
-    const query = await parseListQuery(req, 'service-orders', SERVICE_ORDER_SEARCH_CRITERIA)
+    const query = await parseListQuery(req, 'service-orders', SERVICE_ORDER_SEARCH_CRITERIA, SERVICE_ORDER_LIST_SORTING)
     res.json(pagedEnvelope(query, await fetchOrders(parsed, query, scopeOf(req))))
   } catch (err) {
     handleError(res, err, 'service-orders GET')

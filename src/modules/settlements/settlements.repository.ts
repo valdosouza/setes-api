@@ -8,7 +8,7 @@ import { withDeadlockRetry } from '@shared/db/deadlock-retry'
 import {
   PRINCIPAL_PAID_JOIN_SQL, PRINCIPAL_PAID_OF, OPEN_BALANCE_OF,
 } from '@shared/financial-settlement/title-balance'
-import { ListQuery, PagedRows, escapeLike, SearchCriterion } from '@shared/list'
+import { ListQuery, PagedRows, escapeLike, SearchCriterion, ListSorting, orderBySql } from '@shared/list'
 import { round2 } from '@shared/money'   // L4 (socrático R6): peça única do arredondamento
 import {
   settleBatchTx, reverseOnePayment, createPaCompensation,
@@ -77,6 +77,27 @@ export const BILL_SEARCH_CRITERIA: readonly SearchCriterion[] = [
 ]
 
 /**
+ * Número do título = `pedido/nota-parcela` (peça bill-number): ordena pelo PEDIDO, como número.
+ * As parcelas ficam juntas pelo desempate (ordem, parcela).
+ */
+const BILL_NUMBER_SORT = "LPAD(SUBSTRING_INDEX(NULLIF(b.number, ''), '/', 1), 60, '0')"
+
+/** ORDENAÇÃO da lista (SETES-APP#54; PAG.E3.P3) dos TÍTULOS — o saldo é o da peça, sobre `pp`. */
+export const BILL_LIST_SORTING: ListSorting = {
+  options: [
+    { key: 'entityName', labelKey: 'sort.settlements-bills.entityName',
+      expr: 'COALESCE(e.nick_trade, e.name_company)', initialDirection: 'asc' },
+    { key: 'number', labelKey: 'sort.settlements-bills.number', expr: BILL_NUMBER_SORT, initialDirection: 'desc' },
+    { key: 'dtExpiration', labelKey: 'sort.settlements-bills.dtExpiration',
+      expr: 'f.dt_expiration', initialDirection: 'desc' },
+    { key: 'tagValue', labelKey: 'sort.settlements-bills.tagValue', expr: 'f.tag_value', initialDirection: 'desc' },
+    { key: 'balance', labelKey: 'sort.settlements-bills.balance', expr: OPEN_BALANCE_OF('f', 'pp'), initialDirection: 'desc' },
+  ],
+  defaultOrder: 'f.dt_expiration',
+  tieBreak:     'f.tb_order_id, f.parcel, f.terminal',
+}
+
+/**
  * Lista PAGINADA (shared/list): página + COUNT com a MESMA cláusula WHERE (D2).
  * D-BA37 (Onda 3, parecer do guardião): o principal coberto vem da forma de LISTA da peça
  * `title-balance` — derived table agregada 1:1 por título (`pp`, a peça emite o JOIN
@@ -122,7 +143,7 @@ export async function listBills(
             f.tb_payment_types_id AS paymentTypeId,
             pt.description AS paymentTypeDescription
      ${where}
-     ORDER BY f.dt_expiration, f.tb_order_id, f.parcel
+     ORDER BY ${orderBySql(BILL_LIST_SORTING, query.sort)}
      LIMIT ? OFFSET ?`,
     [...params, query.pageSize, query.offset]
   )
@@ -225,6 +246,25 @@ export const SETTLED_SEARCH_CRITERIA: readonly SearchCriterion[] = [
   { key: 'kind', kind: 'options', labelKey: 'search.settlements-settled.kind', expr: 'b.kind', options: BILL_KINDS },
 ]
 
+/** ORDENAÇÃO da lista (SETES-APP#54; PAG.E3.P3) das BAIXAS. */
+export const SETTLED_LIST_SORTING: ListSorting = {
+  options: [
+    { key: 'entityName', labelKey: 'sort.settlements-settled.entityName',
+      expr: 'COALESCE(e.nick_trade, e.name_company)', initialDirection: 'asc' },
+    { key: 'number', labelKey: 'sort.settlements-settled.number', expr: BILL_NUMBER_SORT, initialDirection: 'desc' },
+    { key: 'paidValue', labelKey: 'sort.settlements-settled.paidValue',
+      expr: 'p.paid_value', initialDirection: 'desc' },
+    { key: 'dtPayment', labelKey: 'sort.settlements-settled.dtPayment',
+      expr: 'p.dt_payment', initialDirection: 'desc' },
+    { key: 'dtRealPayment', labelKey: 'sort.settlements-settled.dtRealPayment',
+      expr: 'p.dt_real_payment', initialDirection: 'desc' },
+    { key: 'settledCode', labelKey: 'sort.settlements-settled.settledCode',
+      expr: 'p.settled_code', initialDirection: 'desc' },
+  ],
+  defaultOrder: 'p.created_at DESC',
+  tieBreak:     'p.tb_order_id, p.parcel, p.event, p.terminal',
+}
+
 /**
  * Lista PAGINADA (shared/list): página + COUNT com a MESMA cláusula WHERE
  * (D2 — sem HAVING aqui: padrão puro do piloto). ORDER BY já tem
@@ -262,7 +302,7 @@ export async function listSettled(
             p.status, p.origin_event AS originEvent,
             p.reversal_reason AS reversalReason
      ${where}
-     ORDER BY p.created_at DESC, p.tb_order_id, p.parcel, p.event
+     ORDER BY ${orderBySql(SETTLED_LIST_SORTING, query.sort)}
      LIMIT ? OFFSET ?`,
     [...params, query.pageSize, query.offset]
   )

@@ -1,6 +1,6 @@
 import pool from '@shared/db/connection'
 import { assertSchemaName } from '@shared/field-config'
-import { ListQuery, PagedRows, escapeLike, SearchCriterion } from '@shared/list'
+import { ListQuery, PagedRows, escapeLike, SearchCriterion, ListSorting, orderBySql } from '@shared/list'
 import {
   LAST_CHECK_STATE_SQL, CheckState,
   depositCheck, discountCheck, returnCheckWithRefund, returnCheckGood,
@@ -51,6 +51,23 @@ export const CHECK_SEARCH_CRITERIA: readonly SearchCriterion[] = [
   { key: 'kind', kind: 'options', labelKey: 'search.checks.kind', expr: 'c.kind', options: CHECK_HEADER_KINDS },
 ]
 
+/** ORDENAÇÃO da lista (SETES-APP#54; PAG.E3.P3). De quem o cheque veio é calculado com o
+ * schema no texto: ordena pelo APELIDO da coluna, o mesmo valor que a linha mostra. */
+export const CHECK_LIST_SORTING: ListSorting = {
+  options: [
+    { key: 'code', labelKey: 'sort.checks.code', expr: 'c.id', initialDirection: 'desc' },
+    { key: 'entityName', labelKey: 'sort.checks.entityName', expr: 'entityName', initialDirection: 'asc' },
+    // texto de tamanho variável: completa com zeros para ordenar como número
+    { key: 'number', labelKey: 'sort.checks.number',
+      expr: "LPAD(NULLIF(c.number, ''), 20, '0')", initialDirection: 'desc' },
+    { key: 'issuer', labelKey: 'sort.checks.issuer', expr: "NULLIF(c.issuer, '')", initialDirection: 'asc' },
+    { key: 'value', labelKey: 'sort.checks.value', expr: 'c.value', initialDirection: 'desc' },
+    { key: 'dtCheck', labelKey: 'sort.checks.dtCheck', expr: 'c.dt_check', initialDirection: 'desc' },
+  ],
+  defaultOrder: 'c.dt_check DESC',
+  tieBreak:     'c.id DESC',
+}
+
 /** Lista PAGINADA por estado derivado — HAVING sobre alias (molde bank-slips). */
 export async function listChecks(
   status: CheckState | '', query: ListQuery, schemaName: string, institutionId: number
@@ -71,7 +88,7 @@ export async function listChecks(
     `SELECT ${LIST_FIELDS(s)}
      ${where}
      ${having}
-     ORDER BY c.dt_check DESC, c.id DESC
+     ORDER BY ${orderBySql(CHECK_LIST_SORTING, query.sort)}
      LIMIT ? OFFSET ?`,
     [...params, ...havingParams, query.pageSize, query.offset]
   )
