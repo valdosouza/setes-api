@@ -505,7 +505,8 @@ describe('buildCancelPlan — bloco fiscal pela voz do fiscal_api (F2a A3)', () 
     expect((await buildCancelPlan(conn as any, 'setes_setes', 1, 100)).blocks)
       .toEqual([expect.objectContaining({ field: 'fiscal', message: expect.stringMatching(/apresentada-depois/) })])
   })
-  it('F por consulta em HOMOLOGAÇÃO não exige prova (Q-CA5b) → cancela local', async () => {
+  // a diferença que sobra entre os ambientes: a prova é pedida pelo NÚCLEO (`reconfirmationVerdict` só olha produção); mudança na fiscal-api
+  it('F por consulta em HOMOLOGAÇÃO ainda não exige prova (regra do núcleo) → cancela local', async () => {
     const conn = fakeConn()
     planQueries(conn, { fiscal: [unrec({ environment: 'H', lastKind: 'F', lastSource: 'Q', lastEventAt: '2026-10-10 12:10:00' })] })
     expect((await buildCancelPlan(conn as any, 'setes_setes', 1, 100)).blocks).toEqual([])
@@ -729,8 +730,8 @@ describe('NFE.E1.P9 — a porta `beforeLifeEnds` no cancelamento', () => {
   const isWrite = (sql: unknown) => /^\s*(INSERT|UPDATE|DELETE)/.test(String(sql))
 
   it.each([
-    ['nota que SOME (sem registro em produção): nota S, pedido A', [] as any[], /tb_invoice SET deleted = 'S'/],
-    ['nota que FICA (registro em produção): evento C, pedido C', [row({ lastKind: 'C', lastCode: '101101' })], /tb_order SET status = 'C'/],
+    ['nota que SOME (sem registro fiscal): nota S, pedido A', [] as any[], /tb_invoice SET deleted = 'S'/],
+    ['nota que FICA (com registro fiscal): evento C, pedido C', [row({ lastKind: 'C', lastCode: '101101' })], /tb_order SET status = 'C'/],
   ])('%s — chamada UMA vez, com a nota do pedido, depois do plano e antes da 1ª gravação', async (_label, fiscal, exitSql) => {
     const conn = fakeConn()
     planQueries(conn, { fiscal, slips: [{ id: 10, lastKind: 'E' }] })

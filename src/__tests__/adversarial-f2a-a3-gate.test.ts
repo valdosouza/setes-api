@@ -227,7 +227,7 @@ describe('1 — cancelamento local de NFS-e autorizada em produção (barreira, 
   })
 
   it('[DECIDIDO — D-F136 (= Q-F144 (a)); era ACHADO F2A3-ADV-01 MEDIUM] voz A/N (AUTORIZADA) em PRODUÇÃO sem `authority_recorded` (linha incoerente — não há CHECK "A ⇒ chave") NÃO bloqueava: o POST /billing/cancel soft-deletava a nota — agora o MAPA do núcleo falha ALTO (o invariante da D-NE61 para a autorizada)', async () => {
-    // antes (f5eee3b): `(isLive || isAuthorized) && !(isAuthorized && environment === 'H')` → bloqueava; hoje só bloqueia se isFiscalRecord
+    // antes (f5eee3b): `(isLive || isAuthorized) && !(isAuthorized && environment === 'H')` → bloqueava; hoje (SETES-API#11) a autorizada bloqueia nos dois ambientes
     for (const k of ['A', 'N']) {
       const { conn, writes } = planConn({ fiscal: [unrec({ lastKind: k, lastSource: 'P', environment: 'P' })] })
       let outcome: any

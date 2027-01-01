@@ -94,7 +94,7 @@ export interface CancelPlan {
   /** D16: alguma linha de caixa vai ser gravada (hoje: todo R de cheque nasce na conta 0). */
   touchesCash: boolean
   /**
-   * D3/D4: a nota tem REGISTRO FISCAL (`isFiscalRecord` da vigente — fato da view, D-NE56). true → a nota fica
+   * D3/D4: a nota tem REGISTRO FISCAL (`invoiceFiscalRecord` — o fisco registrou, nos dois ambientes). true → a nota fica
    * viva com o evento C (número, ramos e snapshots mantidos) e o pedido vira 'C'; false →
    * nota pendente: soft-delete, número liberado, pedido volta a 'A'.
    */
@@ -349,8 +349,8 @@ export async function buildCancelPlan(
   // `@shared/fiscal-voice`) e decide pelos PREDICADOS do núcleo — nunca pergunta ao fisco (D-F4) nem decide por coluna crua.
   // A leitura vem DEPOIS da trava da nota (`lockInvoice` acima, depois do pedido — D-F121) e é ESCOPADA pela vida que o lockInvoice
   // devolveu com 1 linha exigida (D-F119/D-F126). Nunca transmitida, R, F conclusivo ou C do fisco → cancela local (a voz C vigente
-  // É o caminho do efeito — D-F28: o app pediu o cancelamento à nfse-api e agora manda o C local); viva → espera; autorizada em
-  // produção → cancele primeiro no fisco (nfse-api); F por consulta em produção sem PROVA da reconferência → reconfira na nfse-api.
+  // É o caminho do efeito — D-F28: o app pediu o cancelamento à nfse-api e agora manda o C local); viva → espera; autorizada
+  // (nos dois ambientes — SETES-API#11) → cancele primeiro no fisco (nfse-api); F por consulta em produção sem PROVA da reconferência → reconfira na nfse-api.
   // NFE.E1.P4.T1: a nota com ramo de MERCADORIA (modelo 55) lê também a voz da NF-e; a conjugada compõe os dois ramos — um bloco
   // `fiscal` por ramo que barra (serviço primeiro). A nota só de serviço faz exatamente a leitura de sempre.
   const fiscal = await readInvoiceFiscal(conn, institutionId, orderId, invoice.lifeEvent, { merchandise: invoice.model === '55' })
@@ -358,8 +358,8 @@ export async function buildCancelPlan(
   // D3/D4 do cancelamento (Valdo, reafirmada 2026-09-29 após a 1ª NFS-e cancelada em produção):
   // nota com REGISTRO FISCAL (a NFS-e existiu no fisco) NUNCA some: fica viva com o evento C, mantém número,
   // ramos e snapshots, e o pedido vira 'C' (cancelado — nunca volta a não faturado; fiel ao PED-01 do legado).
-  // Critério pelo FATO do núcleo (`isFiscalRecord` da vigente — D-NE56: registro pelo fisco EM PRODUÇÃO; Q-CA5: a de homologação
-  // não tem valor jurídico e segue o caminho da pendente). Nota (8) da F2a: NUNCA pela presença da chave (na NF-e ela é nossa).
+  // Critério pelo FATO do núcleo (`authority_recorded` da vigente — D-NE56), nos dois ambientes (SETES-API#11, revê a Q-CA5).
+  // Nota (8) da F2a: NUNCA pela presença da chave (na NF-e ela é nossa).
   const fiscalRecord = invoiceFiscalRecord(fiscal)
   // Q-G3: a trava D5 só importa para quem REABRE a OS — nota com registro fiscal não reabre
   if (!fiscalRecord && serviceOrder?.blockingOrderId != null) {
@@ -428,7 +428,7 @@ function merchandiseFiscalBlock(b: Extract<BranchCancelBarrier, { branch: 'merch
 /**
  * `beforeLifeEnds` (NFE.E1.P9 — D-NE307, ADV-02 do P6): a porta OBRIGATÓRIA da cópia do número para a tabela de controle de
  * sequência — chamada DEPOIS das recusas do plano (bloqueios e caixa) e ANTES da primeira gravação, nas duas saídas (a nota que
- * some e a que fica viva com registro em produção). Quem chama a preenche (`billing.service` → `syncInvoiceSequence`). A voz é
+ * some e a que fica viva com registro fiscal). Quem chama a preenche (`billing.service` → `syncInvoiceSequence`). A voz é
  * conclusiva aqui: o plano recusa a NF-e sem resposta (D-NE270).
  */
 export async function cancelInvoice(

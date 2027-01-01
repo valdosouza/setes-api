@@ -78,8 +78,9 @@ export function invoiceFiscalRecord(r: InvoiceFiscalReading): boolean {
 
 /**
  * A IDENTIDADE do documento registrado pelo fisco (a chave), nos dois ambientes (SETES-API#11) — lida só DEPOIS do fato do registro
- * (F2A3-SOC-08, gate socrático da A3; nota (8)): a chave é identidade, nunca a pergunta "foi registrado?" (na NF-e a chave é nossa desde a reserva). Sem registro
- * fiscal → null; registro fiscal SEM chave é linha incoerente da view e falha ALTO (nunca "não registrado" calado).
+ * (F2A3-SOC-08, gate socrático da A3; nota (8)): a chave é identidade, nunca a pergunta "foi registrado?" (na NF-e a chave é nossa
+ * desde a reserva). Sem registro fiscal → null; registro fiscal SEM chave é linha incoerente da view e falha ALTO (nunca "não
+ * registrado" calado).
  */
 export function fiscalRecordKey(cur: ServiceTransmissionView | null): string | null {
   if (!cur || !recordedAtAuthority(cur)) return null
