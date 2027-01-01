@@ -58,13 +58,12 @@ export const BATCH_INVOICE_MAX_ORDERS = 50
 export const batchInvoiceDto = invoiceDto.extend({
   /**
    * D27 (Q-P6/A-8, Valdo 2026-09-19): teto 50 por REQUISIÇÃO. O lote é síncrono
-   * e cada ordem sob contenção custa até ~11 s (`FOR UPDATE WAIT 10`) — e até
-   * ~22 s com a passada extra da D25 (gate adversarial R5 mediu 22,4 s com a
-   * linha da institution travada): 200 numa requisição passava de meia hora e,
-   * se o cliente desistisse, o relatório — única prova do que foi cobrado — se
-   * perdia. A tela fatia a seleção em blocos de 50 e agrega os relatórios; lote
-   * assíncrono só se a Onda 4 provar necessidade. O pior caso (bloco inteiro
-   * atrás do MESMO lock ≈ 18 min) é a Q-R5.1, aberta para o Valdo.
+   * e, se o cliente desistisse no meio, o relatório — única prova do que foi
+   * cobrado — se perdia. A tela fatia a seleção em blocos de 50 e agrega os
+   * relatórios; lote assíncrono só se a Onda 4 provar necessidade. O pior caso
+   * de antes (bloco inteiro atrás da trava da empresa: ~22 s por ordem com a
+   * passada extra da D25, ≈ 18 min) acabou no COB.E5.P2 (Q-R5.1, Valdo
+   * 2026-11-03): a 1ª espera estourada (`FOR UPDATE WAIT 10`) para o bloco.
    */
   orderIds: z.array(z.number().int().positive())
              .min(1, 'Selecione ao menos uma ordem')

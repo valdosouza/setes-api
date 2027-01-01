@@ -7,6 +7,7 @@ import {
   lockInstitutionCounters, detectLockWaitSupport, setLockWaitSupported, isLockWaitSupported,
   INSTITUTION_LOCK_WAIT_SECONDS,
 } from '../shared/db/counters'
+import { isInstitutionLockTimeout } from '../shared/db/contention'
 
 jest.mock('../shared/db/connection', () => ({
   __esModule: true,
@@ -29,6 +30,22 @@ describe('lockInstitutionCounters — WAIT n', () => {
     const conn = { query: jest.fn().mockResolvedValue([{}]) }
     await lockInstitutionCounters(conn as any, 1)
     expect(conn.query).toHaveBeenCalledWith('SELECT id FROM setes_central.tb_institution WHERE id = ? FOR UPDATE', [1])
+  })
+  // COB.E5.P2: quem percorre uma lista precisa saber que a espera estourada foi a DESTA trava
+  it('a espera que estoura sai MARCADA, e é o MESMO erro do driver (o `code` não muda)', async () => {
+    const err = Object.assign(new Error('Lock wait timeout exceeded'), { code: 'ER_LOCK_WAIT_TIMEOUT', errno: 1205 })
+    const conn = { query: jest.fn().mockRejectedValue(err) }
+    await expect(lockInstitutionCounters(conn as any, 1)).rejects.toBe(err)
+    expect(isInstitutionLockTimeout(err)).toBe(true)
+    expect(err).toMatchObject({ code: 'ER_LOCK_WAIT_TIMEOUT', errno: 1205 })
+  })
+  it('deadlock e falha técnica na mesma trava passam SEM marca', async () => {
+    for (const code of ['ER_LOCK_DEADLOCK', 'ECONNRESET']) {
+      const err = Object.assign(new Error(code), { code })
+      const conn = { query: jest.fn().mockRejectedValue(err) }
+      await expect(lockInstitutionCounters(conn as any, 1)).rejects.toBe(err)
+      expect(isInstitutionLockTimeout(err)).toBe(false)
+    }
   })
   it('detecta MariaDB ≥ 10.3 (10.4.20 sim; 10.2 não; MySQL 8 não)', async () => {
     mockQuery.mockResolvedValueOnce([[{ v: '10.4.20-MariaDB' }]])

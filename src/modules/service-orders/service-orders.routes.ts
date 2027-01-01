@@ -419,7 +419,11 @@ router.post('/:id/invoice', privilegeAct(PRIVILEGE_FATURAR), controller.invoice)
  *       (congeladas na injeção), não do contrato vivo; D24 — `ok: true` e 200
  *       mesmo com `invoiced: 0` (a operação "tentar e relatar" executou); D25 —
  *       ordem recusada por contenção é reexecutada UMA vez ao final e, se ainda
- *       ocupada, volta com `retryable: true` (repetir é do operador); D26 — cada
+ *       ocupada, volta com `retryable: true` (repetir é do operador); a exceção é
+ *       a trava da EMPRESA (Q-R5.1, 2026-11-03): a 1ª espera que estoura nela
+ *       (~10 s) PARA o bloco, sem passada extra — a que esbarrou e as seguintes
+ *       voltam `RESOURCE_BUSY` com `retryable: true`, e as seguintes dizem em
+ *       `error` que não foram tentadas; `failed` inclui as `retryable`; D26 — cada
  *       linha traz `chargedParcels/chargeableParcels` e `uncharged` conta a
  *       cobrança PARCIAL (`partiallyCharged` é o subconjunto); D27 — teto de
  *       **50** ordens por requisição (a tela fatia e agrega).

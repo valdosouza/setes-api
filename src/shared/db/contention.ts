@@ -22,6 +22,23 @@ export function isDeadlock(err: unknown): boolean {
   return (err as any)?.code === 'ER_LOCK_DEADLOCK'
 }
 
+/**
+ * COB.E5.P2 (Q-R5.1, Valdo 2026-11-03): a espera que estourou foi a da linha da INSTITUTION (`lockInstitutionCounters`).
+ * Para quem opera UM registro é a mesma contenção de sempre; para quem percorre uma lista é outra coisa: todo item
+ * seguinte começa por essa mesma trava e esperaria o mesmo tanto para perder. A marca vai no PRÓPRIO erro do driver,
+ * que mantém o `code` — retry, 409 RESOURCE_BUSY e log seguem iguais. Só a espera estourada (1205): no deadlock o
+ * InnoDB já desfez a vítima, e a trava pode estar livre.
+ */
+const INSTITUTION_LOCK = Symbol('institution lock')
+
+export function markInstitutionLock(err: unknown): void {
+  if (isLockWaitTimeout(err)) (err as any)[INSTITUTION_LOCK] = true
+}
+
+export function isInstitutionLockTimeout(err: unknown): boolean {
+  return (err as any)?.[INSTITUTION_LOCK] === true
+}
+
 export function contentionToHttpError(err: unknown): HttpError | null {
   if (!isLockWaitTimeout(err) && !isDeadlock(err)) return null
   return new HttpError(409, 'Registro em uso por outra operação — tente novamente', undefined, 'RESOURCE_BUSY')

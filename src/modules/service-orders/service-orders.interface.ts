@@ -210,8 +210,9 @@ export interface BatchInvoiceEntry {
    */
   fields?:        CompetenceTermsField[]
   /**
-   * D25 (Q-P3): a ordem recusada por CONTENÇÃO já foi reexecutada UMA vez ao
-   * final do lote e continuou ocupada — "tente de novo" é decisão do operador.
+   * "Tente de novo" é decisão do operador. Toda linha que sai com `RESOURCE_BUSY` leva `true`: a ordem que já ganhou a
+   * passada extra da D25 (Q-P3) e continuou ocupada, e — COB.E5.P2 (Q-R5.1) — a que esbarrou na trava da empresa e as
+   * que o lote nem tentou por causa dela.
    */
   retryable?:     boolean
 }
@@ -226,7 +227,7 @@ export interface BatchInvoiceReport {
   uncharged: number
   /** Subconjunto de `uncharged`: faturadas com cobrança PARCIAL (0 < cobradas < cobráveis). */
   partiallyCharged: number
-  /** Recusadas por contenção que a passada extra (D25) NÃO resolveu — repetir é do operador. */
+  /** Linhas `retryable`, já contadas em `failed` (recusadas de verdade = `failed` − `retryable`) — repetir é do operador. */
   retryable: number
   /** D-IB65: faturadas COM o grupo IBS/CBS × SEM ele (antes da obrigação; o motivo vai em cada linha). */
   ibscbsDeclared: number

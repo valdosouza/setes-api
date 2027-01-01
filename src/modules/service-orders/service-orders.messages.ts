@@ -31,6 +31,13 @@ export const ORDER_STANDALONE_PAYMENT_TYPE_MSG =
   'Ordem avulsa, sem competência de contrato — informe a forma de pagamento do lote (ou fature pela ordem, com as condições)'
 
 /**
+ * COB.E5.P2 (Q-R5.1): a ordem que o lote nem tentou, porque a trava da empresa estava presa. Texto próprio, para o
+ * operador não achar que ESTA ordem deu erro — a que esbarrou na trava leva o da contenção de sempre.
+ */
+export const ORDER_NOT_ATTEMPTED_BUSY_MSG =
+  'Ordem não tentada: o lote parou porque outra operação da empresa está em andamento — tente de novo'
+
+/**
  * COB.E5.P1 (Q-R5.3): uma competência da ordem recusada, no formato do `fields[]` — "07/2026 · contrato 51 · dia 5 ·
  * Dinheiro". O que falta é DITO ("sem dia", "sem forma combinada"): é justamente o que explica a recusa.
  */

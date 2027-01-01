@@ -1,6 +1,7 @@
 import { PoolConnection } from 'mysql2/promise'
 import pool from './connection'
 import logger from '@shared/logger/logger'
+import { markInstitutionLock } from './contention'
 
 /**
  * Q-A12 (3ª rodada adversarial do cancelamento de nota, 2026-09-09) — regra 7
@@ -24,6 +25,9 @@ import logger from '@shared/logger/logger'
  * pela fronteira (`@shared/db/contention`); o retry de deadlock NÃO reexecuta
  * lock wait (falhar cedo é o objetivo). Sem suporte (MySQL), cai no timeout
  * global — avisado no log.
+ *
+ * COB.E5.P2: o estouro sai MARCADO (`markInstitutionLock`) e é o mesmo erro do
+ * driver — o lote da OS para na 1ª ordem que o vê; os outros chamadores não mudam.
  */
 export const INSTITUTION_LOCK_WAIT_SECONDS = 10
 
@@ -51,8 +55,13 @@ export async function detectLockWaitSupport(): Promise<boolean> {
 
 export async function lockInstitutionCounters(conn: PoolConnection, institutionId: number): Promise<void> {
   const wait = lockWaitSupported ? ` WAIT ${INSTITUTION_LOCK_WAIT_SECONDS}` : ''
-  await conn.query(
-    `SELECT id FROM setes_central.tb_institution WHERE id = ? FOR UPDATE${wait}`,
-    [institutionId]
-  )
+  try {
+    await conn.query(
+      `SELECT id FROM setes_central.tb_institution WHERE id = ? FOR UPDATE${wait}`,
+      [institutionId]
+    )
+  } catch (err) {
+    markInstitutionLock(err)
+    throw err
+  }
 }
