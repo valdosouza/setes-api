@@ -352,16 +352,18 @@ describe('recordEndedLifeSequenceLine — a cópia da vida que acabou (NFE.E1.P9
   // VIVA (billing.service → cancelInvoice); a nota cancelada com registro do fisco nunca é excluída; no refaturamento a porta é
   // `recordEndedLifeSequenceLine` sobre o cabeçalho já revivido (sem número) e a vida que a view devolve ainda é a anterior. Os
   // testes das portas estão em invoice-cancel.test.ts e invoice.test.ts; a cerca nfe-e1-p9-life-end-fence prende quem as preenche.
+  // SEQ-023 e SEQ-024 são vidas de homologação canceladas SÓ no ERP antes da SETES-API#11 (CANC.E6.P1): a nota excluída com registro do
+  // fisco não nasce mais (a autorizada é recusada no plano; a denegada fica viva), mas as que existem ainda são refaturadas.
   const revive = (id: number) => Object.assign(db.invoices.get(id)!, { deleted: false, number: null })   // o upsert do 55
 
-  it('SEQ-023: autorizada em H; o cancelamento local copia pela nota viva (linha A, número e títulos); excluída e refaturada, a cópia do revive acha a mesma linha — uma só', async () => {
+  it('SEQ-023: autorizada em H e cancelada só no ERP antes da SETES-API#11: a cópia pela nota viva (linha A, número e títulos); excluída e refaturada, a cópia do revive acha a mesma linha — uma só', async () => {
     invoice55(10)
     db.bills.push({ orderId: 10, parcel: 1, number: '10/10-1' })
     voices['10:1'] = [attempt({ invoiceId: 10, lifeEvent: 1, number: 100, environment: 'H', lastKind: 'A', recorded: true, cnf: '10000901' })]
-    expect((await sync(10)).situation).toBe('A')                        // porta do cancelamento, antes de qualquer escrita dele
+    expect((await sync(10)).situation).toBe('A')                        // a cópia que a porta do cancelamento fez, antes das escritas dele
     expect(db.invoices.get(10)!.number).toBe('100')
     expect(db.bills[0].number).toBe('10/100-1')
-    db.invoices.get(10)!.deleted = true; db.bills[0].deleted = true     // o cancelamento exclui a nota e os títulos
+    db.invoices.get(10)!.deleted = true; db.bills[0].deleted = true     // o cancelamento de então excluiu a nota e os títulos
     revive(10)
     expect(await ended(10)).toEqual({ orderId: 10, situation: 'A', pending: null })   // porta do revive
     expect(db.lines.map(l => [l.model, l.serie, l.environment, l.number, l.situation, l.invoiceId, l.lifeEvent]))
@@ -369,7 +371,7 @@ describe('recordEndedLifeSequenceLine — a cópia da vida que acabou (NFE.E1.P9
     expect(db.lines[0].accessKey).toBe('41261233009911002506550010000001001100009016')   // a chave do vetor
   })
 
-  it('SEQ-024: denegada em H — o cancelamento local copia pela nota viva (D 101); excluída e refaturada, a cópia do revive repete D sem 2ª linha; a vida nova (E = 3) autorizada com 102: D 101 e A 102', async () => {
+  it('SEQ-024: denegada em H e cancelada no ERP antes da SETES-API#11: a cópia pela nota viva (D 101); excluída e refaturada, a cópia do revive repete D sem 2ª linha; a vida nova (E = 3) autorizada com 102: D 101 e A 102', async () => {
     invoice55(10)
     voices['10:1'] = [attempt({ invoiceId: 10, lifeEvent: 1, number: 101, environment: 'H', lastKind: 'D', recorded: true, cnf: '10000902' })]
     expect((await sync(10)).situation).toBe('D')

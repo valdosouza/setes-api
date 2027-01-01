@@ -227,7 +227,7 @@ describe('1 — cancelamento local de NFS-e autorizada em produção (barreira, 
   })
 
   it('[DECIDIDO — D-F136 (= Q-F144 (a)); era ACHADO F2A3-ADV-01 MEDIUM] voz A/N (AUTORIZADA) em PRODUÇÃO sem `authority_recorded` (linha incoerente — não há CHECK "A ⇒ chave") NÃO bloqueava: o POST /billing/cancel soft-deletava a nota — agora o MAPA do núcleo falha ALTO (o invariante da D-NE61 para a autorizada)', async () => {
-    // antes (f5eee3b): `(isLive || isAuthorized) && !(isAuthorized && environment === 'H')` → bloqueava; hoje só bloqueia se isFiscalRecord
+    // antes (f5eee3b): `(isLive || isAuthorized) && !(isAuthorized && environment === 'H')` → bloqueava; hoje (SETES-API#11) a autorizada bloqueia nos dois ambientes
     for (const k of ['A', 'N']) {
       const { conn, writes } = planConn({ fiscal: [unrec({ lastKind: k, lastSource: 'P', environment: 'P' })] })
       let outcome: any
@@ -241,18 +241,18 @@ describe('1 — cancelamento local de NFS-e autorizada em produção (barreira, 
 })
 
 // =================================================================================================
-// 2. "Manter a nota" (cancel-waiver) fora da substituição em produção
+// 2. "Manter a nota" (cancel-waiver) fora da substituição
 // =================================================================================================
-describe('2 — "manter a nota" (D-F67/D-F80) só na SUBSTITUIÇÃO em PRODUÇÃO', () => {
+describe('2 — "manter a nota" (D-F67) só na SUBSTITUIÇÃO, nos dois ambientes (SETES-API#11, revê a D-F80)', () => {
   const waive = (fiscal: any[], sc: PlanScenario = {}) => {
     const pc = planConn({ ...sc, fiscal })
     return { pc, run: () => waiveSubstitutedCancel(pc.conn, 'setes_setes', 1, 7, { orderId: 100, reason: 'substituta no portal' }) }
   }
-  it('[RESISTIU] H, sem voz C, C por NOSSO pedido (101101), sem código, DE OFÍCIO (305101), voz viva, R/F → 409 NOT_APPLICABLE, nada gravado', async () => {
+  it.each(['H', 'P'] as const)('[RESISTIU] ambiente %s: sem voz C, C por NOSSO pedido (101101), sem código, DE OFÍCIO (305101), voz viva, R/F → 409 NOT_APPLICABLE, nada gravado', async environment => {
     const cases = [
-      row({ environment: 'H', lastKind: 'C', lastCode: '105102' }), row(), row({ lastKind: 'C', lastCode: '101101' }), row({ lastKind: 'C', lastCode: null }),
-      row({ lastKind: 'C', lastCode: '305101' }), row({ lastKind: 'K' }), unrec({ lastKind: 'R' }), unrec({ lastKind: 'F', lastSource: 'Q' }),
-      row({ lastKind: 'c', lastCode: '105102' }),
+      row({ environment }), row({ environment, lastKind: 'C', lastCode: '101101' }), row({ environment, lastKind: 'C', lastCode: null }),
+      row({ environment, lastKind: 'C', lastCode: '305101' }), row({ environment, lastKind: 'K' }), unrec({ environment, lastKind: 'R' }),
+      unrec({ environment, lastKind: 'F', lastSource: 'Q' }), row({ environment, lastKind: 'c', lastCode: '105102' }),
     ]
     for (const r of cases) {
       const { pc, run } = waive([r])
@@ -268,8 +268,8 @@ describe('2 — "manter a nota" (D-F67/D-F80) só na SUBSTITUIÇÃO em PRODUÇÃ
       .rejects.toMatchObject({ code: 'INVOICE_CANCEL_WAIVER_NOT_APPLICABLE' })
     await expect(waive([row({ lastKind: 'C', lastCode: '105102' })], { invoice: [] }).run()).rejects.toMatchObject({ statusCode: 404, code: 'INVOICE_NOT_FOUND' })
   })
-  it('[RESISTIU] a voz é lida DEPOIS da trava da nota (D-F121) e só a substituição em P grava — uma linha, chave da VIGENTE', async () => {
-    const { pc, run } = waive([row({ lastKind: 'C', lastCode: '105102', lastSource: 'Q' })])
+  it.each(['H', 'P'] as const)('[RESISTIU] ambiente %s: a voz é lida DEPOIS da trava da nota (D-F121) e só a substituição grava — uma linha, chave da VIGENTE', async environment => {
+    const { pc, run } = waive([row({ environment, lastKind: 'C', lastCode: '105102', lastSource: 'Q' })])
     const out = await run()
     expect(out).toMatchObject({ orderId: 100, accessKey: TEST_KEY, alreadyWaived: false })
     const lockAt = pc.sqls.findIndex(s => /FROM `setes_setes`\.tb_invoice\s+WHERE id = \?[\s\S]*FOR UPDATE/.test(s))

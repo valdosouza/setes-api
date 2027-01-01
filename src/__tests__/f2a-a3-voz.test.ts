@@ -160,10 +160,14 @@ describe('D-F114 — fiscalEffectOf: o efeito da voz na nota é UMA classificaç
     ['C deferido (105104)', C('105104'), 'E', false, 'apply'],
     ['C sem código (anterior à 067)', C(null), 'E', false, 'apply'],
     ['C qualquer com a nota JÁ cancelada', C('101101'), 'C', false, 'none'],
-    ['SUBSTITUIÇÃO (105102) em produção sem dispensa', C('105102'), 'E', false, 'decide'],
-    ['SUBSTITUIÇÃO dispensada ("manter a nota")', C('105102'), 'E', true, 'none'],
-    ['SUBSTITUIÇÃO em HOMOLOGAÇÃO (sem "manter" — D-F80/D-F83)', C('105102', { environment: 'H' }), 'E', false, 'cancel'],
-    ['DE OFÍCIO (305101 — D-F82)', C('305101'), 'E', false, 'cancel'],
+    ['SUBSTITUIÇÃO (105102) em P sem dispensa', C('105102'), 'E', false, 'decide'],
+    ['SUBSTITUIÇÃO em P dispensada ("manter a nota")', C('105102'), 'E', true, 'none'],
+    // SETES-API#11 (revê a D-F80/D-F83): a homologação dá o mesmo efeito da produção
+    ['C comum (101101) em H e nota viva', C('101101', { environment: 'H' }), 'E', false, 'apply'],
+    ['SUBSTITUIÇÃO (105102) em H sem dispensa', C('105102', { environment: 'H' }), 'E', false, 'decide'],
+    ['SUBSTITUIÇÃO em H dispensada ("manter a nota")', C('105102', { environment: 'H' }), 'E', true, 'none'],
+    ['DE OFÍCIO em P (305101 — D-F82)', C('305101'), 'E', false, 'cancel'],
+    ['DE OFÍCIO em H', C('305101', { environment: 'H' }), 'E', false, 'cancel'],
     ['DE OFÍCIO com a nota já cancelada', C('305101'), 'C', false, 'none'],
   ] as const)('%s → %s', (_l, cur, lastKind, waived, expected) => {
     expect(fiscalEffectOf(cur as any, lastKind, waived)).toBe(expected)
@@ -172,10 +176,11 @@ describe('D-F114 — fiscalEffectOf: o efeito da voz na nota é UMA classificaç
 
 describe('fiscalCancelBarrier — predicados do núcleo, nunca coluna crua', () => {
   const r = (list: any[]) => ({ service: list, current: list.length ? list[list.length - 1] : null })
-  it('autorizada em PRODUÇÃO barra; em HOMOLOGAÇÃO não (Q-CA5b); voz C não barra (é o caminho do efeito)', () => {
-    expect(fiscalCancelBarrier(r([serviceView()]))).toMatchObject({ kind: 'authorized', attempt: 1, nfseNumber: '710' })
-    expect(fiscalCancelBarrier(r([serviceView({ environment: 'H' })]))).toEqual({ kind: 'none' })
-    expect(fiscalCancelBarrier(r([serviceView({ lastKind: 'C', lastCode: '101101' })]))).toEqual({ kind: 'none' })
+  it.each(['H', 'P'] as const)('ambiente %s: autorizada (A e N) barra; voz C não barra, é o caminho do efeito (SETES-API#11)', environment => {
+    for (const lastKind of ['A', 'N'] as const) {
+      expect(fiscalCancelBarrier(r([serviceView({ environment, lastKind })]))).toEqual({ kind: 'authorized', attempt: 1, nfseNumber: '710' })
+    }
+    expect(fiscalCancelBarrier(r([serviceView({ environment, lastKind: 'C', lastCode: '101101' })]))).toEqual({ kind: 'none' })
   })
   it('S, K e reserva sem voz barram em qualquer ambiente', () => {
     expect(fiscalCancelBarrier(r([unrecorded({ lastKind: 'S' })]))).toMatchObject({ kind: 'in-flight' })
@@ -187,15 +192,20 @@ describe('fiscalCancelBarrier — predicados do núcleo, nunca coluna crua', () 
     expect(fiscalCancelBarrier(r([unrecorded(f)]))).toEqual({ kind: 'reconfirm', reason: 'sem-e2404', attempt: 1 })
     expect(fiscalCancelBarrier(r([unrecorded({ ...f, nfseNotGeneratedAt: '2026-10-11 00:00:00' })]))).toEqual({ kind: 'none' })
   })
+  // gate adversarial do CANC.E6.P1: a empresa voltou para H depois do envio em P sem resposta — a de P continua pedindo a prova
+  it('ambientes misturados: F por consulta em P e nova tentativa recusada em H → reconfirm da de P', () => {
+    const f = { lastKind: 'F', lastSource: 'Q' as const, createdAt: '2026-10-10 12:00:00', lastEventAt: '2026-10-10 12:10:00' }
+    expect(fiscalCancelBarrier(r([unrecorded({ ...f, attempt: 1 }), unrecorded({ attempt: 2, environment: 'H', lastKind: 'R', lastSource: 'P' })])))
+      .toMatchObject({ kind: 'reconfirm', attempt: 1 })
+  })
 })
 
 describe('F2A3-SOC-08 — a chave é IDENTIDADE do documento registrado, lida só DEPOIS do fato (fiscalRecordKey)', () => {
-  it('registro em produção → a chave; homologação, sem registro ou sem vigente → null; registro SEM chave → falha ALTO', () => {
-    expect(fiscalRecordKey(serviceView())).toBe(TEST_KEY)
-    expect(fiscalRecordKey(serviceView({ environment: 'H' }))).toBeNull()            // homologação registrada: sem valor jurídico
-    expect(fiscalRecordKey(unrecorded({ lastKind: 'R' }))).toBeNull()
+  it.each(['H', 'P'] as const)('ambiente %s: registrada → a chave; sem registro ou sem vigente → null; registro SEM chave → falha ALTO (SETES-API#11)', environment => {
+    expect(fiscalRecordKey(serviceView({ environment }))).toBe(TEST_KEY)
+    expect(fiscalRecordKey(unrecorded({ environment, lastKind: 'R' }))).toBeNull()
     expect(fiscalRecordKey(null)).toBeNull()
-    expect(() => fiscalRecordKey({ ...serviceView(), accessKey: null })).toThrow(/registro fiscal sem chave/)
+    expect(() => fiscalRecordKey({ ...serviceView({ environment }), accessKey: null })).toThrow(/registro fiscal sem chave/)
   })
   it('o efeito decide pelo ESTADO do núcleo (cancelled), não pela letra: voz C em produção com a nota viva → apply; K → none', () => {
     expect(fiscalEffectOf(serviceView({ lastKind: 'C', lastCode: '101101' }), 'E', false)).toBe('apply')

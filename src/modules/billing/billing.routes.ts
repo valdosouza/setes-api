@@ -122,7 +122,7 @@ router.post('/invoice', requirePrivilegeFor(PRIVILEGE_FATURAR, resolveFromBody),
  * @swagger
  * /api/billing/cancel:
  *   post:
- *     summary: Cancela a nota de um pedido faturado (nota NÃO transmitida)
+ *     summary: Cancela no ERP a nota de um pedido faturado
  *     description: >-
  *       Desfaz o faturamento (prompt_cancelamento_nota.md D1–D17): exige
  *       motivo; RECUSA se houver título baixado, boleto liquidado, cheque que
@@ -134,7 +134,10 @@ router.post('/invoice', requirePrivilegeFor(PRIVILEGE_FATURAR, resolveFromBody),
  *       e devolve o pedido a aberto (refaturável). A nota de DEVOLUÇÃO segue a
  *       mesma regra e a mesma barreira da NF-e (NFE.E1.P11): sem registro
  *       fiscal a devolução volta a aberta; os elos por item ficam e o saldo
- *       devolvível da venda de origem volta pela leitura (D-A36). Privilégio
+ *       devolvível da venda de origem volta pela leitura (D-A36). Nota que o
+ *       fisco autorizou, em homologação ou em produção, só cancela aqui depois
+ *       de cancelada no fisco, e FICA (a denegada antiga também): evento C, número e snapshots mantidos,
+ *       e o pedido vira C em vez de reabrir (D3/D4; SETES-API#11). Privilégio
  *       CANCELAR (7) da interface do RAMO (orders, service-orders ou
  *       order-returns).
  *     tags: [billing]
@@ -150,7 +153,7 @@ router.post('/invoice', requirePrivilegeFor(PRIVILEGE_FATURAR, resolveFromBody),
  *               orderId: { type: integer }
  *               reason:  { type: string, maxLength: 255 }
  *     responses:
- *       200: { description: "{ ok, data: { orderId, invoiceNumber, event, checksReversed[], bankSlipsCancelled[], releasedTitles[{bankSlipId, orderId, parcel}] (D-G9: títulos de OUTROS pedidos liberados do boleto agrupado cancelado), commissionsCompensated } } — pedido de ORDEM DE SERVIÇO volta a aberta (Q-G3; bloco serviceOrder se o cliente já tem outra OS aberta) — `invoiceNumber` pode vir null: a nota de mercadoria (55) nasce sem número e o recebe na transmissão (D-NE257)." }
+ *       200: { description: "{ ok, data: { orderId, invoiceNumber, event, checksReversed[], bankSlipsCancelled[], releasedTitles[{bankSlipId, orderId, parcel}] (D-G9: títulos de OUTROS pedidos liberados do boleto agrupado cancelado), commissionsCompensated } } — sem registro fiscal, pedido de ORDEM DE SERVIÇO volta a aberta (Q-G3; bloco serviceOrder se o cliente já tem outra OS aberta) — `invoiceNumber` pode vir null: a nota de mercadoria (55) nasce sem número e o recebe na transmissão (D-NE257)." }
  *       400: { description: Payload inválido / motivo ausente (INVOICE_REASON_REQUIRED) }
  *       401: { description: Sem JWT }
  *       403: { description: Flag billing desabilitada ou sem privilégio CANCELAR (PRIVILEGE_REQUIRED) }
@@ -175,7 +178,7 @@ router.post('/cancel', requirePrivilegeFor(PRIVILEGE_CANCELAR, resolveFromBody),
  *       efeito automático (D-F64). Este ato registra a decisão humana de NÃO cancelar a nota no ERP (motivo e
  *       autoria em tb_invoice_cancel_waiver): a pendência some da seção "No fisco", do rodízio e do lote. A
  *       alternativa é cancelar a nota (POST /api/billing/cancel). Só vale para a
- *       voz C vigente com código 105102 em produção (voz lida no banco fiscal_api — F2a), nota viva e não cancelada. Idempotente por (nota, chave):
+ *       voz C vigente com código 105102, em homologação ou em produção (voz lida no banco fiscal_api — F2a), nota viva e não cancelada. Idempotente por (nota, chave):
  *       repetir devolve alreadyWaived=true. Privilégio CANCELAR (7) na interface do ramo.
  *     tags: [billing]
  *     security: [{ BearerAuth: [] }]
@@ -215,12 +218,13 @@ router.post('/cancel-waiver', requirePrivilegeFor(PRIVILEGE_CANCELAR, resolveFro
  *       F2a (D-F29/D-F115). O app consulta ANTES de pedir o cancelamento no fisco (nfse-api) e de mandar o
  *       POST /api/billing/cancel. É o MESMO cálculo do POST (uma política só), numa transação sempre desfeita:
  *       bloqueios locais (título baixado, boleto liquidado, cheque que avançou, devolução, OS do cliente aberta)
- *       e o bloco FISCAL lido da voz do fisco no banco fiscal_api — transmissão em andamento, NFS-e autorizada em
- *       produção (cancele no fisco primeiro) ou envio interrompido sem a PROVA da reconferência (reconfira na
- *       nfse-api). fiscalRecord diz o destino: com registro fiscal a nota fica (evento C) e o pedido vira C.
+ *       e o bloco FISCAL lido da voz do fisco no banco fiscal_api — transmissão em andamento, NFS-e ou NF-e autorizada,
+ *       em homologação ou em produção (cancele no fisco primeiro), NF-e sem resposta conclusiva (consulte na nfe-api) ou
+ *       NFS-e com envio interrompido sem a PROVA da reconferência (reconfira na nfse-api; a prova só é pedida em produção). fiscalRecord diz o destino: com registro fiscal, nos dois ambientes, a nota fica
+ *       (evento C) e o pedido vira C.
  *       cancellable também exige caixa aberto do operador quando o cancelamento grava linha de caixa (D16 — cashierOpen).
  *       Mudou entre a consulta e o POST = o POST recusa com o plano novo. O bloco fiscal traz a barreira TIPADA
- *       (barrier {kind: authorized|in-flight|cancel-in-flight|reconfirm, reason?, attempt} — D-F141) para a tela
+ *       (barrier {kind: authorized|in-flight|cancel-in-flight|reconfirm|unanswered, reason?, attempt, branch? (merchandise = NF-e; ausente = NFS-e)} — D-F141) para a tela
  *       escolher a ação. Privilégio CANCELAR na interface do ramo — a guarda do POST (D-F131); a consulta espera
  *       trava no máximo 3 s (409 RESOURCE_BUSY — nunca segura a nota que a nfse-api trava).
  *     tags: [billing]
@@ -247,9 +251,9 @@ router.get('/:orderId/cancel-plan', requirePrivilegeFor(PRIVILEGE_CANCELAR, reso
  *     description: >-
  *       F2a (D-F79/D-F114/D-F115). Classificação DERIVADA da voz vigente da vida vigente (banco fiscal_api) × nota ×
  *       dispensa: none (nada a fazer) · apply (o fisco cancelou — aplique o cancelamento local pelo POST
- *       /api/billing/cancel) · decide (NFS-e SUBSTITUÍDA no fisco, e105102, em produção — "manter a nota" pelo POST
- *       /api/billing/cancel-waiver ou cancelar a nota) · cancel (cancelamento DE OFÍCIO e305101, ou substituição em
- *       homologação — cancele a nota). A tela "No fisco" compõe com a nfse-api (a voz em si). Leitura sem trava.
+ *       /api/billing/cancel) · decide (NFS-e SUBSTITUÍDA no fisco, e105102 — "manter a nota" pelo POST
+ *       /api/billing/cancel-waiver ou cancelar a nota) · cancel (cancelamento DE OFÍCIO, e305101 — cancele a nota).
+ *       Vale igual em homologação e em produção. A tela "No fisco" compõe com a nfse-api (a voz em si). Leitura sem trava.
  *       Interface do ramo contratada (D-F37).
  *     tags: [billing]
  *     security: [{ BearerAuth: [] }]

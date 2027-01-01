@@ -1,6 +1,6 @@
 /// <reference types="jest" />
 // NFE.E1.P4.T1: o que a voz da NF-e (família `merchandise`) diz sobre cancelar a nota LOCALMENTE — por estado, pelos predicados do
-// núcleo, olhando TODAS as tentativas da vida (§3.9 item 1 da onda da NF-e, D-NE270, D-E7, D-E11, Q-CA5b). Peça pura, com linhas
+// núcleo, olhando TODAS as tentativas da vida (§3.9 item 1 da onda da NF-e, D-NE270, D-E7, D-E11, SETES-API#11). Peça pura, com linhas
 // REAIS da view passadas pelo mapa da família (`src/test-setup/fiscal-voice-rows.ts`). O plano inteiro está em invoice-cancel.test.ts.
 import {
   merchandiseCancelBarrier, fiscalCancelBarriers, invoiceFiscalRecord, InvoiceFiscalReading,
@@ -33,23 +33,48 @@ describe('NFE.E1.P4.T1 — barreira da NF-e ao cancelamento local, por estado', 
     expect(merchandiseCancelBarrier([pending({ lastKind: 'R', lastCode: '225' })])).toEqual({ kind: 'none' })
   })
 
-  it('autorizada em PRODUÇÃO → barra `authorized` (cancele a NF-e no fisco primeiro); em HOMOLOGAÇÃO não prende a nota (Q-CA5b)', () => {
-    expect(merchandiseCancelBarrier([merchandiseView({ attempt: 3 })])).toEqual({ kind: 'authorized', attempt: 3 })
-    expect(merchandiseCancelBarrier([merchandiseView({ environment: 'H' })])).toEqual({ kind: 'none' })
-  })
+  // SETES-API#11 (CANC.E6.P1): o mesmo resultado nos dois ambientes
+  describe.each(['H', 'P'] as const)('ambiente %s', environment => {
+    it('autorizada → barra `authorized` (cancele a NF-e no fisco primeiro), e a nota tem registro fiscal', () => {
+      const list = [merchandiseView({ attempt: 3, environment })]
+      expect(merchandiseCancelBarrier(list)).toEqual({ kind: 'authorized', attempt: 3 })
+      expect(invoiceFiscalRecord(reading(list))).toBe(true)
+    })
 
-  it('cancelada no fisco → não barra (é o caminho do efeito: o app cancelou a NF-e e agora manda o C local)', () => {
-    expect(merchandiseCancelBarrier([merchandiseView({ lastKind: 'C', lastCode: '135' })])).toEqual({ kind: 'none' })
-  })
+    it('cancelada no fisco → não barra (é o caminho do efeito: o app cancelou a NF-e e agora manda o C local), e a nota FICA', () => {
+      const list = [merchandiseView({ lastKind: 'C', lastCode: '135', environment })]
+      expect(merchandiseCancelBarrier(list)).toEqual({ kind: 'none' })
+      expect(invoiceFiscalRecord(reading(list))).toBe(true)
+    })
 
-  it('D-E7 — denegada (só nota antiga; a denegação do 55 acabou): não vai ao fisco, não barra — e a nota FICA pelo registro fiscal (em produção)', () => {
-    const denied = [merchandiseView({ lastKind: 'D', lastCode: '110' })]
-    expect(merchandiseCancelBarrier(denied)).toEqual({ kind: 'none' })
-    expect(invoiceFiscalRecord(reading(denied))).toBe(true)
-    // em homologação a denegada segue o caminho da pendente (sem valor jurídico)
-    const deniedH = [merchandiseView({ lastKind: 'D', lastCode: '110', environment: 'H' })]
-    expect(merchandiseCancelBarrier(deniedH)).toEqual({ kind: 'none' })
-    expect(invoiceFiscalRecord(reading(deniedH))).toBe(false)
+    it('D-E7 — denegada (só nota antiga; a denegação do 55 acabou): não vai ao fisco, não barra — e a nota FICA pelo registro fiscal', () => {
+      const denied = [merchandiseView({ lastKind: 'D', lastCode: '110', environment })]
+      expect(merchandiseCancelBarrier(denied)).toEqual({ kind: 'none' })
+      expect(invoiceFiscalRecord(reading(denied))).toBe(true)
+    })
+
+    it('registrada com última voz de REJEIÇÃO (o fisco recusou o cancelamento) → `authorized`; de FALHA → `unanswered`; e a nota fica', () => {
+      const refused = [merchandiseView({ attempt: 2, lastKind: 'R', lastCode: '501', environment })]
+      expect(merchandiseCancelBarrier(refused)).toEqual({ kind: 'authorized', attempt: 2 })
+      expect(invoiceFiscalRecord(reading(refused))).toBe(true)
+      expect(merchandiseCancelBarrier([merchandiseView({ attempt: 4, lastKind: 'F', environment })])).toEqual({ kind: 'unanswered', attempt: 4 })
+    })
+
+    it('nunca registrada (rejeitada) → não barra e a nota não tem registro fiscal', () => {
+      const rejected = [pending({ lastKind: 'R', lastCode: '225', environment })]
+      expect(merchandiseCancelBarrier(rejected)).toEqual({ kind: 'none' })
+      expect(invoiceFiscalRecord(reading(rejected))).toBe(false)
+    })
+
+    it('conjugada com UM ramo só autorizado: barra pelo ramo autorizado, seja o da NF-e ou o da NFS-e', () => {
+      const mCancelled = merchandiseView({ lastKind: 'C', lastCode: '135', environment })
+      const sCancelled = serviceView({ lastKind: 'C', lastCode: '101101', environment })
+      const branches = (x: InvoiceFiscalReading) => fiscalCancelBarriers(x).map(b => [b.branch, b.barrier.kind])
+      expect(branches(reading([merchandiseView({ environment })], [sCancelled]))).toEqual([['merchandise', 'authorized']])
+      expect(branches(reading([mCancelled], [serviceView({ environment })]))).toEqual([['service', 'authorized']])
+      expect(branches(reading([mCancelled], [sCancelled]))).toEqual([])
+      expect(invoiceFiscalRecord(reading([pending({ lastKind: 'R', lastCode: '225', environment })], [sCancelled]))).toBe(true)
+    })
   })
 
   it('em voo e em processamento → barra `in-flight`; cancelamento sem resposta → `cancel-in-flight` (inclusive em homologação)', () => {
@@ -80,16 +105,6 @@ describe('NFE.E1.P4.T1 — barreira da NF-e ao cancelamento local, por estado', 
       .toEqual({ kind: 'none' })
   })
 
-  it('gate adversarial — "registrada" não é "liberada": registrada com última voz de FALHA (cancelamento sem resposta) → `unanswered`; com REJEIÇÃO (o fisco recusou o cancelamento) em produção → `authorized`, em homologação → nada', () => {
-    // a NF-e foi autorizada (registrada) e a última voz é uma falha: o documento pode seguir vivo no fisco
-    expect(merchandiseCancelBarrier([merchandiseView({ attempt: 4, lastKind: 'F' })])).toEqual({ kind: 'unanswered', attempt: 4 })
-    expect(merchandiseCancelBarrier([merchandiseView({ lastKind: 'F', environment: 'H' })])).toEqual({ kind: 'unanswered', attempt: 1 })
-    // registrada e a última voz é rejeição: a NF-e continua autorizada no fisco
-    expect(merchandiseCancelBarrier([merchandiseView({ attempt: 2, lastKind: 'R', lastCode: '501' })])).toEqual({ kind: 'authorized', attempt: 2 })
-    expect(merchandiseCancelBarrier([merchandiseView({ lastKind: 'R', lastCode: '501', environment: 'H' })])).toEqual({ kind: 'none' })
-    expect(invoiceFiscalRecord(reading([merchandiseView({ lastKind: 'R', lastCode: '501' })]))).toBe(true)   // e a nota fica
-  })
-
   it('tentativa VIVA em qualquer posição barra antes de tudo: rejeitada + nova em voo → `in-flight` na nova', () => {
     expect(merchandiseCancelBarrier([pending({ attempt: 1, lastKind: 'R', lastCode: '225' }), pending({ attempt: 2 })]))
       .toEqual({ kind: 'in-flight', attempt: 2 })
@@ -112,6 +127,20 @@ describe('NFE.E1.P4.T1 — nota conjugada: os dois ramos compõem (D-E11, D-NE22
     const r = reading([merchandiseView({ lastKind: 'C', lastCode: '135' })], [serviceView()])
     expect(fiscalCancelBarriers(r).map(b => b.branch)).toEqual(['service'])
     expect(invoiceFiscalRecord(r)).toBe(true)
+  })
+
+  // gate adversarial do CANC.E6.P1: a empresa trocou de ambiente no meio — nenhuma barreira pode ignorar o que está no outro ambiente
+  it.each([['H', 'P'], ['P', 'H']] as const)('ambientes misturados (%s e %s): a NF-e sem resposta ou em voo num ambiente barra, mesmo com a vigente recusada no outro', (one, other) => {
+    const refused = pending({ attempt: 2, lastKind: 'R', lastCode: '225', environment: other })
+    expect(merchandiseCancelBarrier([pending({ attempt: 1, lastKind: 'F', environment: one }), refused])).toEqual({ kind: 'unanswered', attempt: 1 })
+    expect(merchandiseCancelBarrier([pending({ attempt: 1, environment: one }), refused])).toEqual({ kind: 'in-flight', attempt: 1 })
+  })
+  it.each([['H', 'P'], ['P', 'H']] as const)('conjugada com a NFS-e em %s e a NF-e em %s: barra pelo ramo autorizado, e a nota fica', (s, m) => {
+    const serviceCancelled = reading([merchandiseView({ environment: m })], [serviceView({ lastKind: 'C', lastCode: '101101', environment: s })])
+    expect(fiscalCancelBarriers(serviceCancelled).map(b => [b.branch, b.barrier.kind])).toEqual([['merchandise', 'authorized']])
+    const merchandiseCancelled = reading([merchandiseView({ lastKind: 'C', lastCode: '135', environment: m })], [serviceView({ environment: s })])
+    expect(fiscalCancelBarriers(merchandiseCancelled).map(b => [b.branch, b.barrier.kind])).toEqual([['service', 'authorized']])
+    expect([serviceCancelled, merchandiseCancelled].map(invoiceFiscalRecord)).toEqual([true, true])
   })
 
   it('NFS-e nunca transmitida + NF-e sem resposta → barra pela NF-e (`unanswered`)', () => {

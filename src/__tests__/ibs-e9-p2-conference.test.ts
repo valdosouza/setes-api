@@ -354,14 +354,45 @@ describe('IBS.E9.P2 (mudança 5) — o ato sobre o diverge-maior', () => {
     expect(inserts()).toHaveLength(0)
   })
 
-  it('gate adversarial (HIGH): a NFS-e autorizada em HOMOLOGAÇÃO não conta — não conferido e nenhum ato (Q-CA5)', async () => {
-    routeDb(base({ authority: [DIVERGE], lastParcel: LAST }))
-    const hom = serviceView({ environment: 'H' } as any)
-    expect(await readServiceTitleCheck(pool as any, inputs({ current: hom }))).toMatchObject({ verdict: 'nao-conferido', pending: false })
-    ;(readInvoiceFiscal as jest.Mock).mockResolvedValue({ service: [hom], current: hom })
-    await expect(record(act({ kind: 'complement', dueDate: '2027-03-10' })))
-      .rejects.toMatchObject({ statusCode: 422, code: ErrorCodes.SERVICE_TITLE_ACT_NOT_ALLOWED })
-    expect(inserts()).toHaveLength(0)
+  // SETES-API#11 (CANC.E6.P1): a homologação se comporta como a produção — revê o HIGH do gate do IBS.E9.P2, que se apoiava na Q-CA5
+  describe.each(['H', 'P'] as const)('a conferência e o ato no ambiente %s (o mesmo resultado nos dois)', environment => {
+    const view = (over: Record<string, unknown> = {}) => serviceView({ environment, ...over } as any)
+    const current = (v: ReturnType<typeof view>) => (readInvoiceFiscal as jest.Mock).mockResolvedValue({ service: [v], current: v })
+    beforeEach(() => current(view()))
+
+    it('o veredito sai dos valores do fisco: confere, diverge-maior e diverge-menor', async () => {
+      for (const [total, verdict, pending] of [['100.00', 'confere', false], ['101.00', 'diverge-maior', true], ['99.00', 'diverge-menor', true]] as const) {
+        routeDb(base({ authority: [rawServiceAuthorityRow({ totalInvoiceValue: total })] }))
+        expect(await readServiceTitleCheck(pool as any, inputs({ current: view() }))).toMatchObject({ verdict, pending })
+      }
+    })
+
+    it('o complemento (opção B, com vencimento) grava a parcela n+1, o título e o ato', async () => {
+      routeDb(base({ authority: [DIVERGE], lastParcel: LAST }))
+      expect(await record(act({ kind: 'complement', dueDate: '2027-03-10' }))).toMatchObject({ kind: 'complement', difference: '1.00', complementParcel: 3 })
+      expect(inserts()).toHaveLength(3)
+    })
+
+    it('o complemento exige a opção da empresa (422) e o vencimento (400); nada gravado', async () => {
+      routeDb(base({ authority: [DIVERGE], lastParcel: LAST }))
+      await expect(record(act({ kind: 'complement', dueDate: '2027-03-10' }), { option: 'A', simplesDasActive: false }))
+        .rejects.toMatchObject({ statusCode: 422, code: ErrorCodes.SERVICE_TITLE_COMPLEMENT_DISABLED })
+      await expect(record(act({ kind: 'complement' }))).rejects.toMatchObject({ statusCode: 400, code: ErrorCodes.VALIDATION_FAILED })
+      expect(inserts()).toHaveLength(0)
+    })
+
+    it('a nota que o fisco não autorizou (cancelada, rejeitada, cancelamento em voo) segue não conferida e sem ato', async () => {
+      const notAuthorized = [view({ lastKind: 'C', lastCode: '101101' }), view({ lastKind: 'K' }),
+        view({ lastKind: 'R', authorityRecorded: 'N', accessKey: null, nfseNumber: null, dhProc: null })]
+      for (const v of notAuthorized) {
+        routeDb(base({ authority: [DIVERGE], lastParcel: LAST }))
+        expect(await readServiceTitleCheck(pool as any, inputs({ current: v }))).toMatchObject({ verdict: 'nao-conferido', pending: false })
+        current(v)
+        await expect(record(act({ kind: 'complement', dueDate: '2027-03-10' })))
+          .rejects.toMatchObject({ statusCode: 422, code: ErrorCodes.SERVICE_TITLE_ACT_NOT_ALLOWED })
+        expect(inserts()).toHaveLength(0)
+      }
+    })
   })
 
   it('gate adversarial (MEDIUM): parcela viva sem título não some — o complemento recusa em vez de cair em cima dela', async () => {

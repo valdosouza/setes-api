@@ -1324,7 +1324,7 @@ export async function getOrderFiscalEffect(institution: InstitutionPayload, orde
     return { orderId, lifeEvent: life.lifeEvent, invoiceCancelled, effect: 'none', cancelWaiver: null, serviceTitleCheck: null }
   }
   const { current } = await readInvoiceFiscal(pool, institutionId, orderId, life.lifeEvent)
-  // a dispensa é da chave do documento REGISTRADO em produção (D-F80) — a chave só depois do fato do registro (F2A3-SOC-08)
+  // a dispensa é da chave do documento REGISTRADO pelo fisco (nos dois ambientes — SETES-API#11) — a chave só depois do fato do registro (F2A3-SOC-08)
   const key = fiscalRecordKey(current)
   const waiver = key ? await findCurrentCancelWaiver(pool, s, institutionId, orderId, key) : null
   // IBS.E9.P2 (mudança 4): a conferência dos títulos da NFS-e, calculada na leitura (D-IB148) — sem vida, não há o que conferir;
