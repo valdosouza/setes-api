@@ -407,6 +407,14 @@ router.post('/:id/invoice', privilegeAct(PRIVILEGE_FATURAR), controller.invoice)
  *       contratos que divergem no dia é recusada com `ORDER_NO_CONTRACT_DUE_DAY`
  *       — o lote nunca inventa data. Forma e parcelas seguem valendo para todas;
  *       quem precisa de forma diferente faz dois lotes.
+ *       **Competências que não combinam (Q-R5.3/Q-R5.4, 2026-11-11)**: a ordem
+ *       segue recusada, e a linha de `ORDER_NO_CONTRACT_DUE_DAY` e de
+ *       `ORDER_NO_CONTRACT_PAYMENT_TYPE` traz em `fields[]` uma entrada por
+ *       competência da ordem — `{ field: 'competence.2026-07', message:
+ *       '07/2026 · contrato 51 · dia 5 · Dinheiro', competence, contractId,
+ *       paymentDay, paymentTypeId, paymentTypeDescription }`; os três últimos
+ *       podem ser nulos, e `field` se repete com dois contratos no mesmo mês.
+ *       Sem `fields`: ordem avulsa, ou o detalhe não pôde ser lido.
  *       **Rodada 5 (2026-09-19)**: D23 — as condições vêm do FATO da competência
  *       (congeladas na injeção), não do contrato vivo; D24 — `ok: true` e 200
  *       mesmo com `invoiced: 0` (a operação "tentar e relatar" executou); D25 —

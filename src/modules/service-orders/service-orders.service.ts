@@ -18,14 +18,14 @@ import {
 import {
   listOrders, getOrder, openOrder, addItem, updateItem, removeItem,
   cancelOrder, monthlyRun, generateInvoice, listProductsLookup, contractPaymentDay,
-  contractBillingReference, orderExists,
+  contractBillingReference, orderExists, listCompetenceTerms,
   SERVICE_ORDER_SEARCH_CRITERIA, SERVICE_ORDER_LIST_SORTING, listCustomerLookup,
 } from './service-orders.repository'
 
 export { SERVICE_ORDER_SEARCH_CRITERIA, SERVICE_ORDER_LIST_SORTING }
 import {
   ORDER_NO_CONTRACT_DUE_DAY_MSG, ORDER_NO_CONTRACT_PAYMENT_TYPE_MSG,
-  ORDER_STANDALONE_DUE_DAY_MSG, ORDER_STANDALONE_PAYMENT_TYPE_MSG,
+  ORDER_STANDALONE_DUE_DAY_MSG, ORDER_STANDALONE_PAYMENT_TYPE_MSG, competenceTermsField,
 } from './service-orders.messages'
 import { fifthBusinessDaySuggestion, contractDaySuggestion } from './service-orders.calc'
 import { listEnabledPaymentTypes, EnabledPaymentType } from '@shared/payment-types'
@@ -169,18 +169,19 @@ export async function invoiceOrder(
  * Com `dtExpiration`, o operador sobrepõe e a data vale para o lote inteiro.
  * Ordem sem contrato (OS avulsa) ou com contratos que DIVERGEM no dia não tem
  * "dia do contrato": é RECUSADA com motivo legível, nunca faturada com uma
- * data inventada pelo sistema.
+ * data inventada pelo sistema. A recusa por competências que não combinam mostra
+ * cada uma delas em `fields[]` (COB.E5.P1 — Q-R5.3/Q-R5.4, Valdo 2026-11-11).
  */
 export async function invoiceOrderBatch(
   input: BatchInvoiceInput, scope: ServiceOrderScope
 ): Promise<BatchInvoiceReport> {
   const ids = [...new Set(input.orderIds)]
   const results: BatchInvoiceEntry[] = []
+  // Q-TZ9: relógio POR ORDEM — um lote que cruza a meia-noite não fatura com o "ontem"
+  const attempt = async (orderId: number): Promise<BatchInvoiceEntry> => withCompetenceTerms(
+    await runWithOperationClock(new Date(), () => invoiceOneInBatch(orderId, input, scope)), scope)
 
-  for (const orderId of ids) {
-    // Q-TZ9: relógio POR ORDEM — um lote que cruza a meia-noite não fatura com o "ontem"
-    results.push(await runWithOperationClock(new Date(), () => invoiceOneInBatch(orderId, input, scope)))
-  }
+  for (const orderId of ids) results.push(await attempt(orderId))
 
   // D25 (Q-P3, Valdo 2026-09-19): ordem recusada por CONTENÇÃO ganha UMA passada
   // extra ao final do lote — quem a segurava (outro faturamento, a rotina mensal,
@@ -189,7 +190,7 @@ export async function invoiceOrderBatch(
   // estado novo, sem fila: é o mesmo caminho, duas vezes.
   for (let i = 0; i < results.length; i++) {
     if (results[i].ok || results[i].code !== 'RESOURCE_BUSY') continue
-    const again = await runWithOperationClock(new Date(), () => invoiceOneInBatch(results[i].orderId, input, scope))
+    const again = await attempt(results[i].orderId)
     results[i] = again.ok || again.code !== 'RESOURCE_BUSY'
       ? again
       : { ...again, retryable: true }
@@ -212,6 +213,29 @@ export async function invoiceOrderBatch(
     ibscbsDeclared: faturadas.filter(r => r.ibscbs?.declared === true).length,
     ibscbsOmitted:  faturadas.filter(r => r.ibscbs?.declared === false).length,
     results,
+  }
+}
+
+/** As recusas por condição: as duas portas (antes e dentro da transação) usam os mesmos códigos. */
+const COMPETENCE_TERMS_CODES: ReadonlySet<string> = new Set(['ORDER_NO_CONTRACT_DUE_DAY', 'ORDER_NO_CONTRACT_PAYMENT_TYPE'])
+
+/**
+ * COB.E5.P1 (Q-R5.3): acrescenta à recusa por condição o detalhe de cada competência da ordem. Um ponto só, DEPOIS do
+ * desfecho, porque a recusa vem de duas portas; na de dentro, a transação já foi desfeita. É exibição: se a leitura
+ * falhar, a recusa sai com o motivo e o lote segue (D7) — o relatório das ordens já faturadas nunca se perde por ela.
+ */
+async function withCompetenceTerms(
+  entry: BatchInvoiceEntry, scope: ServiceOrderScope
+): Promise<BatchInvoiceEntry> {
+  if (entry.ok || !COMPETENCE_TERMS_CODES.has(entry.code ?? '')) return entry
+  try {
+    const terms = await listCompetenceTerms(entry.orderId, scope.schemaName, scope.institutionId)
+    return terms.length > 0 ? { ...entry, fields: terms.map(competenceTermsField) } : entry   // avulsa: nada a mostrar
+  } catch (err) {
+    logger.error('Detalhe das competências indisponível na recusa do lote (COB.E5.P1)', {
+      institutionId: scope.institutionId, orderId: entry.orderId, err,
+    })
+    return entry
   }
 }
 

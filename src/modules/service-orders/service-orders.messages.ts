@@ -1,3 +1,5 @@
+import type { CompetenceTerms, CompetenceTermsField } from './service-orders.interface'
+
 /**
  * Mensagens da recusa do LOTE por condição de cobrança ausente (D13/D14/D23).
  *
@@ -27,3 +29,20 @@ export const ORDER_STANDALONE_DUE_DAY_MSG =
 
 export const ORDER_STANDALONE_PAYMENT_TYPE_MSG =
   'Ordem avulsa, sem competência de contrato — informe a forma de pagamento do lote (ou fature pela ordem, com as condições)'
+
+/**
+ * COB.E5.P1 (Q-R5.3): uma competência da ordem recusada, no formato do `fields[]` — "07/2026 · contrato 51 · dia 5 ·
+ * Dinheiro". O que falta é DITO ("sem dia", "sem forma combinada"): é justamente o que explica a recusa.
+ */
+export function competenceTermsField(t: CompetenceTerms): CompetenceTermsField {
+  const [year, month] = t.competence.split('-')
+  const day = t.paymentDay === null ? 'sem dia' : `dia ${t.paymentDay}`
+  const paymentType = t.paymentTypeId === null
+    ? 'sem forma combinada'
+    : t.paymentTypeDescription ?? `forma ${t.paymentTypeId}`
+  return {
+    field: `competence.${t.competence}`,
+    message: `${month}/${year} · contrato ${t.contractId} · ${day} · ${paymentType}`,
+    ...t,
+  }
+}

@@ -1,6 +1,7 @@
 import { IbscbsOutcome } from '@shared/ibscbs-classification'
 import type { IbscbsPreview } from '@shared/service-ibscbs-declaration'
 import type { FrozenIbscbsDeclaration } from '@shared/invoice'
+import type { FieldError } from '@shared/errors/http-error'
 
 /**
  * Tipos do módulo service-orders — Ordens de Serviço / ciclo mensal
@@ -159,6 +160,26 @@ export interface BatchInvoiceInput
   paymentTypeId?: number
 }
 
+/**
+ * COB.E5.P1 (Q-R5.3, Valdo 2026-11-11): as condições CONGELADAS de uma competência da ordem (D23) — o que o operador
+ * precisa ver quando o lote recusa porque os meses não combinam. Uma por combinação de mês, contrato, dia e forma.
+ */
+export interface CompetenceTerms {
+  /** 'AAAA-MM'. */
+  competence: string
+  contractId: number
+  paymentDay: number | null
+  paymentTypeId: number | null
+  /** Do catálogo central; null = contrato sem forma combinada, ou forma que não está mais no catálogo. */
+  paymentTypeDescription: string | null
+}
+
+/**
+ * A linha de `fields[]` com os DADOS ao lado do texto, para a tela escrever no idioma dela. `field` é
+ * `competence.AAAA-MM` e NÃO é chave: dois contratos no mesmo mês repetem o valor.
+ */
+export interface CompetenceTermsField extends FieldError, CompetenceTerms {}
+
 export interface BatchInvoiceEntry {
   orderId:        number
   ok:             boolean
@@ -182,6 +203,12 @@ export interface BatchInvoiceEntry {
   ibscbs?:        IbscbsOutcome
   error?:         string
   code?:          string
+  /**
+   * COB.E5.P1: só na recusa por condição (`ORDER_NO_CONTRACT_DUE_DAY` e `ORDER_NO_CONTRACT_PAYMENT_TYPE`) de ordem com
+   * competência de contrato — TODAS as competências da ordem, e não só as que divergem (sem as outras não há com o
+   * que comparar). Ausente na ordem avulsa, nas outras recusas e quando o detalhe não pôde ser lido.
+   */
+  fields?:        CompetenceTermsField[]
   /**
    * D25 (Q-P3): a ordem recusada por CONTENÇÃO já foi reexecutada UMA vez ao
    * final do lote e continuou ocupada — "tente de novo" é decisão do operador.

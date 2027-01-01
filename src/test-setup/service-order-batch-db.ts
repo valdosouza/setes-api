@@ -1,0 +1,149 @@
+/// <reference types="jest" />
+/**
+ * Banco DUBLADO do lote de faturamento da OS (COB.E5.P1 e COB.E5.P2): responde, pelo texto do SQL, às leituras do
+ * lote e da transação de `generateInvoice`, para os testes exercitarem o repositório VERDADEIRO pela porta pública
+ * (`invoiceOrderBatch`). Os fatos da competência são UMA lista só: o agregado que decide a recusa e o detalhe que a
+ * explica leem as mesmas linhas — e cada filtro do WHERE só vale se estiver escrito no SQL.
+ *
+ * As fronteiras que não são do lote (nota, automação, regra de ISS, IBS/CBS) o teste troca por `jest.mock`.
+ */
+
+export const SCHEMA = 'setes_setes'
+export const INSTITUTION = 1
+export const scope = { schemaName: SCHEMA, institutionId: INSTITUTION, userId: 7 }
+
+/** Uma linha de `tb_contract_item_competence`. */
+export interface CompetenceFact {
+  tb_institution_id:   number
+  tb_order_id:         number
+  terminal:            number
+  deleted:             'S' | 'N'
+  tb_contract_id:      number
+  tb_product_id:       number
+  competence:          string
+  payment_day:         number | null
+  tb_payment_types_id: number | null
+}
+
+export function fact(over: Partial<CompetenceFact> = {}): CompetenceFact {
+  return {
+    tb_institution_id: INSTITUTION, tb_order_id: 10, terminal: 0, deleted: 'N',
+    tb_contract_id: 51, tb_product_id: 40, competence: '2026-07', payment_day: 5, tb_payment_types_id: 1,
+    ...over,
+  }
+}
+
+export const lockWait = () =>
+  Object.assign(new Error('Lock wait timeout exceeded; try restarting transaction'), { code: 'ER_LOCK_WAIT_TIMEOUT', errno: 1205 })
+export const deadlock = () =>
+  Object.assign(new Error('Deadlock found when trying to get lock'), { code: 'ER_LOCK_DEADLOCK', errno: 1213 })
+
+const SERVICE_ITEM = { id: 1, productId: 40, quantity: 1, unitValue: 150, discountValue: 0 }
+
+export class ServiceOrderBatchDb {
+  facts: CompetenceFact[] = []
+  paymentTypes = new Map<number, string>([[1, 'Dinheiro'], [2, 'PIX'], [6, 'Boleto']])
+  missingOrders = new Set<number>()
+  /** Todo SQL executado, na ordem — pelo pool e pela conexão da transação. */
+  log: { via: 'pool' | 'conn'; sql: string; params: any[] }[] = []
+  /** Roda quando a transação pede o lock da institution; lançar = a espera estourou. Recebe a contagem (1, 2, …). */
+  onInstitutionLock: (attempt: number) => void = () => {}
+  /** Roda quando a transação pede o lock da ordem. */
+  onOrderLock: (orderId: number) => void = () => {}
+  /** Roda antes de o pool responder ao DETALHE dos fatos (a leitura sem agregado). */
+  onDetailRead: () => void = () => {}
+
+  commits = 0
+  rollbacks = 0
+
+  get institutionLocks(): number {
+    return this.log.filter(q => q.via === 'conn' && /tb_institution WHERE id = \? FOR UPDATE/.test(q.sql)).length
+  }
+  /** Ordens cuja transação chegou ao lock da ordem, na sequência em que chegaram. */
+  get orderLocks(): number[] {
+    return this.log.filter(q => q.via === 'conn' && /SELECT o\.status/.test(q.sql)).map(q => Number(q.params[0]))
+  }
+
+  readonly pool = {
+    query: jest.fn(async (sql: string, params: any[] = []) => this.answer('pool', String(sql), params)),
+    getConnection: jest.fn(async () => this.connection()),
+    on: jest.fn(),
+  }
+
+  reset(): void {
+    this.facts = []
+    this.missingOrders = new Set()
+    this.log = []
+    this.onInstitutionLock = () => {}
+    this.onOrderLock = () => {}
+    this.onDetailRead = () => {}
+    this.commits = 0
+    this.rollbacks = 0
+  }
+
+  private connection() {
+    return {
+      beginTransaction: jest.fn(async () => {}),
+      query: jest.fn(async (sql: string, params: any[] = []) => this.answer('conn', String(sql), params)),
+      commit: jest.fn(async () => { this.commits++ }),
+      rollback: jest.fn(async () => { this.rollbacks++ }),
+      release: jest.fn(), destroy: jest.fn(),
+    }
+  }
+
+  private async answer(via: 'pool' | 'conn', sql: string, params: any[]): Promise<any> {
+    this.log.push({ via, sql, params })
+    if (/tb_contract_item_competence comp/.test(sql)) return [this.competence(via, sql, params)]
+    if (/FROM setes_central\.tb_payment_types/.test(sql)) {
+      return [params.filter(id => this.paymentTypes.has(id)).map(id => ({ id, description: this.paymentTypes.get(id), kind: 'O' }))]
+    }
+    if (/tb_institution WHERE id = \? FOR UPDATE/.test(sql)) { this.onInstitutionLock(this.institutionLocks); return [[{ id: params[0] }]] }
+    if (/SELECT o\.status/.test(sql)) { this.onOrderLock(Number(params[0])); return [[{ status: 'A' }]] }
+    if (/SELECT 1 FROM .*tb_service_order/.test(sql)) return [this.missingOrders.has(Number(params[0])) ? [] : [{ 1: 1 }]]
+    if (/AS itemsQtde/.test(sql)) return [[{ itemsQtde: 1, productQtde: 1, productValue: 150, discountValue: 0 }]]
+    if (/COUNT\(\*\) AS n/.test(sql)) return [[{ n: /LEFT JOIN/.test(sql) ? 0 : 1 }]]
+    if (/tb_customer_id AS customerId/.test(sql)) return [[{ customerId: 263 }]]
+    if (/SELECT DISTINCT i\.tb_product_id/.test(sql)) return [[{ productId: 40, description: 'Suporte mensal' }]]
+    if (/SELECT i\.id, i\.tb_product_id/.test(sql)) return [[SERVICE_ITEM]]
+    if (/^\s*(INSERT|UPDATE)/.test(sql)) return [{ affectedRows: 1 }]
+    throw new Error(`SQL sem resposta no banco dublado: ${sql}`)
+  }
+
+  private competence(via: 'pool' | 'conn', sql: string, params: any[]): any[] {
+    // só filtra pelo que o SQL pede: coluna = ? (na ordem dos parâmetros), terminal = 0 e deleted = 'N'
+    const bound = [...sql.matchAll(/comp\.(\w+) = \?/g)].map((m, i) => [m[1], params[i]] as const)
+    const rows = this.facts.filter(f =>
+      bound.every(([col, value]) => (f as any)[col] === value)
+      && (!/comp\.terminal = 0/.test(sql) || f.terminal === 0)
+      && (!/comp\.deleted = 'N'/.test(sql) || f.deleted === 'N'))
+
+    if (/COUNT\(DISTINCT/.test(sql)) {
+      const days = new Set(rows.map(r => r.payment_day).filter(d => d !== null))
+      const types = rows.map(r => r.tb_payment_types_id).filter((t): t is number => t !== null)
+      return [{
+        competence: rows.length ? rows.map(r => r.competence).sort().pop() : null,
+        dias: days.size, paymentDay: days.size ? Math.min(...[...days].map(Number)) : null,
+        formas: new Set(types).size, contratos: rows.length, comForma: types.length,
+        paymentTypeId: types.length ? Math.min(...types) : null,
+      }]
+    }
+
+    if (via === 'pool') this.onDetailRead()
+    const selected = [...sql.slice(0, sql.indexOf('FROM')).matchAll(/comp\.(\w+)(?:\s+AS (\w+))?/g)]
+      .map(m => ({ col: m[1], as: m[2] ?? m[1] }))
+    const order = [...(sql.split(/ORDER BY/)[1] ?? '').matchAll(/comp\.(\w+)/g)].map(m => m[1])
+    const sorted = [...rows].sort((a: any, b: any) => {
+      for (const col of order) {
+        if (a[col] === b[col]) continue
+        if (a[col] === null) return -1                       // NULL primeiro, como no MariaDB
+        if (b[col] === null) return 1
+        return a[col] < b[col] ? -1 : 1
+      }
+      return 0
+    })
+    const out = sorted.map((r: any) => Object.fromEntries(selected.map(s => [s.as, r[s.col]])))
+    if (!/SELECT DISTINCT/.test(sql)) return out
+    const seen = new Set<string>()
+    return out.filter(r => { const k = JSON.stringify(r); return seen.has(k) ? false : (seen.add(k), true) })
+  }
+}
