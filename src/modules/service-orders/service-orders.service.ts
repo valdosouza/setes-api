@@ -196,8 +196,8 @@ export async function invoiceOrderBatch(
   }
 
   // D25 (Q-P3, Valdo 2026-09-19): ordem recusada por CONTENÇÃO ganha UMA passada
-  // extra ao final do lote — quem a segurava (outro faturamento, a rotina mensal,
-  // uma baixa) normalmente já soltou. Uma só: a 2ª derrota vira `retryable` e a
+  // extra ao final do lote — o que a prendia (alguém mexendo só nela, um deadlock
+  // esgotado, o cliente trocado no meio) normalmente já passou. Uma só: a 2ª derrota vira `retryable` e a
   // decisão de repetir é do operador (a tela mantém a ordem marcada). Sem
   // estado novo, sem fila: é o mesmo caminho, duas vezes. Com a trava da EMPRESA
   // presa (COB.E5.P2) não há passada extra para ninguém: ela esperaria a mesma trava.

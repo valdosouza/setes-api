@@ -33,11 +33,14 @@ describe('lockInstitutionCounters — WAIT n', () => {
   })
   // COB.E5.P2: quem percorre uma lista precisa saber que a espera estourada foi a DESTA trava
   it('a espera que estoura sai MARCADA, e é o MESMO erro do driver (o `code` não muda)', async () => {
-    const err = Object.assign(new Error('Lock wait timeout exceeded'), { code: 'ER_LOCK_WAIT_TIMEOUT', errno: 1205 })
-    const conn = { query: jest.fn().mockRejectedValue(err) }
-    await expect(lockInstitutionCounters(conn as any, 1)).rejects.toBe(err)
-    expect(isInstitutionLockTimeout(err)).toBe(true)
-    expect(err).toMatchObject({ code: 'ER_LOCK_WAIT_TIMEOUT', errno: 1205 })
+    for (const waitSupported of [true, false]) {               // com WAIT 10 (produção) e no timeout global do servidor
+      setLockWaitSupported(waitSupported)
+      const err = Object.assign(new Error('Lock wait timeout exceeded'), { code: 'ER_LOCK_WAIT_TIMEOUT', errno: 1205 })
+      const conn = { query: jest.fn().mockRejectedValue(err) }
+      await expect(lockInstitutionCounters(conn as any, 1)).rejects.toBe(err)
+      expect(isInstitutionLockTimeout(err)).toBe(true)
+      expect(err).toMatchObject({ code: 'ER_LOCK_WAIT_TIMEOUT', errno: 1205 })
+    }
   })
   it('deadlock e falha técnica na mesma trava passam SEM marca', async () => {
     for (const code of ['ER_LOCK_DEADLOCK', 'ECONNRESET']) {

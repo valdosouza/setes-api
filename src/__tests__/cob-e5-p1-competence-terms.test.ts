@@ -9,7 +9,7 @@
 import pool from '../shared/db/connection'
 import logger from '../shared/logger/logger'
 import { invoiceOrderBatch } from '../modules/service-orders/service-orders.service'
-import { ServiceOrderBatchDb, fact, scope } from '../test-setup/service-order-batch-db'
+import { ServiceOrderBatchDb, fact, scope, lockWait } from '../test-setup/service-order-batch-db'
 
 jest.mock('../shared/db/connection', () => ({
   __esModule: true, default: { query: jest.fn(), getConnection: jest.fn(), on: jest.fn() },
@@ -141,6 +141,23 @@ describe('COB.E5.P1 — a recusa por condição mostra cada competência da orde
     expect(fieldsOf(r.results[0])?.map((f: any) => f.competence)).toEqual(['2026-07', '2026-08'])
   })
 
+  it('o MESMO contrato, no MESMO mês, com condições diferentes → uma linha por combinação, em ordem de dia e forma', async () => {
+    // contrato editado entre duas rodadas do mesmo mês: cada serviço guarda as condições de quando foi injetado
+    db.facts = [
+      fact({ tb_product_id: 40, payment_day: 20, tb_payment_types_id: 1 }),
+      fact({ tb_product_id: 41, payment_day: 5, tb_payment_types_id: 6 }),
+      fact({ tb_product_id: 42, payment_day: 5, tb_payment_types_id: 1 }),
+    ]
+
+    const r = await batch([10])
+
+    expect(fieldsOf(r.results[0])?.map((f: any) => f.message)).toEqual([
+      '07/2026 · contrato 51 · dia 5 · Dinheiro',
+      '07/2026 · contrato 51 · dia 5 · Boleto',
+      '07/2026 · contrato 51 · dia 20 · Dinheiro',
+    ])
+  })
+
   it('competência sem dia e forma que saiu do catálogo → "sem dia" e "forma 9", nunca uma linha com buraco', async () => {
     db.facts = [
       fact({ competence: '2026-07', payment_day: null, tb_payment_types_id: 9 }),
@@ -168,6 +185,21 @@ describe('COB.E5.P1 — a recusa por condição mostra cada competência da orde
       '07/2026 · contrato 51 · dia 5 · Dinheiro',
       '08/2026 · contrato 51 · dia 6 · Dinheiro',
     ])
+  })
+
+  it('a recusa que só nasce na PASSADA EXTRA (ocupada na 1ª, divergente na 2ª) leva o mesmo detalhe', async () => {
+    db.facts = [fact({ competence: '2026-07', payment_day: 5 })]
+    db.onOrderLock = () => {
+      if (db.orderLocks.length > 1) return
+      db.facts.push(fact({ competence: '2026-08', payment_day: 6 }))
+      throw lockWait()
+    }
+
+    const r = await batch([10])
+
+    expect(r.results[0]).toMatchObject({ ok: false, code: 'ORDER_NO_CONTRACT_DUE_DAY' })
+    expect(r.results[0].retryable).toBeUndefined()
+    expect(fieldsOf(r.results[0])?.map((f: any) => f.competence)).toEqual(['2026-07', '2026-08'])
   })
 
   it('só entram os fatos VIVOS desta ordem, nesta institution', async () => {

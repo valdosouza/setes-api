@@ -32,10 +32,11 @@ export const ORDER_STANDALONE_PAYMENT_TYPE_MSG =
 
 /**
  * COB.E5.P2 (Q-R5.1): a ordem que o lote nem tentou, porque a trava da empresa estava presa. Texto próprio, para o
- * operador não achar que ESTA ordem deu erro — a que esbarrou na trava leva o da contenção de sempre.
+ * operador não achar que ESTA ordem deu erro — a que esbarrou na trava leva o da contenção de sempre. Sem "tente de
+ * novo" no fim: a tela já o acrescenta a toda linha `retryable`.
  */
 export const ORDER_NOT_ATTEMPTED_BUSY_MSG =
-  'Ordem não tentada: o lote parou porque outra operação da empresa está em andamento — tente de novo'
+  'Ordem não tentada: o lote parou porque outra operação da empresa está em andamento'
 
 /**
  * COB.E5.P1 (Q-R5.3): uma competência da ordem recusada, no formato do `fields[]` — "07/2026 · contrato 51 · dia 5 ·

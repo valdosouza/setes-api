@@ -8,6 +8,9 @@
 // verdadeiros sobre uma conexão dublada. Não há relógio aqui: a prova é CONTAR as tentativas da trava.
 import pool from '../shared/db/connection'
 import logger from '../shared/logger/logger'
+import { operationNow } from '../shared/time-zone'
+import { setLockWaitSupported } from '../shared/db/counters'
+import { batchInvoice } from '../modules/service-orders/service-orders.controller'
 import { invoiceOrderBatch } from '../modules/service-orders/service-orders.service'
 import { ServiceOrderBatchDb, fact, scope, lockWait, deadlock } from '../test-setup/service-order-batch-db'
 
@@ -51,7 +54,7 @@ jest.mock('../shared/entity-tax/entity-tax.repository', () => ({ __esModule: tru
 
 const db = new ServiceOrderBatchDb()
 const BUSY = 'Registro em uso por outra operação — tente novamente'
-const NOT_ATTEMPTED = 'Ordem não tentada: o lote parou porque outra operação da empresa está em andamento — tente de novo'
+const NOT_ATTEMPTED = 'Ordem não tentada: o lote parou porque outra operação da empresa está em andamento'
 const ids = (n: number, from = 10) => Array.from({ length: n }, (_, i) => from + i)
 
 /** Lote com as condições no corpo (o caso comum do override). */
@@ -61,6 +64,7 @@ const batch = (orderIds: number[], over: Record<string, unknown> = {}) =>
 beforeEach(() => {
   jest.clearAllMocks()
   db.reset()
+  setLockWaitSupported(true)                                   // o modo de produção (MariaDB ≥ 10.3): FOR UPDATE WAIT 10
   ;((pool as any).query as jest.Mock).mockImplementation(db.pool.query)
   ;((pool as any).getConnection as jest.Mock).mockImplementation(db.pool.getConnection)
 })
@@ -121,6 +125,35 @@ describe('COB.E5.P2 — a trava da empresa para o lote', () => {
     ])
   })
 
+  it('a presa antes com texto PRÓPRIO (cliente trocado no meio) conserva o motivo dela', async () => {
+    db.customerOf = (orderId, via) => (orderId === 10 && via === 'conn' ? 999 : 263)
+    db.onInstitutionLock = attempt => { if (attempt >= 2) throw lockWait() }
+
+    const r = await batch(ids(3))
+
+    expect(r.results.map(x => [x.orderId, x.code, x.retryable, x.error])).toEqual([
+      [10, 'RESOURCE_BUSY', true, 'Cliente da OS mudou durante o faturamento — tente de novo'],
+      [11, 'RESOURCE_BUSY', true, BUSY],
+      [12, 'RESOURCE_BUSY', true, NOT_ATTEMPTED],
+    ])
+  })
+
+  it('o log do lote conta as `retryable`: um bloco parado não parece um bloco de recusas', async () => {
+    db.onInstitutionLock = () => { throw lockWait() }
+    const res = { json: jest.fn(), status: jest.fn().mockReturnThis() }
+    const req = {
+      body: { orderIds: [10, 11], dtExpiration: '2026-10-05', paymentTypeId: 6 },
+      institution: { schemaName: scope.schemaName, institutionId: scope.institutionId, userId: scope.userId },
+    }
+
+    await batchInvoice(req as any, res as any)
+
+    expect(res.json).toHaveBeenCalledWith({ ok: true, data: expect.objectContaining({ failed: 2, retryable: 2 }) })
+    expect(logger.info).toHaveBeenCalledWith('Lote de faturamento de OS', {
+      institutionId: 1, requested: 2, invoiced: 0, failed: 2, retryable: 2,
+    })
+  })
+
   it('recusada por regra antes da trava fica como estava, sem `retryable`', async () => {
     db.missingOrders.add(10)
     db.onInstitutionLock = () => { throw lockWait() }
@@ -173,6 +206,32 @@ describe('COB.E5.P2 — quem NÃO para o lote (guarda da D25 e da D7)', () => {
     expect(db.orderLocks).toEqual([10, 11, 12, 11])
     expect(r).toMatchObject({ invoiced: 2, failed: 1, retryable: 1 })
     expect(r.results[1]).toMatchObject({ orderId: 11, code: 'RESOURCE_BUSY', retryable: true, error: BUSY })
+  })
+
+  it('cliente trocado no meio também é RESOURCE_BUSY, mas não é a trava da empresa: o lote segue e a ordem volta', async () => {
+    db.customerOf = (orderId, via) => (orderId === 10 && via === 'conn' && db.orderLocks.length === 1 ? 999 : 263)
+
+    const r = await batch(ids(3))
+
+    expect(db.orderLocks).toEqual([10, 11, 12, 10])
+    expect(r).toMatchObject({ invoiced: 3, failed: 0, retryable: 0 })
+  })
+
+  it('cada tentativa tem o relógio dela (Q-TZ9): o lote que cruza a meia-noite não fatura com o "ontem"', async () => {
+    const seen: string[] = []
+    jest.useFakeTimers({
+      now: new Date('2026-10-01T02:59:00Z'),
+      doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate', 'clearImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
+    })
+    try {
+      db.onOrderLock = () => {
+        seen.push(operationNow()!.toISOString())
+        jest.setSystemTime(new Date('2026-10-01T03:01:00Z'))   // meia-noite em São Paulo, com a 1ª ordem em andamento
+      }
+      await batch(ids(2))
+    } finally { jest.useRealTimers() }
+
+    expect(seen).toEqual(['2026-10-01T02:59:00.000Z', '2026-10-01T03:01:00.000Z'])
   })
 
   it('deadlock esgotado, até na própria trava da empresa, não é espera estourada: o lote segue', async () => {

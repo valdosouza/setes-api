@@ -3,7 +3,11 @@
  * Banco DUBLADO do lote de faturamento da OS (COB.E5.P1 e COB.E5.P2): responde, pelo texto do SQL, às leituras do
  * lote e da transação de `generateInvoice`, para os testes exercitarem o repositório VERDADEIRO pela porta pública
  * (`invoiceOrderBatch`). Os fatos da competência são UMA lista só: o agregado que decide a recusa e o detalhe que a
- * explica leem as mesmas linhas — e cada filtro do WHERE só vale se estiver escrito no SQL.
+ * explica leem as mesmas linhas — e cada filtro do WHERE só vale se estiver escrito no SQL. Recusa o que o banco real
+ * recusaria ou o que o lote não pode fazer: tabela sem schema (ou de outro schema) e trava pedida pelo pool.
+ *
+ * Limites: não há concorrência nem tempo — a trava que estoura é o teste que lança pelos ganchos `on…` —, e o rollback
+ * não desfaz linha nenhuma (só conta).
  *
  * As fronteiras que não são do lote (nota, automação, regra de ISS, IBS/CBS) o teste troca por `jest.mock`.
  */
@@ -50,11 +54,14 @@ export class ServiceOrderBatchDb {
   onInstitutionLock: (attempt: number) => void = () => {}
   /** Roda quando a transação pede o lock da ordem. */
   onOrderLock: (orderId: number) => void = () => {}
+  /** Cliente da ordem, na leitura de antes (`pool`) e na de dentro da transação (`conn`). */
+  customerOf: (orderId: number, via: 'pool' | 'conn') => number = () => 263
   /** Roda antes de o pool responder ao DETALHE dos fatos (a leitura sem agregado). */
   onDetailRead: () => void = () => {}
 
   commits = 0
   rollbacks = 0
+  private invoiced = new Set<number>()
 
   get institutionLocks(): number {
     return this.log.filter(q => q.via === 'conn' && /tb_institution WHERE id = \? FOR UPDATE/.test(q.sql)).length
@@ -77,6 +84,8 @@ export class ServiceOrderBatchDb {
     this.onInstitutionLock = () => {}
     this.onOrderLock = () => {}
     this.onDetailRead = () => {}
+    this.customerOf = () => 263
+    this.invoiced = new Set()
     this.commits = 0
     this.rollbacks = 0
   }
@@ -93,18 +102,23 @@ export class ServiceOrderBatchDb {
 
   private async answer(via: 'pool' | 'conn', sql: string, params: any[]): Promise<any> {
     this.log.push({ via, sql, params })
+    for (const [, table] of sql.matchAll(/\b(?:FROM|JOIN|INTO|(?<!KEY )(?<!FOR )UPDATE)\s+(\S+)/g)) {
+      if (!table.startsWith(`\`${SCHEMA}\`.`) && !table.startsWith('setes_central.')) throw new Error(`Tabela fora do schema do cliente: ${table}`)
+    }
+    if (via === 'pool' && /FOR UPDATE/.test(sql)) throw new Error('Trava pedida pelo pool, fora de transação')
     if (/tb_contract_item_competence comp/.test(sql)) return [this.competence(via, sql, params)]
     if (/FROM setes_central\.tb_payment_types/.test(sql)) {
       return [params.filter(id => this.paymentTypes.has(id)).map(id => ({ id, description: this.paymentTypes.get(id), kind: 'O' }))]
     }
     if (/tb_institution WHERE id = \? FOR UPDATE/.test(sql)) { this.onInstitutionLock(this.institutionLocks); return [[{ id: params[0] }]] }
-    if (/SELECT o\.status/.test(sql)) { this.onOrderLock(Number(params[0])); return [[{ status: 'A' }]] }
+    if (/SELECT o\.status/.test(sql)) { this.onOrderLock(Number(params[0])); return [[{ status: this.invoiced.has(Number(params[0])) ? 'F' : 'A' }]] }
     if (/SELECT 1 FROM .*tb_service_order/.test(sql)) return [this.missingOrders.has(Number(params[0])) ? [] : [{ 1: 1 }]]
     if (/AS itemsQtde/.test(sql)) return [[{ itemsQtde: 1, productQtde: 1, productValue: 150, discountValue: 0 }]]
     if (/COUNT\(\*\) AS n/.test(sql)) return [[{ n: /LEFT JOIN/.test(sql) ? 0 : 1 }]]
-    if (/tb_customer_id AS customerId/.test(sql)) return [[{ customerId: 263 }]]
+    if (/tb_customer_id AS customerId/.test(sql)) return [[{ customerId: this.customerOf(Number(params[0]), via) }]]
     if (/SELECT DISTINCT i\.tb_product_id/.test(sql)) return [[{ productId: 40, description: 'Suporte mensal' }]]
     if (/SELECT i\.id, i\.tb_product_id/.test(sql)) return [[SERVICE_ITEM]]
+    if (/SET status = 'F'/.test(sql)) this.invoiced.add(Number(params[0]))
     if (/^\s*(INSERT|UPDATE)/.test(sql)) return [{ affectedRows: 1 }]
     throw new Error(`SQL sem resposta no banco dublado: ${sql}`)
   }
@@ -131,13 +145,13 @@ export class ServiceOrderBatchDb {
     if (via === 'pool') this.onDetailRead()
     const selected = [...sql.slice(0, sql.indexOf('FROM')).matchAll(/comp\.(\w+)(?:\s+AS (\w+))?/g)]
       .map(m => ({ col: m[1], as: m[2] ?? m[1] }))
-    const order = [...(sql.split(/ORDER BY/)[1] ?? '').matchAll(/comp\.(\w+)/g)].map(m => m[1])
+    const order = [...(sql.split(/ORDER BY/)[1] ?? '').matchAll(/comp\.(\w+)(\s+DESC)?/g)].map(m => [m[1], m[2] ? -1 : 1] as const)
     const sorted = [...rows].sort((a: any, b: any) => {
-      for (const col of order) {
+      for (const [col, dir] of order) {
         if (a[col] === b[col]) continue
-        if (a[col] === null) return -1                       // NULL primeiro, como no MariaDB
-        if (b[col] === null) return 1
-        return a[col] < b[col] ? -1 : 1
+        if (a[col] === null) return -dir                     // NULL primeiro, como no MariaDB
+        if (b[col] === null) return dir
+        return a[col] < b[col] ? -dir : dir
       }
       return 0
     })

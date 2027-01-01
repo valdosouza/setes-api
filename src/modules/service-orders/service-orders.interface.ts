@@ -176,14 +176,16 @@ export interface CompetenceTerms {
 
 /**
  * A linha de `fields[]` com os DADOS ao lado do texto, para a tela escrever no idioma dela. `field` é
- * `competence.AAAA-MM` e NÃO é chave: dois contratos no mesmo mês repetem o valor.
+ * `competence.AAAA-MM` e NÃO é chave: dois contratos no mesmo mês repetem o valor. Mês + contrato também não é: o
+ * contrato editado entre duas rodadas do mesmo mês deixa dois serviços dele com condições diferentes.
  */
 export interface CompetenceTermsField extends FieldError, CompetenceTerms {}
 
 export interface BatchInvoiceEntry {
   orderId:        number
   ok:             boolean
-  /** Vencimento REALMENTE usado nesta ordem — com a D13 ele varia por cliente. */
+  /** Vencimento REALMENTE usado nesta ordem — com a D13 ele varia por cliente. Em linha recusada, este e a forma
+   *  abaixo são o que o lote TENTARIA usar, e podem faltar; na ordem não tentada (COB.E5.P2), faltam os dois. */
   dtExpiration?:  string
   /** Forma REALMENTE usada nesta ordem (D14). */
   paymentTypeId?: number
@@ -211,8 +213,8 @@ export interface BatchInvoiceEntry {
   fields?:        CompetenceTermsField[]
   /**
    * "Tente de novo" é decisão do operador. Toda linha que sai com `RESOURCE_BUSY` leva `true`: a ordem que já ganhou a
-   * passada extra da D25 (Q-P3) e continuou ocupada, e — COB.E5.P2 (Q-R5.1) — a que esbarrou na trava da empresa e as
-   * que o lote nem tentou por causa dela.
+   * passada extra da D25 (Q-P3) e continuou ocupada, e — COB.E5.P2 (Q-R5.1) — a que esbarrou na trava da empresa, as
+   * que o lote nem tentou por causa dela e a que, presa antes por outro motivo, perdeu a passada extra.
    */
   retryable?:     boolean
 }

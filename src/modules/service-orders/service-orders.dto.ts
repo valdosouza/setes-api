@@ -64,6 +64,9 @@ export const batchInvoiceDto = invoiceDto.extend({
    * de antes (bloco inteiro atrás da trava da empresa: ~22 s por ordem com a
    * passada extra da D25, ≈ 18 min) acabou no COB.E5.P2 (Q-R5.1, Valdo
    * 2026-11-03): a 1ª espera estourada (`FOR UPDATE WAIT 10`) para o bloco.
+   * Sobra a ordem presa por quem mexe só nela: o lock da ORDEM não tem prazo
+   * próprio (vale o `innodb_lock_wait_timeout` do servidor), e a passada extra
+   * o espera de novo.
    */
   orderIds: z.array(z.number().int().positive())
              .min(1, 'Selecione ao menos uma ordem')
