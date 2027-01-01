@@ -44,6 +44,11 @@ export const batchIssueBankSlipDto = z.object({
   paymentTypeId: z.number().int().positive().optional(),
 }).strict()
 
+/** Lote de registro no banco (COB.E7.P1, PM-62). */
+export const batchRegisterBankSlipDto = z.object({
+  slipIds: z.array(z.number().int().positive()).min(1),
+}).strict()
+
 /** Liquidação manual (extrato do cliente — D5/D7). */
 export const settleBankSlipDto = z.object({
   // gate adversarial 2026-09-04: 0.004 passava em positive() e liquidava com

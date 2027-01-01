@@ -5,8 +5,9 @@ import { handleError, parseBody, parseId } from '@shared/http/controller-utils'
 import { denyPrivilege } from '@shared/auth/require-privilege'
 import { reapplyEffectVerdict } from './bank-slips.reapply-policy'
 import { BankSlipScope } from './bank-slips.service'
+import { batchRegisterBankSlipDto } from './bank-slips.dto'
 import {
-  registerSlip, refreshSlip, refreshAll, fetchSlipPdf, paySandbox, reapplyEffect, peekReapplyEvent,
+  registerSlip, registerSlips, refreshSlip, refreshAll, fetchSlipPdf, paySandbox, reapplyEffect, peekReapplyEvent,
 } from './bank-slips.registration.service'
 
 function scopeOf(req: Request): BankSlipScope {
@@ -21,6 +22,16 @@ export async function register(req: Request, res: Response): Promise<void> {
     logger.info('Boleto registrado no banco', { institutionId: req.institution!.institutionId, ...r })
     res.status(201).json({ ok: true, data: r })
   } catch (err) { handleError(res, err, 'bank-slips/:id/register POST') }
+}
+
+/** COB.E7.P1: 200 mesmo com tudo recusado (D24) — quem diz o que houve com cada boleto é a linha dele. */
+export async function batchRegister(req: Request, res: Response): Promise<void> {
+  const body = parseBody(batchRegisterBankSlipDto, req, res); if (body === null) return
+  try {
+    const { results, retryAfterSeconds, ...counters } = await registerSlips(body.slipIds, scopeOf(req))
+    logger.info('Lote de registro de boletos no banco', { institutionId: req.institution!.institutionId, ...counters })
+    res.json({ ok: true, data: { ...counters, retryAfterSeconds, results } })
+  } catch (err) { handleError(res, err, 'bank-slips/batch-register POST') }
 }
 
 export async function refresh(req: Request, res: Response): Promise<void> {

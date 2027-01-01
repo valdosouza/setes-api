@@ -2,9 +2,9 @@ import pool from '@shared/db/connection'
 import { HttpError } from '@shared/errors/http-error'
 import { openBankChannel } from '@shared/bank-channel'
 import {
-  registerBankSlip, refreshRegistration, refreshOpenRegistrations, cancelRegisteredBankSlip,
+  registerBankSlip, registerBankSlips, refreshRegistration, refreshOpenRegistrations, cancelRegisteredBankSlip,
   reapplyRegistrationEffect, latestRegistration, isLive, listSlipRegistrations, getRegistrationEvent,
-  RegisterResult, RefreshResult, RefreshRunReport, CancelRegisteredResult, ReapplyEffectResult, RegistrationEventRow,
+  RegisterResult, BatchRegisterReport, RefreshResult, RefreshRunReport, CancelRegisteredResult, ReapplyEffectResult, RegistrationEventRow,
 } from '@shared/bank-slip-registration'
 import { BankSlipScope } from './bank-slips.service'
 
@@ -15,6 +15,10 @@ import { BankSlipScope } from './bank-slips.service'
 
 export async function registerSlip(id: number, scope: BankSlipScope): Promise<RegisterResult> {
   return registerBankSlip(scope.schemaName, scope.institutionId, scope.userId, id)
+}
+
+export async function registerSlips(ids: number[], scope: BankSlipScope): Promise<BatchRegisterReport> {
+  return registerBankSlips(scope.schemaName, scope.institutionId, scope.userId, ids)
 }
 
 export async function refreshSlip(id: number, scope: BankSlipScope): Promise<RefreshResult> {

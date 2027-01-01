@@ -196,6 +196,17 @@ async function withSlipTx<T>(
 
 export interface RegisterResult { slipId: number; attempt: number; requestCode: string; environment: ChannelEnvironment }
 
+/** O que o LOTE acompanha de um registro (COB.E7.P1.T3). O registro individual não passa nada, e responde como sempre. */
+export interface RegisterWatch {
+  /** O canal abriu e nada foi reservado: lançar aqui deixa o boleto como estava. */
+  onChannelOpen?: (opened: OpenedChannel) => void
+  /**
+   * ANTES de cada chamada ao banco (depois da resposta seria tarde: a chamada que falha pareceria não ter acontecido), e por
+   * qual canal: o de hoje da conta, ou o ambiente de uma tentativa antiga.
+   */
+  onBankCall?: (via: 'current' | 'previous') => void
+}
+
 async function assertNoPendingEffect(q: PoolConnection | typeof pool, schemaName: string, institutionId: number, slipId: number): Promise<void> {
   const pending = await countPendingEffects(q, schemaName, institutionId, slipId)
   if (pending > 0) {
@@ -205,7 +216,7 @@ async function assertNoPendingEffect(q: PoolConnection | typeof pool, schemaName
 }
 
 export async function registerBankSlip(
-  schemaName: string, institutionId: number, userId: number, slipId: number
+  schemaName: string, institutionId: number, userId: number, slipId: number, watch: RegisterWatch = {}
 ): Promise<RegisterResult> {
   const header = await readSlipHeader(schemaName, institutionId, slipId)
   // 0. tudo que é NOSSO e pode faltar falha ANTES de reservar e antes do banco.
@@ -224,6 +235,7 @@ export async function registerBankSlip(
   }
   const payer = await buildPayer(schemaName, institutionId, slipId)
   const opened = await openBankChannel(schemaName, institutionId, header.bankAccountId)
+  watch.onChannelOpen?.(opened)
   if (header.ourNumber.length > 15) {
     throw new HttpError(422, `Nosso número ${header.ourNumber} excede 15 caracteres (limite do seuNumero)`,
       [{ field: 'ourNumber', message: 'Máximo 15' }], 'BANK_SLIP_REFERENCE_TOO_LONG')
@@ -243,7 +255,9 @@ export async function registerBankSlip(
     // o canal aberto é o ATUAL; a tentativa antiga tem o ambiente CONGELADO (S→P): a
     // pergunta vai ao ambiente dela, senão "não achou" seria mentira
     const sameEnv = opened.channel.environment === latest0.environment
-    await reconcileInFlightRegistration(schemaName, institutionId, userId, latest0, header, sameEnv ? opened : undefined)
+    const asked = sameEnv ? opened : await openForRegistration(schemaName, institutionId, header.bankAccountId, latest0)
+    watch.onBankCall?.(sameEnv ? 'current' : 'previous')
+    await reconcileInFlightRegistration(schemaName, institutionId, userId, latest0, header, asked)
   }
 
   // 1. RESERVA sob o lock do boleto: aberto, sem apresentação vigente
@@ -274,6 +288,7 @@ export async function registerBankSlip(
 
   // 2. o BANCO — fora de qualquer transação
   let requestCode: string
+  watch.onBankCall?.('current')
   try {
     const messages = header.instruction ? header.instruction.split(/\r?\n/).filter(Boolean) : []
     const r = await opened.adapter.register(opened.ctx, {
@@ -352,7 +367,7 @@ export interface RefreshResult {
 }
 
 /** Recusa de REGRA nossa (HttpError 4xx) × falha transitória/de programa (tudo o mais). */
-function isRuleRefusal(err: unknown): boolean {
+export function isRuleRefusal(err: unknown): boolean {
   if (isLockWaitTimeout(err) || isDeadlock(err)) return false
   if (!(err instanceof HttpError)) return false
   if (err.code === 'RESOURCE_BUSY') return false
@@ -360,7 +375,7 @@ function isRuleRefusal(err: unknown): boolean {
 }
 
 /** O banco pode ter aceitado sem nos dizer: rede/timeout/5xx/429 (bankStatus 0 ou ≥ 500) ou 2xx sem JSON. */
-function isAmbiguousBankOutcome(err: unknown): boolean {
+export function isAmbiguousBankOutcome(err: unknown): boolean {
   if (!(err instanceof BankHttpError)) return !(err instanceof HttpError)   // erro de programa/rede cru = ambíguo
   if (err.code === 'BANK_UNAVAILABLE' || err.code === 'BANK_RATE_LIMITED') return true
   return err.bankStatus >= 200 && err.bankStatus < 300

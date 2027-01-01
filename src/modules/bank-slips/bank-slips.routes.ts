@@ -429,6 +429,39 @@ router.post('/:id/pay-sandbox', privilegeAct(PRIVILEGE_TRANSMITIR), registration
 
 /**
  * @swagger
+ * /api/bank-slips/batch-register:
+ *   post:
+ *     tags: [BankSlips]
+ *     summary: Registra no banco, em LOTE, os boletos escolhidos (COB.E7.P1)
+ *     description: |
+ *       Um a um, pelo mesmo registro individual, na ordem recebida; o repetido conta uma vez. `outcome`: `registered` (o banco
+ *       aceitou, agora ou num envio anterior que tinha ficado sem resposta), `refused` (não pode: `code`, `error` e às vezes
+ *       `fields` dizem por quê), `retry` (nada ficou no banco: repita) ou `unconfirmed` (o banco PODE ter registrado: espere
+ *       10 minutos e registre de novo, que o sistema pergunta ao banco antes de mandar outra vez).
+ *       O lote para, e devolve os que faltam como `retry` com BATCH_STOPPED, quando o tempo da chamada acaba (`time`), o banco
+ *       está fora (`bank-unavailable`), o limite de chamadas dele chega (`bank-rate-limit`, com `retryAfterSeconds`) ou ele
+ *       recusa o certificado ou a senha da conta (`bank-credential`).
+ *     security: [{ bearerAuth: [] }]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             additionalProperties: false
+ *             required: [slipIds]
+ *             properties:
+ *               slipIds: { type: array, minItems: 1, maxItems: 10, items: { type: integer }, example: [262, 263] }
+ *     responses:
+ *       200: { description: 'Envelope { ok, data: { requested, registered, refused, retry, unconfirmed, stoppedBy, retryAfterSeconds, results } } — mesmo com tudo recusado. Linha registrada: { slipId, outcome, attempt, requestCode, environment }; as outras: { slipId, outcome, code, error, fields? }' }
+ *       400: { description: 'Corpo inválido (campo que não é do contrato, mais de 10 boletos) — nada vai ao banco' }
+ *       401: { description: Não autenticado }
+ *       403: { description: Sem permissão de TRANSMITIR em boletos }
+ */
+router.post('/batch-register', privilegeAct(PRIVILEGE_TRANSMITIR), registration.batchRegister)   // D-PV7: registrar no banco = 9
+
+/**
+ * @swagger
  * /api/bank-slips/{id}/reapply:
  *   post:
  *     tags: [BankSlips]

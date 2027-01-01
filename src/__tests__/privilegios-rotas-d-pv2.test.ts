@@ -81,6 +81,7 @@ describe('atos de processo (D-PV7) e rotina mensal/excluir OS (D-PV8)', () => {
     ['bank-slips', 'POST', '/', I], ['bank-slips', 'POST', '/:id/settle', A], ['bank-slips', 'POST', '/:id/cancel', C],
     ['bank-slips', 'POST', '/:id/reverse', C], ['bank-slips', 'POST', '/:id/register', T], ['bank-slips', 'GET', '/:id/pdf', P],
     ['bank-slips', 'POST', '/batch-issue', I],                                                          // COB.E7.P1: emitir em lote = emitir
+    ['bank-slips', 'POST', '/batch-register', T],                                                       // e registrar em lote = registrar
     ['bank-slips', 'POST', '/refresh', CS], ['bank-slips', 'POST', '/:id/refresh', CS], ['bank-slips', 'POST', '/:id/pay-sandbox', T],   // D-PV40
     ['checks', 'POST', '/:id/deposit', A], ['checks', 'POST', '/:id/discount', A], ['checks', 'POST', '/:id/return-refund', A],
     ['checks', 'POST', '/:id/return-good', A], ['checks', 'POST', '/:id/pay', A], ['checks', 'POST', '/:id/return', A],

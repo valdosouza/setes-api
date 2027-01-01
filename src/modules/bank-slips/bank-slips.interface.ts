@@ -7,9 +7,9 @@
  * Espelho no app: apps/web/lib/app/modules/bank_slips/.
  */
 
-import type { FieldError } from '@shared/errors/http-error'
 import type { BankSlipState } from '@shared/bank-slip'
 import type { BankRegistrationState } from '@shared/bank-slip-registration'
+import type { BatchUndone } from '@shared/bank-slip-registration/batch-lines'
 
 export interface BankSlipListRow {
   id:              number
@@ -102,15 +102,6 @@ export interface OpenTitlesResult {
 export interface BankSlipLookupRow {
   id:   number
   name: string | null
-}
-
-/** Linha que não foi feita, igual nos dois lotes de boleto: por quê, e o que a tela faz com ela (COB.E7.P1, §6 da ficha). */
-export interface BatchUndone {
-  /** `refused` não pode · `retry` nada foi feito, repetir · `unconfirmed` pode ter sido feito. */
-  outcome: 'refused' | 'retry' | 'unconfirmed'
-  code:    string
-  error:   string
-  fields?: FieldError[]
 }
 
 /** Uma linha do lote de emissão (COB.E7.P1.T2). */

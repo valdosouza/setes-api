@@ -6,8 +6,9 @@ import { BankSlipScope, issueSlip } from './bank-slips.service'
 import { BatchIssueBankSlipDto } from './bank-slips.dto'
 import { BatchIssueEntry, BatchIssueReport } from './bank-slips.interface'
 import { BankSlipIssueUnknownError } from './bank-slips.errors'
+import { BATCH_STOPPED, BATCH_INTERNAL_ERROR } from '@shared/bank-slip-registration/batch-lines'
 import {
-  BATCH_STOPPED, BATCH_INTERNAL_ERROR, TITLE_NOT_ATTEMPTED_TIME_MSG, SLIP_ISSUE_FAILED_MSG,
+  TITLE_NOT_ATTEMPTED_TIME_MSG, SLIP_ISSUE_FAILED_MSG,
   BANK_SLIP_ISSUE_UNCONFIRMED, BANK_SLIP_ISSUE_UNCONFIRMED_MSG,
 } from './bank-slips.messages'
 

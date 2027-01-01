@@ -49,15 +49,19 @@ function accountHeader(ctx: AdapterContext): Record<string, string> {
   return digits ? { 'x-conta-corrente': digits } : {}
 }
 
+function clientIdOf(ctx: AdapterContext): string {
+  if (!ctx.channel.clientId) {
+    throw new BankHttpError(409, 'Canal sem client_id configurado', 'BANK_CHANNEL_SECRET_MISSING', 0, '')
+  }
+  return ctx.channel.clientId
+}
+
 async function getToken(ctx: AdapterContext, force = false): Promise<string> {
   const key = cacheKey(ctx)
   const cached = tokenCache.get(key)
   if (!force && cached && cached.expiresAt > Date.now()) return cached.accessToken
-  if (!ctx.channel.clientId) {
-    throw new BankHttpError(409, 'Canal sem client_id configurado', 'BANK_CHANNEL_SECRET_MISSING', 0, '')
-  }
   const form = new URLSearchParams({
-    client_id: ctx.channel.clientId, client_secret: ctx.secrets.clientSecret,
+    client_id: clientIdOf(ctx), client_secret: ctx.secrets.clientSecret,
     grant_type: 'client_credentials', scope: INTER_SCOPES,
   }).toString()
   const { data } = await bankJson<{ access_token: string; expires_in: number }>({
@@ -168,6 +172,11 @@ function registerBody(input: ChargeRegisterInput) {
 
 export const interAdapter: BankChargeAdapter = {
   bankNumber: INTER_BANK_NUMBER,
+
+  reserveCalls(ctx, _calls) {
+    clientIdOf(ctx)
+    return { ok: true, release: () => {} }
+  },
 
   async register(ctx, input) {
     const { data } = await call<{ codigoSolicitacao: string }>(ctx, 'POST', '/cobrancas', registerBody(input), 'emitir')
