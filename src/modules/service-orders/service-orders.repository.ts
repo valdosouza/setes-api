@@ -5,6 +5,7 @@ import { PoolConnection } from 'mysql2/promise'
 import pool from '@shared/db/connection'
 import { assertOrderOpen } from '@shared/order'
 import { HttpError } from '@shared/errors/http-error'
+import logger from '@shared/logger/logger'
 import { withDeadlockRetry } from '@shared/db/deadlock-retry'
 import { lockInstitutionCounters } from '@shared/db/counters'
 import { assertServiceProduct, serviceProductIssue } from '@shared/service-product'
@@ -34,6 +35,7 @@ import {
   ORDER_NO_CONTRACT_DUE_DAY_MSG, ORDER_NO_CONTRACT_PAYMENT_TYPE_MSG,
   ORDER_STANDALONE_DUE_DAY_MSG, ORDER_STANDALONE_PAYMENT_TYPE_MSG,
 } from './service-orders.messages'
+import { InvoiceOutcomeUnknownError } from './service-orders.errors'
 import {
   prorataValue, parcelQuotas, firstDayOfMonth, lastDayOfMonth, contractDaySuggestion,
 } from './service-orders.calc'
@@ -1123,6 +1125,79 @@ export async function freezeServiceOrderIss(
   }
 }
 
+/** O que o faturamento devolve, guardado ANTES do COMMIT, e o evento E que o identifica no banco. */
+interface PendingInvoice { event: number; result: InvoiceResult }
+
+/** Depois de uma queda, o pool ainda pode entregar outra conexão morta: a tentativa seguinte pega uma nova. */
+const CONFIRM_ATTEMPTS = 3
+
+/**
+ * O que ficou no banco depois de um COMMIT sem resposta: a nota DESTA tentativa (`recorded`), nada (`open`) ou a ordem
+ * fechada por outra pessoa — com o motivo que o faturamento daria.
+ *
+ * Só lê, mas começa pelas MESMAS travas do faturamento, na mesma ordem: se o servidor ainda está terminando a transação
+ * perdida, ela as segura, e a leitura espera em vez de ver "aberta" cedo demais. O retrato desta transação só abre na
+ * leitura do evento, depois das travas — por isso ela enxerga o que a outra gravou.
+ */
+async function readInvoiceOutcome(
+  orderId: number, pending: PendingInvoice, schemaName: string, institutionId: number, userId: number
+): Promise<'recorded' | 'open' | HttpError> {
+  const conn = await pool.getConnection()
+  let broken = false
+  try {
+    await conn.beginTransaction()
+    await lockInstitutionCounters(conn, institutionId)
+    let refusal: HttpError
+    try {
+      await lockOpenOrder(conn, schemaName, institutionId, orderId)
+      return 'open'
+    } catch (err) {
+      if (!(err instanceof HttpError)) throw err
+      refusal = err
+    }
+    const [mine] = await conn.query<any[]>(
+      `SELECT event FROM \`${schemaName}\`.tb_invoice_event
+        WHERE tb_institution_id = ? AND tb_invoice_id = ? AND terminal = 0
+          AND event = ? AND kind = 'E' AND number = ? AND tb_user_id = ?`,
+      [institutionId, orderId, pending.event, pending.result.invoiceNumber, userId]
+    )
+    return mine.length > 0 ? 'recorded' : refusal
+  } finally {
+    try { await conn.rollback() } catch { broken = true }
+    if (broken) conn.destroy()
+    else conn.release()
+  }
+}
+
+/**
+ * COB.E5.P3 (PM-82, Valdo 2027-01-01): a conexão caiu na resposta do COMMIT. O erro do driver não diz se o banco gravou, e
+ * tratá-lo como falha escondia uma ordem FATURADA. Quem diz é o banco, por outra conexão.
+ *
+ * Nenhum erro da confirmação sobe cru: um deadlock solto faria o `withDeadlockRetry` refazer o faturamento, e a ordem já
+ * faturada voltaria recusada com ORDER_INVOICED. Só valem as três respostas de `readInvoiceOutcome`; o resto é "não sei".
+ */
+async function confirmInvoice(
+  orderId: number, pending: PendingInvoice, commitError: unknown,
+  schemaName: string, institutionId: number, userId: number
+): Promise<InvoiceResult> {
+  logger.warn('Faturamento da OS sem a resposta da gravação — conferindo no banco', { institutionId, orderId, err: commitError })
+  for (let attempt = 1; ; attempt++) {
+    let outcome: 'recorded' | 'open' | HttpError
+    try {
+      outcome = await readInvoiceOutcome(orderId, pending, schemaName, institutionId, userId)
+    } catch (err) {
+      // a espera de trava que estoura não se repete: seria esperar o mesmo tanto outra vez (Q-A23)
+      if (attempt >= CONFIRM_ATTEMPTS || isLockWaitTimeout(err)) {
+        throw new InvoiceOutcomeUnknownError(orderId, commitError, err)
+      }
+      await new Promise(r => setTimeout(r, 200 * attempt))
+      continue
+    }
+    if (outcome === 'recorded') return pending.result
+    throw outcome === 'open' ? commitError : outcome
+  }
+}
+
 export async function generateInvoice(
   orderId: number, input: InvoiceInput,
   schemaName: string, institutionId: number, userId: number
@@ -1152,6 +1227,8 @@ export async function generateInvoice(
   return withDeadlockRetry('faturamento da OS', { institutionId, orderId }, 3, async () => {
     const conn = await pool.getConnection()
     let broken = false
+    let pending: PendingInvoice | null = null   // só existe na hora do COMMIT
+    let commitError: unknown
     try {
       await conn.beginTransaction()
       // Regra 7 do PADROES §9 (Q-A12): esta transação CUNHA número de nota
@@ -1241,7 +1318,7 @@ export async function generateInvoice(
       // "a nota da OS deve ser cancelável"): evento E, numeração D4 por
       // modelo/série, cabeçalho REVIVIDO no refaturamento; o cancelamento
       // (POST /billing/cancel) reabre a OS devolvendo a trava D5.
-      const { invoiceNumber } = await issueInvoice(conn, schemaName, institutionId, userId, {
+      const { invoiceNumber, event } = await issueInvoice(conn, schemaName, institutionId, userId, {
         orderId, recipientEntityId: customerId, model: 'SE', serie: invoiceSerie, totalValue: total,
         noteText: null, merchandise: null, service: { ...draft, ibscbs }, dtEmission,
         // NFE.E1.P9 (D-NE307): a OS é sempre SE — a cópia acha a vida de modelo SE e sai sem ler a voz; a porta é a mesma (cerca)
@@ -1311,27 +1388,34 @@ export async function generateInvoice(
         [orderId, institutionId]
       )
 
-      await conn.commit()
       // O que a automação FEZ volta no resultado (gate adversarial, achado 5):
       // "faturada" sem dizer se houve baixa ou boleto esconde o pior caso da
       // cobrança mensal — lote 100 % faturado e zero cobrado.
-      return {
-        invoiceNumber, parcels: input.parcels, totalValue: total,
-        dtExpiration: terms.dtExpiration, paymentTypeId: terms.paymentTypeId,
-        autoSettled: automation.autoSettled,
-        bankSlipsIssued: automation.bankSlipsIssued,
-        chargeableParcels: automation.chargeable,
-        ibscbs: ibscbsOutcomeOf(ibscbs),
+      pending = {
+        event,
+        result: {
+          invoiceNumber, parcels: input.parcels, totalValue: total,
+          dtExpiration: terms.dtExpiration, paymentTypeId: terms.paymentTypeId,
+          autoSettled: automation.autoSettled,
+          bankSlipsIssued: automation.bankSlipsIssued,
+          chargeableParcels: automation.chargeable,
+          ibscbs: ibscbsOutcomeOf(ibscbs),
+        },
       }
+      await conn.commit()
+      return pending.result
     } catch (err) {
       // NFE.E1.P9 (gate adversarial, achado 1; molde F2AR4-ADV-04 do cancelamento): com a porta do revive o faturamento lê a voz
       // do fisco DENTRO da transação — a conexão pode ter MORRIDO (ECONNRESET/KILL, o 503 da voz na D-F130); o rollback que
       // rejeita não substitui o erro original e a conexão quebrada é DESCARTADA (nunca volta ao pool)
       try { await conn.rollback() } catch { broken = true }
-      throw err
+      if (!pending) throw err
+      commitError = err
     } finally {
       if (broken) conn.destroy()
       else conn.release()
     }
+    // COB.E5.P3: só com a conexão já devolvida — presa, ela seguraria as travas que a confirmação espera
+    return confirmInvoice(orderId, pending, commitError, schemaName, institutionId, userId)
   })
 }

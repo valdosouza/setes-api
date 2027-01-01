@@ -426,6 +426,11 @@ router.post('/:id/invoice', privilegeAct(PRIVILEGE_FATURAR), controller.invoice)
  *       voltam `RESOURCE_BUSY` com `retryable: true`, como a que estava presa
  *       antes por outro motivo. As seguintes nem foram tentadas: `error` diz isso,
  *       e faltam `dtExpiration` e `paymentTypeId`; `failed` inclui as `retryable`;
+ *       **resposta da gravação perdida (PM-82, 2027-01-01)** — a conexão com o banco
+ *       caiu na hora de gravar: a API confere no banco, e a ordem gravada sai como
+ *       faturada. Sem resposta do banco, a linha vem `ok: false` com
+ *       `ORDER_INVOICE_UNCONFIRMED`, sem `retryable`: a ordem PODE estar faturada, e é
+ *       para conferir. `unconfirmed` as conta, e `failed` as inclui;
  *       D26 — cada
  *       linha traz `chargedParcels/chargeableParcels` e `uncharged` conta a
  *       cobrança PARCIAL (`partiallyCharged` é o subconjunto); D27 — teto de
@@ -444,7 +449,7 @@ router.post('/:id/invoice', privilegeAct(PRIVILEGE_FATURAR), controller.invoice)
  *               paymentTypeId: { type: integer, description: 'OPCIONAL (D14) — ausente = forma combinada no contrato de cada ordem' }
  *               parcels: { type: integer, enum: [1], default: 1, description: 'D30 — cobrança recorrente é sempre 1 parcela; outro valor → 400 (parcelamento só no faturamento individual)' }
  *     responses:
- *       200: { description: 'Envelope { ok, data: { requested, invoiced, failed, uncharged, partiallyCharged, retryable, ibscbsDeclared, ibscbsOmitted, results[] } } — cada linha faturada traz dtExpiration/paymentTypeId REALMENTE usados (na recusada, são o que o lote tentaria usar e podem faltar), chargedParcels/chargeableParcels e ibscbs; a recusada traz error, code e, conforme o caso, retryable e fields[] — ibscbs { declared, omitted[] } (IB-2, D-IB65: faturadas COM × SEM o grupo IBS/CBS CONGELADO no ramo — vai ao DPS a partir da IB-3; depois da obrigação a ordem sem declaração cai com o 422 e a mensagem nomeia os serviços) — omitted[] ∈ not-classified | no-line | not-applicable | requires-regular | place-indicator | nbs-missing | nbs-not-accepted | divergent | cst-without-group (lista FECHADA — IBSCBS_OMISSIONS, D-IB91; cst-without-group = CST que não leva o grupo IBS/CBS, D-IB113)' }
+ *       200: { description: 'Envelope { ok, data: { requested, invoiced, failed, uncharged, partiallyCharged, retryable, unconfirmed, ibscbsDeclared, ibscbsOmitted, results[] } } — cada linha faturada traz dtExpiration/paymentTypeId REALMENTE usados (na recusada, são o que o lote tentaria usar e podem faltar), chargedParcels/chargeableParcels e ibscbs; a recusada traz error, code e, conforme o caso, retryable e fields[] — ibscbs { declared, omitted[] } (IB-2, D-IB65: faturadas COM × SEM o grupo IBS/CBS CONGELADO no ramo — vai ao DPS a partir da IB-3; depois da obrigação a ordem sem declaração cai com o 422 e a mensagem nomeia os serviços) — omitted[] ∈ not-classified | no-line | not-applicable | requires-regular | place-indicator | nbs-missing | nbs-not-accepted | divergent | cst-without-group (lista FECHADA — IBSCBS_OMISSIONS, D-IB91; cst-without-group = CST que não leva o grupo IBS/CBS, D-IB113)' }
  *       400: { description: Validação do lote }
  *       401: { description: Não autenticado }
  *       403: { description: Sem o privilégio FATURAR }

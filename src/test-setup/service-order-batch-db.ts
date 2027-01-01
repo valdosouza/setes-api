@@ -6,8 +6,11 @@
  * explica leem as mesmas linhas — e cada filtro do WHERE só vale se estiver escrito no SQL. Recusa o que o banco real
  * recusaria ou o que o lote não pode fazer: tabela sem schema (ou de outro schema) e trava pedida pelo pool.
  *
- * Limites: não há concorrência nem tempo — a trava que estoura é o teste que lança pelos ganchos `on…` —, e o rollback
- * não desfaz linha nenhuma (só conta).
+ * A transação vale: o faturamento de uma ordem e o evento dela só existem para as outras conexões quando o COMMIT grava, e
+ * o rollback os desfaz. Erro `fatal` mata a conexão, como no mysql2: daí em diante tudo nela falha, até o rollback.
+ *
+ * Limites: não há concorrência nem tempo — a trava que estoura é o teste que lança pelos ganchos `on…` —, e das gravações só
+ * a situação da ordem e o `tb_invoice_event` são guardados.
  *
  * As fronteiras que não são do lote (nota, automação, regra de ISS, IBS/CBS) o teste troca por `jest.mock`.
  */
@@ -45,14 +48,23 @@ export const connectionLost = () =>
 export const deadlock = () =>
   Object.assign(new Error('Deadlock found when trying to get lock'), { code: 'ER_LOCK_DEADLOCK', errno: 1213 })
 
+/** Uma linha de `tb_invoice_event`, com as colunas que o INSERT escreveu. */
+export type InvoiceEventRow = Record<string, unknown>
+
+/** Uma conexão entregue pelo pool: os `jest.fn` dizem o que foi pedido a ela, e em que ordem. */
+type FakeConnection = Record<'beginTransaction' | 'query' | 'commit' | 'rollback' | 'release' | 'destroy', jest.Mock>
+
+/** O que a transação em andamento fez e ainda não gravou. */
+interface Uncommitted { invoiced: number[]; events: InvoiceEventRow[] }
+
 const SERVICE_ITEM = { id: 1, productId: 40, quantity: 1, unitValue: 150, discountValue: 0 }
 
 export class ServiceOrderBatchDb {
   facts: CompetenceFact[] = []
   paymentTypes = new Map<number, string>([[1, 'Dinheiro'], [2, 'PIX'], [6, 'Boleto']])
   missingOrders = new Set<number>()
-  /** Todo SQL executado, na ordem — pelo pool e pela conexão da transação. */
-  log: { via: 'pool' | 'conn'; sql: string; params: any[] }[] = []
+  /** Todo SQL executado, na ordem — pelo pool e pela conexão da transação (`conn` = a posição dela em `connections`). */
+  log: { via: 'pool' | 'conn'; sql: string; params: any[]; conn?: number }[] = []
   /** Roda quando a transação pede o lock da institution; lançar = a espera estourou. Recebe a contagem (1, 2, …). */
   onInstitutionLock: (attempt: number) => void = () => {}
   /** Roda quando a transação pede o lock da ordem. */
@@ -66,9 +78,20 @@ export class ServiceOrderBatchDb {
   /** Roda antes de o pool responder às condições da ordem (o agregado dos fatos) — a 2ª leitura (COB.E5.P3). */
   onTermsRead: (orderId: number) => void = () => {}
 
+  /** Roda quando alguém pede uma conexão ao pool; lançar = o banco não atende. Recebe a contagem (1, 2, …). */
+  onConnect: (attempt: number) => void = () => {}
+  /**
+   * Roda no COMMIT, duas vezes (COB.E5.P3). Lançar em `before` = nada foi gravado; em `after` = o banco gravou, e foi a
+   * RESPOSTA que se perdeu.
+   */
+  onCommit: (moment: 'before' | 'after', orderId: number) => void = () => {}
+
   commits = 0
   rollbacks = 0
-  private invoiced = new Set<number>()
+  connections: FakeConnection[] = []
+  private connects = 0
+  private status = new Map<number, 'F' | 'C'>()
+  private events: InvoiceEventRow[] = []
 
   get institutionLocks(): number {
     return this.log.filter(q => q.via === 'conn' && /tb_institution WHERE id = \? FOR UPDATE/.test(q.sql)).length
@@ -76,6 +99,17 @@ export class ServiceOrderBatchDb {
   /** Ordens cuja transação chegou ao lock da ordem, na sequência em que chegaram. */
   get orderLocks(): number[] {
     return this.log.filter(q => q.via === 'conn' && /SELECT o\.status/.test(q.sql)).map(q => Number(q.params[0]))
+  }
+
+  /** Outra pessoa, por fora do lote: faturou a ordem (com o evento dado) ou cancelou a nota dela no fisco. */
+  setElsewhere(orderId: number, status: 'F' | 'C', event?: { event: number; number: string; userId: number }): void {
+    this.status.set(orderId, status)
+    if (event) {
+      this.events.push({
+        tb_institution_id: INSTITUTION, tb_invoice_id: orderId, terminal: 0, kind: 'E', deleted: 'N',
+        event: event.event, number: event.number, tb_user_id: event.userId,
+      })
+    }
   }
 
   readonly pool = {
@@ -94,23 +128,50 @@ export class ServiceOrderBatchDb {
     this.onExistsRead = () => {}
     this.onTermsRead = () => {}
     this.customerOf = () => 263
-    this.invoiced = new Set()
+    this.onConnect = () => {}
+    this.onCommit = () => {}
+    this.status = new Map()
+    this.events = []
+    this.connections = []
+    this.connects = 0
     this.commits = 0
     this.rollbacks = 0
   }
 
-  private connection() {
-    return {
-      beginTransaction: jest.fn(async () => {}),
-      query: jest.fn(async (sql: string, params: any[] = []) => this.answer('conn', String(sql), params)),
-      commit: jest.fn(async () => { this.commits++ }),
-      rollback: jest.fn(async () => { this.rollbacks++ }),
+  private connection(): FakeConnection {
+    this.onConnect(++this.connects)
+    const position = this.connections.length
+    let tx: Uncommitted = { invoiced: [], events: [] }
+    let orderId = 0
+    let dead = false
+    const alive = async <T>(run: () => T | Promise<T>): Promise<T> => {
+      if (dead) throw Object.assign(new Error("Can't add new command when connection is in closed state"), { fatal: true })
+      try { return await run() } catch (err) { if ((err as any)?.fatal) dead = true; throw err }
+    }
+    const conn: FakeConnection = {
+      beginTransaction: jest.fn(() => alive(() => { tx = { invoiced: [], events: [] } })),
+      query: jest.fn((sql: string, params: any[] = []) => alive(() => {
+        if (/SELECT o\.status/.test(sql)) orderId = Number(params[0])
+        return this.answer('conn', String(sql), params, position, tx)
+      })),
+      commit: jest.fn(() => alive(() => {
+        this.onCommit('before', orderId)
+        for (const id of tx.invoiced) this.status.set(id, 'F')
+        this.events.push(...tx.events)
+        this.commits++
+        this.onCommit('after', orderId)
+      })),
+      rollback: jest.fn(() => alive(() => { tx = { invoiced: [], events: [] }; this.rollbacks++ })),
       release: jest.fn(), destroy: jest.fn(),
     }
+    this.connections.push(conn)
+    return conn
   }
 
-  private async answer(via: 'pool' | 'conn', sql: string, params: any[]): Promise<any> {
-    this.log.push({ via, sql, params })
+  private async answer(
+    via: 'pool' | 'conn', sql: string, params: any[], conn?: number, tx: Uncommitted = { invoiced: [], events: [] }
+  ): Promise<any> {
+    this.log.push({ via, sql, params, conn })
     for (const [, table] of sql.matchAll(/\b(?:FROM|JOIN|INTO|(?<!KEY )(?<!FOR )UPDATE)\s+(\S+)/g)) {
       if (!table.startsWith(`\`${SCHEMA}\`.`) && !table.startsWith('setes_central.')) throw new Error(`Tabela fora do schema do cliente: ${table}`)
     }
@@ -120,16 +181,38 @@ export class ServiceOrderBatchDb {
       return [params.filter(id => this.paymentTypes.has(id)).map(id => ({ id, description: this.paymentTypes.get(id), kind: 'O' }))]
     }
     if (/tb_institution WHERE id = \? FOR UPDATE/.test(sql)) { this.onInstitutionLock(this.institutionLocks); return [[{ id: params[0] }]] }
-    if (/SELECT o\.status/.test(sql)) { this.onOrderLock(Number(params[0])); return [[{ status: this.invoiced.has(Number(params[0])) ? 'F' : 'A' }]] }
+    if (/SELECT o\.status/.test(sql)) {
+      const id = Number(params[0])
+      this.onOrderLock(id)
+      return [this.missingOrders.has(id) ? [] : [{ status: this.status.get(id) ?? 'A' }]]
+    }
+    if (/tb_invoice_event/.test(sql)) return [this.invoiceEvent(sql, params, tx)]
     if (/SELECT 1 FROM .*tb_service_order/.test(sql)) { this.onExistsRead(Number(params[0])); return [this.missingOrders.has(Number(params[0])) ? [] : [{ 1: 1 }]] }
     if (/AS itemsQtde/.test(sql)) return [[{ itemsQtde: 1, productQtde: 1, productValue: 150, discountValue: 0 }]]
     if (/COUNT\(\*\) AS n/.test(sql)) return [[{ n: /LEFT JOIN/.test(sql) ? 0 : 1 }]]
     if (/tb_customer_id AS customerId/.test(sql)) return [[{ customerId: this.customerOf(Number(params[0]), via) }]]
     if (/SELECT DISTINCT i\.tb_product_id/.test(sql)) return [[{ productId: 40, description: 'Suporte mensal' }]]
     if (/SELECT i\.id, i\.tb_product_id/.test(sql)) return [[SERVICE_ITEM]]
-    if (/SET status = 'F'/.test(sql)) this.invoiced.add(Number(params[0]))
+    if (/SET status = 'F'/.test(sql)) tx.invoiced.push(Number(params[0]))
     if (/^\s*(INSERT|UPDATE)/.test(sql)) return [{ affectedRows: 1 }]
     throw new Error(`SQL sem resposta no banco dublado: ${sql}`)
+  }
+
+  /** `tb_invoice_event` como `insertInvoiceEvent` a usa: o próximo número, o INSERT e a leitura por igualdades. */
+  private invoiceEvent(sql: string, params: any[], tx: Uncommitted): any {
+    const insert = /\(([^)]*)\)\s*VALUES\s*\(([\s\S]*)\)/.exec(sql)
+    if (insert) {
+      const values = [...params]
+      const literals = insert[2].split(',').map(v => v.trim())
+      tx.events.push(Object.fromEntries(insert[1].split(',').map((col, i) =>
+        [col.trim(), literals[i] === '?' ? values.shift() : literals[i].replace(/^'|'$/g, '')])))
+      return { affectedRows: 1 }
+    }
+    const values = [...params]
+    const wanted = [...sql.slice(sql.indexOf('WHERE')).matchAll(/(\w+) = (\?|'[^']*'|\d+)/g)]
+      .map(m => [m[1], m[2] === '?' ? values.shift() : m[2].replace(/'/g, '')] as const)
+    const rows = this.events.filter(e => wanted.every(([col, v]) => String(e[col]) === String(v)))
+    return /MAX\(event\)/.test(sql) ? [{ nextEvent: Math.max(0, ...rows.map(e => Number(e.event))) + 1 }] : rows
   }
 
   private competence(via: 'pool' | 'conn', sql: string, params: any[]): any[] {

@@ -150,7 +150,7 @@ describe('COB.E5.P2 — a trava da empresa para o lote', () => {
 
     expect(res.json).toHaveBeenCalledWith({ ok: true, data: expect.objectContaining({ failed: 2, retryable: 2 }) })
     expect(logger.info).toHaveBeenCalledWith('Lote de faturamento de OS', {
-      institutionId: 1, requested: 2, invoiced: 0, failed: 2, retryable: 2,
+      institutionId: 1, requested: 2, invoiced: 0, failed: 2, retryable: 2, unconfirmed: 0,
     })
   })
 

@@ -26,7 +26,9 @@ export { SERVICE_ORDER_SEARCH_CRITERIA, SERVICE_ORDER_LIST_SORTING }
 import {
   ORDER_NO_CONTRACT_DUE_DAY_MSG, ORDER_NO_CONTRACT_PAYMENT_TYPE_MSG,
   ORDER_STANDALONE_DUE_DAY_MSG, ORDER_STANDALONE_PAYMENT_TYPE_MSG, ORDER_NOT_ATTEMPTED_BUSY_MSG, competenceTermsField,
+  ORDER_INVOICE_UNCONFIRMED, ORDER_INVOICE_UNCONFIRMED_MSG,
 } from './service-orders.messages'
+import { InvoiceOutcomeUnknownError } from './service-orders.errors'
 import { fifthBusinessDaySuggestion, contractDaySuggestion } from './service-orders.calc'
 import { listEnabledPaymentTypes, EnabledPaymentType } from '@shared/payment-types'
 
@@ -177,6 +179,10 @@ export async function invoiceOrder(
  * ela estoura, as ordens seguintes esperariam o mesmo tanto para perder — o lote
  * PARA ali. As que faltavam voltam `retryable` sem serem tentadas; as já
  * faturadas ficam faturadas, cada uma na sua transação.
+ *
+ * BANCO QUE CAI (COB.E5.P3 — PM-82, Valdo 2027-01-01): a falha é da ordem em que aconteceu, e o lote segue; o relatório
+ * das já faturadas nunca se perde. Se a conexão cai na resposta da gravação, a ordem sai como o banco disser que ela
+ * ficou — e, se ele não responder, com um aviso próprio (`unconfirmed`), nunca como falha.
  */
 export async function invoiceOrderBatch(
   input: BatchInvoiceInput, scope: ServiceOrderScope
@@ -219,6 +225,7 @@ export async function invoiceOrderBatch(
       r => (r.chargedParcels ?? 0) > 0
         && (r.chargedParcels ?? 0) < (r.chargeableParcels ?? 0)).length,
     retryable: results.filter(r => r.retryable === true).length,
+    unconfirmed: results.filter(r => r.code === ORDER_INVOICE_UNCONFIRMED).length,
     // D-IB65 (fase IBS/CBS, IB-2): quantas faturadas levam o grupo IBS/CBS e quantas saíram SEM ele — antes da
     // obrigação a omissão não é erro, mas não pode passar sem ninguém ver (envio voluntário desligado em dezembro)
     ibscbsDeclared: faturadas.filter(r => r.ibscbs?.declared === true).length,
@@ -346,6 +353,13 @@ async function invoiceOneInBatch(
       logger.error('Falha técnica no lote de faturamento', {
         institutionId: scope.institutionId, orderId, err,
       })
+    }
+    // COB.E5.P3: a resposta da gravação se perdeu e o banco não confirmou — a ordem pode estar FATURADA: nem falha, nem recusa
+    if (err instanceof InvoiceOutcomeUnknownError) {
+      return {
+        orderId, ok: false, dtExpiration, paymentTypeId,
+        error: ORDER_INVOICE_UNCONFIRMED_MSG, code: ORDER_INVOICE_UNCONFIRMED,
+      }
     }
     return {
       orderId, ok: false, dtExpiration, paymentTypeId,
