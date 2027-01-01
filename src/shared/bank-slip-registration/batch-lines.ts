@@ -13,6 +13,9 @@ export interface BatchUndone {
   fields?: FieldError[]
 }
 
+/** Passado este tempo, o lote não começa item novo: é a requisição de quem está com a tela aberta. */
+export const BATCH_BUDGET_MS = 20_000
+
 /** O item que o lote nem tentou. */
 export const BATCH_STOPPED = 'BATCH_STOPPED'
 /** Falha técnica sem efeito. O erro verdadeiro vai só no log. */

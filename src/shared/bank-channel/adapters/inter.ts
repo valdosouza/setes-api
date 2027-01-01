@@ -44,6 +44,41 @@ const cacheKey = (ctx: AdapterContext) =>
 /** Testes/reset: esvazia o cache de tokens. */
 export function resetInterTokenCache(): void { tokenCache.clear() }
 
+/**
+ * Chamadas de cobrança que o banco aceita por minuto (`BANCO_INTER/integracoes/banco-inter/README.md`): 120 na produção e 10
+ * no ambiente de teste. A documentação o repete em cada operação; contar a SOMA das operações é o lado seguro. O token tem
+ * limite próprio, fica guardado por 1 hora e não entra aqui.
+ */
+export const INTER_CALLS_PER_MINUTE = { P: 120, S: 10 } as const
+const MINUTE_MS = 60_000
+
+/**
+ * As chamadas do último minuto e as vagas guardadas, por ambiente e aplicação do banco (COB.E7.P1.T4). Vive na memória deste
+ * processo: reiniciado no meio, conta menos do que o banco, e aí vale o 429 dele.
+ */
+interface CallMeter { finishedAt: number[]; inFlight: number; reserved: number }
+const callMeters = new Map<string, CallMeter>()
+function meterOf(ctx: AdapterContext): CallMeter {
+  const key = `${ctx.channel.environment}:${ctx.channel.clientId ?? ''}`
+  const meter = callMeters.get(key) ?? { finishedAt: [], inFlight: 0, reserved: 0 }
+  meter.finishedAt = meter.finishedAt.filter(t => t > Date.now() - MINUTE_MS)
+  callMeters.set(key, meter)
+  return meter
+}
+
+/** Testes/reset: esquece as chamadas do último minuto. */
+export function resetInterCallMeters(): void { callMeters.clear() }
+
+/** A chamada conta enquanto corre e por um minuto DEPOIS de terminar: o banco a recebeu em algum ponto entre os dois. */
+async function metered<T>(ctx: AdapterContext, send: () => Promise<T>): Promise<T> {
+  meterOf(ctx).inFlight++
+  try { return await send() } finally {
+    const meter = meterOf(ctx)
+    meter.inFlight--
+    meter.finishedAt.push(Date.now())
+  }
+}
+
 function accountHeader(ctx: AdapterContext): Record<string, string> {
   const digits = `${ctx.channel.accountNumber ?? ''}${ctx.channel.accountNumberDv ?? ''}`.replace(/\D/g, '')
   return digits ? { 'x-conta-corrente': digits } : {}
@@ -84,7 +119,7 @@ async function getToken(ctx: AdapterContext, force = false): Promise<string> {
 async function call<T>(ctx: AdapterContext, method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', pathAndQuery: string, body?: unknown, label = pathAndQuery): Promise<{ status: number; data: T | null }> {
   const run = async (token: string) => {
     const text = body === undefined ? undefined : JSON.stringify(body)
-    return bankJson<T>({
+    return metered(ctx, () => bankJson<T>({
       url: `${HOSTS[ctx.channel.environment]}/cobranca/v3${pathAndQuery}`, method,
       headers: {
         // problem+json TAMBÉM: o /pagar do sandbox (204) responde 406 a `Accept: application/json`
@@ -94,7 +129,7 @@ async function call<T>(ctx: AdapterContext, method: 'GET' | 'POST' | 'PUT' | 'PA
         ...accountHeader(ctx),
       },
       body: text, cert: ctx.secrets.cert, key: ctx.secrets.key,
-    }, `inter ${label}`)
+    }, `inter ${label}`))
   }
   // token FORA do bloco que retenta: 401 do próprio /oauth/v2/token (secret errado)
   // propaga na hora — antes gerava 2 chamadas de token por operação (LOW-1 do gate
@@ -173,9 +208,18 @@ function registerBody(input: ChargeRegisterInput) {
 export const interAdapter: BankChargeAdapter = {
   bankNumber: INTER_BANK_NUMBER,
 
-  reserveCalls(ctx, _calls) {
+  reserveCalls(ctx, calls) {
     clientIdOf(ctx)
-    return { ok: true, release: () => {} }
+    const meter = meterOf(ctx)
+    const over = meter.finishedAt.length + meter.inFlight + meter.reserved + calls - INTER_CALLS_PER_MINUTE[ctx.channel.environment]
+    if (over > 0) {
+      // as `over` mais antigas têm de sair da conta; o que corre ou está guardado não tem hora: espera-se o minuto inteiro
+      const last = meter.finishedAt[over - 1]
+      return { ok: false, retryAfterSeconds: last === undefined ? 60 : Math.max(1, Math.ceil((last + MINUTE_MS - Date.now()) / 1000)) }
+    }
+    meter.reserved += calls
+    let held = true
+    return { ok: true, release: () => { if (held) { held = false; meter.reserved -= calls } } }
   },
 
   async register(ctx, input) {

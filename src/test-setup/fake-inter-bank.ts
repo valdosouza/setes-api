@@ -5,7 +5,7 @@
  * chamadas por minuto do banco (o token tem o dele, à parte). Nenhum endereço, credencial ou certificado é verdadeiro.
  */
 import { transport, HttpsCall, HttpsResult } from '../shared/bank-channel/https-json'
-import { resetInterTokenCache } from '../shared/bank-channel'
+import { resetInterCallMeters, resetInterTokenCache } from '../shared/bank-channel'
 
 export interface FakeCharge { requestCode: string; reference: string; situacao: string; amount: number; environment: 'S' | 'P' }
 export interface FakeCall { kind: 'token' | 'register' | 'find' | 'query' | 'cancel'; environment: 'S' | 'P'; at: number; reference: string | null }
@@ -31,6 +31,7 @@ export class FakeInterBank {
     this.onRegistered = () => {}
     this.sequence = 0
     resetInterTokenCache()
+    resetInterCallMeters()
     transport.request = call => this.answer(call)
   }
 

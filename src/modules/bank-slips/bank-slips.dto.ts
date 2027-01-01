@@ -44,9 +44,12 @@ export const batchIssueBankSlipDto = z.object({
   paymentTypeId: z.number().int().positive().optional(),
 }).strict()
 
+/** Teto de boletos por chamada do lote de registro (D27): cada um são até duas chamadas ao banco. */
+export const BATCH_REGISTER_MAX_SLIPS = 10
+
 /** Lote de registro no banco (COB.E7.P1, PM-62). */
 export const batchRegisterBankSlipDto = z.object({
-  slipIds: z.array(z.number().int().positive()).min(1),
+  slipIds: z.array(z.number().int().positive()).min(1).max(BATCH_REGISTER_MAX_SLIPS),
 }).strict()
 
 /** Liquidação manual (extrato do cliente — D5/D7). */

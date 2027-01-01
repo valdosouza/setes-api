@@ -7,7 +7,7 @@ import { BankHttpError, ChannelEnvironment } from '@shared/bank-channel'
 import { registerBankSlip, isRuleRefusal, isAmbiguousBankOutcome } from './bank-slip-registration'
 import { RegistrationRow, isLive, latestRegistration } from './registration.repository'
 import {
-  BatchUndone, RegisterStop, BATCH_STOPPED, BATCH_INTERNAL_ERROR, SLIP_NOT_ATTEMPTED_MSG, SLIP_REGISTRATION_FAILED_MSG,
+  BatchUndone, RegisterStop, BATCH_BUDGET_MS, BATCH_STOPPED, BATCH_INTERNAL_ERROR, SLIP_NOT_ATTEMPTED_MSG, SLIP_REGISTRATION_FAILED_MSG,
   BANK_SLIP_REGISTRATION_UNCONFIRMED, BANK_SLIP_REGISTRATION_UNCONFIRMED_MSG,
 } from './batch-lines'
 
@@ -47,9 +47,11 @@ export async function registerBankSlips(
 ): Promise<BatchRegisterReport> {
   const scope: Scope = { schemaName, institutionId, userId }
   const ids = [...new Set(slipIds)]
+  const deadline = Date.now() + BATCH_BUDGET_MS
   const results: BatchRegisterEntry[] = []
   let stop: Attempted['stop']
   for (const slipId of ids) {
+    if (!stop && Date.now() >= deadline) stop = { by: 'time', retryAfterSeconds: null }
     if (stop) {
       results.push({ slipId, outcome: 'retry', code: BATCH_STOPPED, error: SLIP_NOT_ATTEMPTED_MSG[stop.by] })
       continue

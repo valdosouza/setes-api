@@ -6,14 +6,11 @@ import { BankSlipScope, issueSlip } from './bank-slips.service'
 import { BatchIssueBankSlipDto } from './bank-slips.dto'
 import { BatchIssueEntry, BatchIssueReport } from './bank-slips.interface'
 import { BankSlipIssueUnknownError } from './bank-slips.errors'
-import { BATCH_STOPPED, BATCH_INTERNAL_ERROR } from '@shared/bank-slip-registration/batch-lines'
+import { BATCH_BUDGET_MS, BATCH_STOPPED, BATCH_INTERNAL_ERROR } from '@shared/bank-slip-registration/batch-lines'
 import {
   TITLE_NOT_ATTEMPTED_TIME_MSG, SLIP_ISSUE_FAILED_MSG,
   BANK_SLIP_ISSUE_UNCONFIRMED, BANK_SLIP_ISSUE_UNCONFIRMED_MSG,
 } from './bank-slips.messages'
-
-/** Passado este tempo, o lote não começa item novo: é a requisição de quem está com a tela aberta. */
-export const BATCH_BUDGET_MS = 20_000
 
 /**
  * Lote de EMISSÃO (COB.E7.P1.T2, PM-62): um boleto por título, com o vencimento do título. Não há regra de emissão aqui:

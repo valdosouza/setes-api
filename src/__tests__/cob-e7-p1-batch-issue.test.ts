@@ -309,3 +309,33 @@ describe('COB.E7.P1.T2 (guarda) — a emissão individual e as outras ações re
     expect([db.connections[0].destroy.mock.calls.length, db.connections[0].release.mock.calls.length]).toEqual([1, 0])
   })
 })
+
+describe('COB.E7.P1.T4 — os limites do lote de emissão', () => {
+  it('passados 20 segundos, nenhum título novo começa: os que faltam saem `retry`, com `time`', async () => {
+    db.title({ orderId: 10 }).title({ orderId: 11 }).title({ orderId: 12 })
+    const start = Date.now()
+    const now = jest.spyOn(Date, 'now')
+    try {
+      db.onCommit = m => { if (m === 'after') now.mockReturnValue(start + 25_000) }
+      const d = await batch([10, 11, 12])
+      expect(d).toMatchObject({ requested: 3, issued: 1, retry: 2, stoppedBy: 'time', retryAfterSeconds: null })
+      expect(d.results[1]).toEqual({ orderId: 11, parcel: 1, outcome: 'retry', code: 'BATCH_STOPPED', error: 'Título não tentado: o tempo desta chamada acabou' })
+      expect(db.connections).toHaveLength(1)
+    } finally { now.mockRestore() }
+  })
+
+  it('50 títulos passam; 51 é 400, e nada é emitido', async () => {
+    const titles = Array.from({ length: 51 }, (_, i) => { db.title({ orderId: 100 + i }); return ref(100 + i) })
+    const r = await post({ agreementId: 3, titles })
+    expect([r.status, r.body.fields[0].field, db.connections.length]).toEqual([400, 'titles', 0])
+    expect((await post({ agreementId: 3, titles: titles.slice(0, 50) })).body.data.issued).toBe(50)
+  })
+
+  it('repetir o mesmo bloco inteiro não emite de novo (guarda)', async () => {
+    db.title({ orderId: 10 }).title({ orderId: 11 })
+    await batch([10, 11])
+    const again = await batch([10, 11])
+    expect(again.results.map((r: any) => r.code)).toEqual(['TITLE_HAS_OPEN_SLIP', 'TITLE_HAS_OPEN_SLIP'])
+    expect([db.openSlipsOf(10).length, db.openSlipsOf(11).length]).toEqual([1, 1])
+  })
+})
