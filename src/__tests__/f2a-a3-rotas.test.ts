@@ -95,6 +95,18 @@ describe('GET /api/billing/:orderId/fiscal-effect (D-F114/D-F115)', () => {
     lifeRows = [{ invoiceId: 7400, invoiceDeleted: 'N', lifeEvent: 1, lastEvent: 2, lastKind: 'C' }]
     expect((await get()).body.data).toMatchObject({ effect: 'none', invoiceCancelled: true })
   })
+  it('SETES-API#11: em HOMOLOGAÇÃO o efeito é o da produção — substituída "decide", dispensada "none" com a dispensa, comum "apply", de ofício "cancel"', async () => {
+    const hom = (lastCode: string) => [serviceView({ environment: 'H', lastKind: 'C', lastCode, lastSource: 'Q' })]
+    readVoice().mockResolvedValue(hom('105102'))
+    expect((await get()).body.data).toMatchObject({ effect: 'decide', cancelWaiver: null })
+    waiverRows = [{ accessKey: TEST_KEY, reason: 'substituta no portal', userId: 7, createdAt: '2026-10-11 00:10:00' }]
+    expect((await get()).body.data).toMatchObject({ effect: 'none', cancelWaiver: { accessKey: TEST_KEY, userId: 7 } })
+    waiverRows = []
+    readVoice().mockResolvedValue(hom('101101'))
+    expect((await get()).body.data.effect).toBe('apply')
+    readVoice().mockResolvedValue(hom('305101'))
+    expect((await get()).body.data.effect).toBe('cancel')
+  })
   it('nota soft-deletada (pendente cancelada — D3) → "none" SEM ler a voz; nota sem vida (sincronizada) → "none"', async () => {
     lifeRows = [{ invoiceId: 7400, invoiceDeleted: 'S', lifeEvent: 1, lastEvent: 2, lastKind: 'C' }]
     expect((await get()).body.data).toMatchObject({ effect: 'none', cancelWaiver: null })

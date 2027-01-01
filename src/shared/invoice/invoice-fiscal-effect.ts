@@ -1,5 +1,5 @@
 import {
-  currentOf, isLiveTransmission, isAuthorized, isFiscalRecord, authorityRecordedOf, localCancelPending, isSubstitutionCancel, reconfirmationVerdict,
+  currentOf, isLiveTransmission, isAuthorized, authorityRecordedOf, localCancelPending, isSubstitutionCancel, reconfirmationVerdict,
   fiscalStateOf, blocksNewAttempt, VOICE_READINGS,
 } from 'fiscal-api/reading'
 import type {
@@ -77,12 +77,12 @@ export function invoiceFiscalRecord(r: InvoiceFiscalReading): boolean {
 }
 
 /**
- * A IDENTIDADE do documento registrado em produção (a chave) — lida só DEPOIS do fato do registro (F2A3-SOC-08, gate socrático da
- * A3; nota (8)): a chave é identidade, nunca a pergunta "foi registrado?" (na NF-e a chave é nossa desde a reserva). Sem registro
+ * A IDENTIDADE do documento registrado pelo fisco (a chave), nos dois ambientes (SETES-API#11) — lida só DEPOIS do fato do registro
+ * (F2A3-SOC-08, gate socrático da A3; nota (8)): a chave é identidade, nunca a pergunta "foi registrado?" (na NF-e a chave é nossa desde a reserva). Sem registro
  * fiscal → null; registro fiscal SEM chave é linha incoerente da view e falha ALTO (nunca "não registrado" calado).
  */
 export function fiscalRecordKey(cur: ServiceTransmissionView | null): string | null {
-  if (!cur || !isFiscalRecord(cur)) return null
+  if (!cur || !recordedAtAuthority(cur)) return null
   if (!cur.accessKey) {
     throw new Error(`registro fiscal sem chave (nota ${cur.invoiceId}, tentativa ${cur.attempt}) — linha da view incoerente`)
   }
@@ -185,8 +185,9 @@ export function fiscalCancelBarriers(r: InvoiceFiscalReading): BranchCancelBarri
  * D-F114 (= Q-F120 (a)): a pendência do EFEITO no ERP é UMA classificação derivada da vigente da vida vigente × nota × dispensa:
  *  - `none`   — sem voz C vigente, nota já cancelada, ou substituição já DISPENSADA ("manter a nota" — D-F67/D-F81);
  *  - `apply`  — o app aplica o C local sozinho (= `localCancelPending` do núcleo: C comum — 101101/105104/sem código);
- *  - `decide` — SUBSTITUIÇÃO (105102) em produção sem dispensa: o humano decide manter ou cancelar (D-F64/D-F67);
- *  - `cancel` — o humano cancela a nota: DE OFÍCIO (305101 — D-F82) ou substituição em HOMOLOGAÇÃO (sem "manter" — D-F80/D-F83).
+ *  - `decide` — SUBSTITUIÇÃO (105102) sem dispensa, nos dois ambientes (SETES-API#11, revê a D-F80 e a D-F83): o humano decide manter
+ *    ou cancelar (D-F64/D-F67);
+ *  - `cancel` — o humano cancela a nota: cancelamento DE OFÍCIO (305101 — D-F82).
  * "Pendência" nunca sozinha (glossário): esta é a do EFEITO; a contagem por `invoice_event IS NULL` era maquete (D-F28) e saiu.
  */
 export type FiscalEffect = 'none' | 'apply' | 'decide' | 'cancel'
@@ -197,7 +198,7 @@ export function fiscalEffectOf(
   // voz C vigente = estado `cancelled` do núcleo (F2A3-SOC-08); `invoiceLastKind` é o evento da NOTA (fato do ERP, não voz do fisco)
   if (!current || fiscalStateOf(current) !== 'cancelled' || invoiceLastKind === 'C') return 'none'
   if (localCancelPending(current, invoiceLastKind)) return 'apply'
-  if (isSubstitutionCancel(current) && isFiscalRecord(current)) return waived ? 'none' : 'decide'
+  if (isSubstitutionCancel(current)) return waived ? 'none' : 'decide'
   return 'cancel'
 }
 

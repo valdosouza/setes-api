@@ -141,12 +141,22 @@ describe('peça waiveSubstitutedCancel (D-F67/D-F73/D-F74)', () => {
     expect(await settle(waive())).toMatchObject({ statusCode: 409, code: ErrorCodes.INVOICE_CANCEL_WAIVER_NOT_APPLICABLE })
     expect(waivers.size).toBe(0)
   })
-  it('D-F80 (= Q-F87 (a)): substituição em HOMOLOGAÇÃO → 409 (sem valor jurídico — cancele a nota), nada gravado', async () => {
-    readVoice().mockResolvedValue([tx({ environment: 'H' })])
-    const out = await settle(waive())
-    expect(out).toMatchObject({ statusCode: 409, code: ErrorCodes.INVOICE_CANCEL_WAIVER_NOT_APPLICABLE })
-    expect(String(out.message)).toMatch(/HOMOLOGAÇÃO/)
-    expect(waivers.size).toBe(0)
+  // SETES-API#11 (CANC.E6.P1; revê a D-F80): "manter a nota" vale nos dois ambientes, com as mesmas recusas
+  describe.each(['H', 'P'] as const)('ambiente %s', environment => {
+    it('substituição (105102): grava a decisão com a chave do documento; repetir devolve alreadyWaived', async () => {
+      readVoice().mockResolvedValue([tx({ environment })])
+      expect(await waive()).toEqual({ orderId: INVOICE, accessKey: KEY, createdAt: '2026-10-11 00:10:00', alreadyWaived: false })
+      expect(waivers.get(wk(INVOICE, KEY))).toMatchObject({ userId: S.user, deleted: 'N' })
+      expect(await waive()).toMatchObject({ alreadyWaived: true, accessKey: KEY })
+      expect(waivers.size).toBe(1)
+    })
+    it.each([
+      ['cancelamento comum (101101)', { lastCode: '101101' }], ['de ofício (305101)', { lastCode: '305101' }], ['autorizada', { lastKind: 'A', lastCode: null }],
+    ] as const)('%s → 409, nada gravado', async (_l, over) => {
+      readVoice().mockResolvedValue([tx({ environment, ...over })])
+      expect(await settle(waive())).toMatchObject({ statusCode: 409, code: ErrorCodes.INVOICE_CANCEL_WAIVER_NOT_APPLICABLE })
+      expect(waivers.size).toBe(0)
+    })
   })
   it('nota sem vida (sincronizada da origem, sem evento E) → 409 sem ler a voz (nada transmitido pela web)', async () => {
     ;(invoiceModule.lockInvoice as jest.Mock).mockResolvedValue({ id: INVOICE, number: '17', lifeEvent: null, lastEvent: null, lastKind: null })

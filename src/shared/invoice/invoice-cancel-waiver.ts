@@ -3,7 +3,7 @@ import pool from '@shared/db/connection'
 import { HttpError } from '@shared/errors/http-error'
 import { ErrorCodes } from '@shared/errors/error-codes'
 import { assertSchema } from '@shared/db/schema'
-import { isSubstitutionCancel, isFiscalRecord } from 'fiscal-api/reading'
+import { isSubstitutionCancel } from 'fiscal-api/reading'
 import { lockInvoice, LAST_INVOICE_EVENT_KIND_SQL } from './invoice'
 import { readInvoiceFiscal, fiscalRecordKey } from './invoice-fiscal-effect'
 
@@ -14,13 +14,13 @@ import { readInvoiceFiscal, fiscalRecordKey } from './invoice-fiscal-effect'
  * O humano decide — cancelar a nota (`cancelInvoice`, que liga a voz) OU mantê-la. "Manter" é FATO da NOTA
  * (`tb_invoice_cancel_waiver`, migration 067), não da voz: a voz é do fisco, a decisão é de uma pessoa.
  *
- * Regras: só para a voz C vigente com código 105102 (D-F74 — os demais cancelamentos não se dispensam) e só em PRODUÇÃO
- * (D-F80: homologação não tem valor jurídico — cancela-se a nota); nota viva e não cancelada; motivo obrigatório (D-F73);
+ * Regras: só para a voz C vigente com código 105102 (D-F74 — os demais cancelamentos não se dispensam), nos dois ambientes
+ * (SETES-API#11, revê a D-F80: a homologação se comporta como a produção); nota viva e não cancelada; motivo obrigatório (D-F73);
  * idempotente por (nota, chave) — repetir devolve `alreadyWaived`. A dispensa é HISTÓRIA (D-F81): a linha fica; os leitores
  * só a apresentam como decisão vigente enquanto a nota está viva (`findCurrentCancelWaiver`).
  * Roda sob a transação do CHAMADOR (o módulo envolve com `withDeadlockRetry`). F2a, etapa A3: a voz é LIDA pela porta
  * `@shared/fiscal-voice` (views do `fiscal_api`) DEPOIS da trava da nota (`lockInvoice` = 1º comando — D-F121) e escopada pela vida
- * que ela devolve (D-F119/D-F126); decide pelos predicados do núcleo (`isSubstitutionCancel`, `isFiscalRecord`) — nunca por coluna
+ * que ela devolve (D-F119/D-F126); decide pelo predicado do núcleo (`isSubstitutionCancel`) — nunca por coluna
  * crua. "Efeito já aplicado" = a NOTA cancelada (evento C — D-F28: sem vínculo gravado na voz). A dispensa em si não trava linha:
  * a trava da NOTA já serializa (L3).
  */
@@ -98,11 +98,8 @@ export async function waiveSubstitutedCancel(
   if (!tx || !isSubstitutionCancel(tx)) {
     throw notApplicable('A NFS-e vigente desta nota não foi cancelada por SUBSTITUIÇÃO no fisco (e105102) — manter a nota só vale para esse caso')
   }
-  // D-F80 (= Q-F87 (a)): homologação não tem valor jurídico (Q-CA5b) — a saída é cancelar a nota (cancelável localmente)
-  if (!isFiscalRecord(tx)) {
-    throw notApplicable('NFS-e de HOMOLOGAÇÃO não tem valor jurídico — cancele a nota (cancelável localmente) em vez de mantê-la')
-  }
-  // a chave é a IDENTIDADE do documento registrado — lida só depois do fato (F2A3-SOC-08; registro sem chave falha alto)
+  // a chave é a IDENTIDADE do documento registrado — lida só depois do fato (F2A3-SOC-08; registro sem chave falha alto). A voz C é
+  // sempre registrada (D-F154: o mapa do núcleo recusa a que não é), então aqui nunca é null
   const accessKey = fiscalRecordKey(tx) as string
   const existing = await findCancelWaiver(conn, s, institutionId, input.orderId, accessKey)   // L3: a trava da NOTA serializa
   if (existing) return { orderId: input.orderId, accessKey: existing.accessKey, createdAt: existing.createdAt, alreadyWaived: true }
