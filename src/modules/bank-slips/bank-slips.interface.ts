@@ -8,6 +8,7 @@
  */
 
 import type { BankSlipState } from '@shared/bank-slip'
+import type { BankRegistrationState } from '@shared/bank-slip-registration'
 
 export interface BankSlipListRow {
   id:              number
@@ -22,6 +23,8 @@ export interface BankSlipListRow {
   titles:          number
   /** Vozes do banco (R/C/V) com efeito RECUSADO aqui e ainda não reaplicado (D-I10/D-I25) — sinal na lista (D-I28). */
   pendingBankEffects: number
+  /** Situação no banco pela última tentativa de registro; `null` = nunca foi ao banco (COB.E7.P1.T8). Só na lista. */
+  bankRegistration?: BankRegistrationState | null
 }
 
 export interface BankSlipTitleRow {
@@ -84,6 +87,14 @@ export interface OpenTitleRow {
   dtExpiration:           string | null
   balance:                number
   paymentTypeDescription: string | null
+  /** Tipo da forma de cobrança (`B` = boleto): emitir muda para boleto a que não é (D15), e cancelar não desfaz (D20). */
+  paymentTypeKind:        string | null
+}
+
+/** Títulos a emitir; `truncated` = há mais do que a lista mostra (COB.E7.P1.T8). */
+export interface OpenTitlesResult {
+  rows:      OpenTitleRow[]
+  truncated: boolean
 }
 
 /** Linha da lista de apoio da pesquisa avançada ({ id, name }). */

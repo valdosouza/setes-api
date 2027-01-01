@@ -6,7 +6,7 @@ import {
   issueBankSlipDto, settleBankSlipDto, cancelBankSlipDto, reverseBankSlipDto,
 } from './bank-slips.dto'
 import {
-  BankSlipScope, parseState, parsePendingOnly, fetchBankSlips, fetchBankSlipWithRegistrations, fetchAgreementsLookup,
+  BankSlipScope, parseState, parsePendingOnly, parseUnregisteredOnly, parseOptionalDate, fetchBankSlips, fetchBankSlipWithRegistrations, fetchAgreementsLookup,
   fetchOpenTitles, issueSlip, settleSlip, cancelSlip, reverseSlip,
   BANK_SLIP_SEARCH_CRITERIA, BANK_SLIP_LIST_SORTING, fetchBankSlipSearchCriteria, fetchAgreementSearchLookup,
 } from './bank-slips.service'
@@ -21,8 +21,9 @@ export async function list(req: Request, res: Response): Promise<void> {
   try {
     const status = parseState(req.query.status)
     const pendingOnly = parsePendingOnly(req.query.pending)
+    const unregisteredOnly = parseUnregisteredOnly(req.query.unregistered)
     const query = await parseListQuery(req, 'bank-slips', BANK_SLIP_SEARCH_CRITERIA, BANK_SLIP_LIST_SORTING)
-    res.json(pagedEnvelope(query, await fetchBankSlips(status, query, scopeOf(req), pendingOnly)))
+    res.json(pagedEnvelope(query, await fetchBankSlips(status, query, scopeOf(req), pendingOnly, unregisteredOnly)))
   } catch (err) {
     handleError(res, err, 'bank-slips GET')
   }
@@ -73,7 +74,9 @@ export async function openTitlesLookup(req: Request, res: Response): Promise<voi
       res.status(400).json({ error: 'customerId inválido', fields: [{ field: 'customerId', message: 'Inválido' }] })
       return
     }
-    res.json({ ok: true, data: await fetchOpenTitles(filter, customerId, scopeOf(req)) })
+    const due = { from: parseOptionalDate(req.query.dueFrom, 'dueFrom'), to: parseOptionalDate(req.query.dueTo, 'dueTo') }
+    const { rows, truncated } = await fetchOpenTitles(filter, customerId, scopeOf(req), due)
+    res.json({ ok: true, data: rows, truncated })
   } catch (err) {
     handleError(res, err, 'bank-slips/open-titles GET')
   }

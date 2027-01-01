@@ -1,13 +1,14 @@
 import { HttpError } from '@shared/errors/http-error'
 import { ListQuery, PagedRows, PublicSearchCriterion, publicCriteria } from '@shared/list'
+import { isValidIsoDate } from '@shared/validation'
 import type { BankSlipState, IssueBankSlipResult, SettleBankSlipResult } from '@shared/bank-slip'
 import {
-  BankSlipListRow, BankSlipFull, AgreementLookupRow, OpenTitleRow,
+  BankSlipListRow, BankSlipFull, AgreementLookupRow, OpenTitlesResult,
   BankSlipLookupRow,
 } from './bank-slips.interface'
 import {
   listBankSlips, getBankSlip, listAgreementsLookup, listOpenTitles,
-  issue, settle, reverse,
+  issue, settle, reverse, OPEN_TITLES_MAX,
   BANK_SLIP_SEARCH_CRITERIA, BANK_SLIP_LIST_SORTING, listAgreementSearchLookup,
 } from './bank-slips.repository'
 import {
@@ -37,11 +38,23 @@ export function parseState(raw: unknown): BankSlipState | '' {
     [{ field: 'status', message: 'Valor inválido' }], 'INVALID_STATUS')
 }
 
-export function parsePendingOnly(raw: unknown): boolean {
+function parseFlag(raw: unknown, name: string): boolean {
   const v = String(raw ?? '').toLowerCase()
   if (v === '' || v === 'false' || v === '0') return false
   if (v === 'true' || v === '1') return true
-  throw new HttpError(400, 'pending inválido (true | false)', [{ field: 'pending', message: 'Valor inválido' }], 'INVALID_STATUS')
+  throw new HttpError(400, `${name} inválido (true | false)`, [{ field: name, message: 'Valor inválido' }], 'INVALID_STATUS')
+}
+
+export function parsePendingOnly(raw: unknown): boolean { return parseFlag(raw, 'pending') }
+
+/** Só os boletos abertos que não estão vivos no banco (COB.E7.P1.T8). */
+export function parseUnregisteredOnly(raw: unknown): boolean { return parseFlag(raw, 'unregistered') }
+
+/** Data opcional da query string (`AAAA-MM-DD`): vazia = sem filtro; inexistente no calendário = 400 com o campo. */
+export function parseOptionalDate(raw: unknown, name: string): string | null {
+  if (raw === undefined || raw === '') return null
+  if (typeof raw === 'string' && isValidIsoDate(raw)) return raw
+  throw new HttpError(400, `${name} inválido`, [{ field: name, message: 'Data inválida (use AAAA-MM-DD)' }], 'INVALID_DATE')
 }
 
 export { BANK_SLIP_SEARCH_CRITERIA, BANK_SLIP_LIST_SORTING }
@@ -56,9 +69,9 @@ export async function fetchAgreementSearchLookup(filter: string, scope: BankSlip
 }
 
 export async function fetchBankSlips(
-  status: BankSlipState | '', query: ListQuery, scope: BankSlipScope, pendingOnly = false
+  status: BankSlipState | '', query: ListQuery, scope: BankSlipScope, pendingOnly = false, unregisteredOnly = false
 ): Promise<PagedRows<BankSlipListRow>> {
-  return listBankSlips(status, query, scope.schemaName, scope.institutionId, { pendingOnly })
+  return listBankSlips(status, query, scope.schemaName, scope.institutionId, { pendingOnly, unregisteredOnly })
 }
 
 export async function fetchBankSlip(id: number, scope: BankSlipScope): Promise<BankSlipFull> {
@@ -72,9 +85,10 @@ export async function fetchAgreementsLookup(scope: BankSlipScope): Promise<Agree
 }
 
 export async function fetchOpenTitles(
-  filter: string, customerId: number | null, scope: BankSlipScope
-): Promise<OpenTitleRow[]> {
-  return listOpenTitles(filter, customerId, scope.schemaName, scope.institutionId)
+  filter: string, customerId: number | null, scope: BankSlipScope, due: { from?: string | null; to?: string | null } = {}
+): Promise<OpenTitlesResult> {
+  const rows = await listOpenTitles(filter, customerId, scope.schemaName, scope.institutionId, due)
+  return { rows: rows.slice(0, OPEN_TITLES_MAX), truncated: rows.length > OPEN_TITLES_MAX }
 }
 
 export async function issueSlip(input: IssueBankSlipDto, scope: BankSlipScope): Promise<IssueBankSlipResult> {

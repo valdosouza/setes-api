@@ -3,7 +3,9 @@ import { assertSchemaName } from '@shared/field-config'
 import { withDeadlockRetry } from '@shared/db/deadlock-retry'
 import { OPEN_BALANCE_SQL } from '@shared/financial-settlement'
 import { ListQuery, PagedRows, escapeLike, SearchCriterion, ListSorting, orderBySql } from '@shared/list'
-import { PENDING_EFFECT_WHERE } from '@shared/bank-slip-registration'
+import {
+  PENDING_EFFECT_WHERE, BANK_REGISTRATION_SQL, UNREGISTERED_HAVING, IN_FLIGHT_MINUTES,
+} from '@shared/bank-slip-registration'
 import {
   LAST_EVENT_KIND_SQL, stateFromLastEvent, BankSlipState,
   issueBankSlip, settleBankSlip, cancelBankSlip, reverseBankSlipSettlement,
@@ -105,12 +107,17 @@ const SLIP_CUSTOMERS_JOIN = (s: string) => `
  */
 export async function listBankSlips(
   status: BankSlipState | '', query: ListQuery, schemaName: string, institutionId: number,
-  opts: { pendingOnly?: boolean } = {}
+  opts: { pendingOnly?: boolean; unregisteredOnly?: boolean } = {}
 ): Promise<PagedRows<BankSlipListRow>> {
   assertSchemaName(schemaName)
   const s = schemaName
   const like = query.filter ? `%${escapeLike(query.filter)}%` : null
-  const havingParts = [status ? 'state = ?' : '', opts.pendingOnly ? 'pendingBankEffects > 0' : ''].filter(Boolean)
+  const havingParts = [
+    status ? 'state = ?' : '',
+    opts.pendingOnly ? 'pendingBankEffects > 0' : '',
+    opts.unregisteredOnly ? UNREGISTERED_HAVING : '',
+  ].filter(Boolean)
+  const bankRegistration = `${BANK_REGISTRATION_SQL(s, IN_FLIGHT_MINUTES)} AS bankRegistration`
   const having = havingParts.length ? `HAVING ${havingParts.join(' AND ')}` : ''
   const where =
     `FROM \`${s}\`.tb_bank_slip bs
@@ -134,7 +141,8 @@ export async function listBankSlips(
             (SELECT COUNT(*) FROM \`${s}\`.tb_bank_slip_title t
               WHERE t.tb_institution_id = bs.tb_institution_id AND t.tb_bank_slip_id = bs.id
                 AND t.deleted = 'N') AS titles,
-            ${PENDING_EFFECTS_SQL(s)} AS pendingBankEffects
+            ${PENDING_EFFECTS_SQL(s)} AS pendingBankEffects,
+            ${bankRegistration}
      ${where}
      ${having}
      ORDER BY ${orderBySql(BANK_SLIP_LIST_SORTING, query.sort)}
@@ -143,7 +151,7 @@ export async function listBankSlips(
   )
   const [count] = await pool.query<any[]>(
     `SELECT COUNT(*) AS total FROM (
-       SELECT ${STATE_SQL(s)} AS state, ${PENDING_EFFECTS_SQL(s)} AS pendingBankEffects ${where} ${having}
+       SELECT ${STATE_SQL(s)} AS state, ${PENDING_EFFECTS_SQL(s)} AS pendingBankEffects${opts.unregisteredOnly ? `, ${bankRegistration}` : ''} ${where} ${having}
      ) t`,
     [...params, ...havingParams]
   )
@@ -240,13 +248,23 @@ export async function listAgreementsLookup(
   return rows
 }
 
-/** Lookup: títulos a RECEBER abertos sem boleto vigente (candidatos à emissão). */
+/** Quantos títulos a lista mostra de uma vez; além disso, o filtro é que reduz. */
+export const OPEN_TITLES_MAX = 100
+
+/**
+ * Lookup: títulos a RECEBER abertos sem boleto vigente (candidatos à emissão). Traz UM a mais que o máximo, para quem chama
+ * saber que a lista foi cortada (COB.E7.P1.T8). Título `PA` com operação de crédito não é cobrança de cliente: é a
+ * compensação de parceria (`settlement-batch`) ou a devolução ao fornecedor (`billing.context`).
+ */
 export async function listOpenTitles(
-  filter: string, customerId: number | null, schemaName: string, institutionId: number
+  filter: string, customerId: number | null, schemaName: string, institutionId: number,
+  due: { from?: string | null; to?: string | null } = {}
 ): Promise<OpenTitleRow[]> {
   assertSchemaName(schemaName)
   const s = schemaName
   const like = filter ? `%${escapeLike(filter)}%` : null
+  const from = due.from ?? null
+  const to = due.to ?? null
   const [rows] = await pool.query<any[]>(
     `SELECT * FROM (
        SELECT f.tb_order_id AS orderId, f.parcel, fb.number,
@@ -254,7 +272,7 @@ export async function listOpenTitles(
               COALESCE(e.nick_trade, e.name_company) AS entityName,
               DATE_FORMAT(f.dt_expiration, '%Y-%m-%d') AS dtExpiration,
               ${OPEN_BALANCE_SQL(s, 'f')} AS balance,
-              pt.description AS paymentTypeDescription,
+              pt.description AS paymentTypeDescription, pt.kind AS paymentTypeKind,
               (SELECT COUNT(*) FROM \`${s}\`.tb_bank_slip_title t
                  INNER JOIN \`${s}\`.tb_bank_slip bs
                     ON bs.id = t.tb_bank_slip_id AND bs.tb_institution_id = t.tb_institution_id
@@ -276,14 +294,15 @@ export async function listOpenTitles(
            ON e.id = COALESCE(osl.tb_customer_id, osv.tb_customer_id, ofn.tb_entity_id)
          LEFT JOIN setes_central.tb_payment_types pt ON pt.id = f.tb_payment_types_id
         WHERE f.tb_institution_id = ? AND f.terminal = 0 AND f.deleted = 'N'
-          AND COALESCE(fb.operation, 'C') <> 'D'
+          AND COALESCE(fb.operation, 'C') <> 'D' AND COALESCE(fb.kind, '') <> 'PA'
           AND (? IS NULL OR e.nick_trade LIKE ? OR e.name_company LIKE ? OR fb.number LIKE ?)
+          AND (? IS NULL OR f.dt_expiration >= ?) AND (? IS NULL OR f.dt_expiration <= ?)
      ) x
      WHERE x.balance > 0 AND x.openSlips = 0
        AND (? IS NULL OR x.customerId = ?)
      ORDER BY x.dtExpiration, x.orderId, x.parcel
-     LIMIT 100`,
-    [institutionId, like, like, like, like, customerId, customerId]
+     LIMIT ${OPEN_TITLES_MAX + 1}`,
+    [institutionId, like, like, like, like, from, from, to, to, customerId, customerId]
   )
   return rows.map(({ openSlips, ...r }) => r) as OpenTitleRow[]
 }

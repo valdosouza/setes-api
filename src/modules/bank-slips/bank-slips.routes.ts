@@ -34,6 +34,10 @@ const router = Router()
  *         schema: { type: boolean, default: false }
  *         description: 'true = só boletos com voz do banco de efeito RECUSADO ainda não reaplicado (D-I28)'
  *       - in: query
+ *         name: unregistered
+ *         schema: { type: boolean, default: false }
+ *         description: 'true = só boletos ABERTOS que não estão vivos no banco (bankRegistration nulo, interrupted, refused ou closed) — os que dá para registrar'
+ *       - in: query
  *         name: page
  *         schema: { type: integer, minimum: 1, default: 1 }
  *       - in: query
@@ -48,7 +52,7 @@ const router = Router()
  *         schema: { type: string }
  *         description: 'Ordem da lista — <chave>:asc|desc, com uma chave de sortOptions (code, customerName, ourNumber, dtExpiration, value). Vazio vai para o fim. Ausente ou inválida = ordem padrão, sem erro'
  *     responses:
- *       200: { description: 'Envelope paginado { ok, data, page, pageSize, total, sort (aplicada; null = padrão), sortOptions [{ key, labelKey, initialDirection }] } — data lista { id, ourNumber, documentNumber, dtEmission, dtExpiration, value, state, bankAccountLabel, customerName, titles, pendingBankEffects }' }
+ *       200: { description: 'Envelope paginado { ok, data, page, pageSize, total, sort (aplicada; null = padrão), sortOptions [{ key, labelKey, initialDirection }] } — data lista { id, ourNumber, documentNumber, dtEmission, dtExpiration, value, state, bankAccountLabel, customerName, titles, pendingBankEffects, bankRegistration } — bankRegistration: null (nunca foi ao banco), in-progress (enviado há menos de 10 min, sem resposta), interrupted (sem resposta há mais), registered (vivo no banco), refused (última tentativa recusada) ou closed (o banco encerrou)' }
  *       400: { description: status inválido }
  *       401: { description: Não autenticado }
  *       500: { description: Erro interno }
@@ -159,8 +163,17 @@ router.get('/agreements', controller.agreementsLookup)
  *         name: customerId
  *         schema: { type: integer }
  *         description: Restringe a um cliente (agrupamento — D9)
+ *       - in: query
+ *         name: dueFrom
+ *         schema: { type: string, example: '2027-02-01' }
+ *         description: Vencimento a partir de (inclusive)
+ *       - in: query
+ *         name: dueTo
+ *         schema: { type: string, example: '2027-02-28' }
+ *         description: Vencimento até (inclusive)
  *     responses:
- *       200: { description: 'Envelope { ok, data } — lista { orderId, parcel, number, customerId, entityName, dtExpiration, balance, paymentTypeDescription } (máx. 100)' }
+ *       200: { description: 'Envelope { ok, data, truncated } — lista { orderId, parcel, number, customerId, entityName, dtExpiration, balance, paymentTypeDescription, paymentTypeKind (B = boleto) } (máx. 100; truncated = há mais). Não traz título PA (compensação de parceria, devolução ao fornecedor)' }
+ *       400: { description: 'customerId, dueFrom ou dueTo inválido' }
  *       401: { description: Não autenticado }
  *       500: { description: Erro interno }
  */
