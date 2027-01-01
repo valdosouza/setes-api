@@ -170,6 +170,7 @@ router.post('/', controller.issue)
  *       400: { description: 'Corpo inválido (campo que não é do contrato, mais de 50 títulos) — nada é emitido' }
  *       401: { description: Não autenticado }
  *       403: { description: Sem permissão de INSERIR em boletos }
+ *       500: { description: 'Erro interno: o relatório não veio, e parte dos títulos pode ter sido emitida' }
  */
 router.post('/batch-issue', controller.batchIssue)
 
@@ -441,7 +442,7 @@ router.post('/:id/pay-sandbox', privilegeAct(PRIVILEGE_TRANSMITIR), registration
  *       O lote para, e devolve os que faltam como `retry` com BATCH_STOPPED, quando o tempo da chamada acaba (`time`), o banco
  *       está fora (`bank-unavailable`), o limite de chamadas dele chega (`bank-rate-limit`, com `retryAfterSeconds`) ou ele
  *       recusa o certificado ou a senha da conta (`bank-credential`).
- *     security: [{ bearerAuth: [] }]
+ *     security: [{ BearerAuth: [] }]
  *     requestBody:
  *       required: true
  *       content:
@@ -457,6 +458,7 @@ router.post('/:id/pay-sandbox', privilegeAct(PRIVILEGE_TRANSMITIR), registration
  *       400: { description: 'Corpo inválido (campo que não é do contrato, mais de 10 boletos) — nada vai ao banco' }
  *       401: { description: Não autenticado }
  *       403: { description: Sem permissão de TRANSMITIR em boletos }
+ *       500: { description: 'Erro interno: o relatório não veio, e parte dos boletos pode ter ido ao banco' }
  */
 router.post('/batch-register', privilegeAct(PRIVILEGE_TRANSMITIR), registration.batchRegister)   // D-PV7: registrar no banco = 9
 

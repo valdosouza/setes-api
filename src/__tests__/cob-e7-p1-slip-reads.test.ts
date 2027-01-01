@@ -145,7 +145,7 @@ describe('COB.E7.P1.T8 — os títulos a emitir', () => {
 
   it.each(['dueFrom=2027-02-30', 'dueTo=10/02/2027', 'dueFrom=abc', 'dueTo=2027-13-01'])('data inválida (%s) dá 400 com o campo', async qs => {
     const r = await request(app).get(`/api/bank-slips/open-titles?${qs}`)
-    expect(r.status).toBe(400)
+    expect([r.status, r.body.code]).toEqual([400, 'VALIDATION_FAILED'])
     expect(r.body.fields).toEqual([{ field: qs.split('=')[0], message: expect.any(String) }])
     expect(q).not.toHaveBeenCalled()
   })

@@ -16,9 +16,15 @@ jest.mock('../shared/logger/logger', () => ({ __esModule: true, default: { error
 jest.mock('../shared/errors/crash.repository', () => ({
   __esModule: true, newCrashRef: jest.fn(() => 'REF1'), recordCrash: jest.fn(async () => {}),
 }))
+// a baixa financeira tem os testes dela: aqui importa a transação do boleto em volta
+jest.mock('../shared/financial-settlement/settlement-batch', () => ({
+  __esModule: true, ...jest.requireActual('../shared/financial-settlement/settlement-batch'),
+  settleBatchTx: jest.fn(async () => ({ settledCode: 50, statementId: 60, totalValue: 100, titles: 1, paOrders: 0 })),
+}))
 
 const db = new BankSlipBatchDb()
 const app = bankSlipsApp()
+afterEach(() => { expect(db.badReturns()).toEqual([]) })
 beforeEach(() => {
   jest.clearAllMocks()
   db.reset()
@@ -307,6 +313,33 @@ describe('COB.E7.P1.T2 (guarda) — a emissão individual e as outras ações re
     const r = await request(app).post('/api/bank-slips').send({ agreementId: 3, titles: [ref(10)] })
     expect([r.status, r.body.code]).toEqual([409, 'TITLE_SETTLED'])
     expect([db.connections[0].destroy.mock.calls.length, db.connections[0].release.mock.calls.length]).toEqual([1, 0])
+  })
+})
+
+describe('COB.E7.P1.T2 (guarda) — liquidar, cancelar e estornar respondem como hoje', () => {
+  const settled = (id: number) => db.slip({ id }).edit('tb_bank_slip_event', rows => rows.push({
+    tb_institution_id: 1, tb_bank_slip_id: id, event: 2, kind: 'L', settled_code: 50, deleted: 'N',
+  }))
+  const ACTIONS: [string, () => unknown, object, string][] = [
+    ['settle', () => db.slip({ id: 262 }), { paidValue: 100, dtPayment: '2026-12-30' }, 'EL'],
+    ['cancel', () => db.slip({ id: 262 }), {}, 'EC'],
+    ['reverse', () => settled(262), { reason: 'engano' }, 'ELX'],
+  ]
+  const kinds = () => db.rows('tb_bank_slip_event').map(e => e.kind).join('')
+
+  it.each(ACTIONS)('%s: grava o evento e responde 201', async (action, seed, body, after) => {
+    seed()
+    const r = await request(app).post(`/api/bank-slips/262/${action}`).send(body)
+    expect([r.status, r.body.ok, kinds()]).toEqual([201, true, after])
+  })
+
+  it.each(ACTIONS)('%s: a resposta da gravação se perdeu, e o erro sobe como hoje, sem conferência', async (action, seed, body) => {
+    seed()
+    db.onCommit = m => { if (m === 'after') throw connectionLost() }
+    const r = await request(app).post(`/api/bank-slips/262/${action}`).send(body)
+    expect([r.status, r.body.code, db.connections.length]).toEqual([500, 'INTERNAL', 1])
+    const raised = (logger.error as jest.Mock).mock.calls.map(c => JSON.stringify(c, (_k, v) => (v instanceof Error ? v.message : v))).join()
+    expect(raised).toMatch(/Connection lost/)
   })
 })
 

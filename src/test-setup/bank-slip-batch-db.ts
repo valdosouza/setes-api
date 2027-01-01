@@ -49,6 +49,12 @@ const empty = (): Tables => ({
   tb_bank_charge_agreement: [], tb_financial: [], tb_bank_slip: [], tb_bank_slip_title: [], tb_bank_slip_event: [],
   tb_bank_slip_registration: [], tb_bank_slip_registration_event: [],
 })
+/** A `uk_bank_slip_registration_request` das migrations: o mesmo código do banco nunca fica em duas tentativas da empresa. */
+const assertUniqueRequestCode = (t: Tables) => {
+  const codes = t.tb_bank_slip_registration.filter(r => r.request_code != null).map(r => `${r.tb_institution_id}-${r.request_code}`)
+  const twice = codes.find((c, i) => codes.indexOf(c) !== i)
+  if (twice) throw Object.assign(new Error(`Duplicate entry '${twice}' for key 'uk_bank_slip_registration_request'`), { code: 'ER_DUP_ENTRY', errno: 1062 })
+}
 /** Instante do banco de dados: UTC, 'AAAA-MM-DD HH:MM:SS'. */
 const stamp = (ms = Date.now()) => new Date(ms).toISOString().slice(0, 19).replace('T', ' ')
 
@@ -61,6 +67,7 @@ export class BankSlipBatchDb {
   /** Todo SQL executado, na ordem (`conn` = a posição da conexão em `connections`; sem ele, pelo pool). */
   log: { sql: string; params: any[]; conn?: number }[] = []
   connections: FakeConnection[] = []
+  private returnedOpen: string[] = []
   commits = 0
   private connects = 0
 
@@ -86,6 +93,7 @@ export class BankSlipBatchDb {
     this.channels = new Map([[3, { environment: 'P', clientId: 'app-1', active: 'S' }]])
     this.log = []
     this.connections = []
+    this.returnedOpen = []
     this.commits = 0
     this.connects = 0
     this.onConnect = () => {}
@@ -142,19 +150,26 @@ export class BankSlipBatchDb {
       .map(t => t.tb_bank_slip_id).filter(id => !['L', 'C'].includes(this.lastEvent(this.data, id)?.kind))
   }
 
+  /** Conexões que o código não devolveu direito ao pool; todo teste termina com isto vazio. */
+  badReturns(): string[] {
+    const count = (c: FakeConnection) => c.release.mock.calls.length + c.destroy.mock.calls.length
+    return [...this.returnedOpen, ...this.connections.flatMap((c, i) => (count(c) === 1 ? [] : [`conexão ${i}: devolvida ${count(c)} vezes`]))]
+  }
+
   private connection(): FakeConnection {
     this.onConnect(++this.connects)
     const position = this.connections.length
+    let open = false
     let writes: Write[] = []
     const savepoints = new Map<string, number>()
     let dead = false
-    const view = (): Tables => { const t = structuredClone(this.data); for (const w of writes) w(t); return t }
+    const view = (): Tables => { if (!writes.length) return this.data; const t = structuredClone(this.data); for (const w of writes) w(t); return t }
     const alive = async <T>(run: () => T | Promise<T>): Promise<T> => {
       if (dead) throw Object.assign(new Error("Can't add new command when connection is in closed state"), { fatal: true })
       try { return await run() } catch (err) { if ((err as any)?.fatal) dead = true; throw err }
     }
     const conn: FakeConnection = {
-      beginTransaction: jest.fn(() => alive(() => { writes = [] })),
+      beginTransaction: jest.fn(() => alive(() => { writes = []; open = true })),
       query: jest.fn((sql: string, params: any[] = []) => alive(() => {
         const point = /^(ROLLBACK TO )?SAVEPOINT (\w+)$/.exec(String(sql))
         if (point?.[1]) { writes = writes.slice(0, savepoints.get(point[2])); return [{}] }
@@ -165,11 +180,13 @@ export class BankSlipBatchDb {
         this.onCommit('before', position)
         for (const w of writes) w(this.data)
         writes = []
+        open = false
         this.commits++
         this.onCommit('after', position)
       })),
-      rollback: jest.fn(() => alive(() => { writes = [] })),
-      release: jest.fn(), destroy: jest.fn(),
+      rollback: jest.fn(() => alive(() => { writes = []; open = false })),
+      release: jest.fn(() => { if (open) this.returnedOpen.push(`conexão ${position}: devolvida com a transação aberta`) }),
+      destroy: jest.fn(),
     }
     this.connections.push(conn)
     return conn
@@ -189,7 +206,14 @@ export class BankSlipBatchDb {
     if (conn === undefined && /FOR UPDATE/.test(sql)) throw new Error('Trava pedida pelo pool, fora de transação')
     this.onQuery(sql, params, conn)
     if (/^\s*INSERT/.test(sql)) { write!(this.insert(sql, params)); return [{ affectedRows: 1 }] }
-    if (/^\s*UPDATE/.test(sql)) { write!(this.update(sql, params)); return [{ affectedRows: 1 }] }
+    if (/^\s*UPDATE/.test(sql)) {
+      const w = this.update(sql, params)
+      const after = structuredClone(view())
+      w(after)
+      assertUniqueRequestCode(after)
+      write!(w)
+      return [{ affectedRows: 1 }]
+    }
     return [this.select(sql, params, view())]
   }
 
@@ -286,7 +310,7 @@ export class BankSlipBatchDb {
       return c ? [{ bankAccountId: params[0], institutionId: params[1], ...c, inboundToken: 'token-de-entrada', bankNumber: '077', accountNumber: '123', accountNumberDv: '4' }] : []
     }
     if (from('tb_bank_slip_registration r')) {
-      return t.tb_bank_slip_registration.filter(r => r.tb_bank_slip_id === params[1]).sort((a, b) => b.attempt - a.attempt).slice(0, 1).map(r => {
+      const all = t.tb_bank_slip_registration.map(r => {
         const last = this.kindsOf(t, r.tb_bank_slip_id, r.attempt).pop()
         return {
           institutionId: r.tb_institution_id, slipId: r.tb_bank_slip_id, attempt: r.attempt, environment: r.environment,
@@ -294,6 +318,12 @@ export class BankSlipBatchDb {
           lastBankStatus: last?.bank_status ?? null, lastDtBankStatus: last?.dt_bank_status ?? null,
         }
       })
+      // as duas listas da consulta em bloco: os envios interrompidos, e os vivos a consultar (destes, aqui, nenhum está na vez)
+      if (/r\.request_code IS NULL AND le\.event IS NULL/.test(sql)) {
+        return all.filter(r => r.requestCode == null && r.lastEvent == null && r.createdAt < stamp(Date.now() - Number(params[1]) * 60_000))
+      }
+      if (/r\.request_code IS NOT NULL/.test(sql)) return []
+      return all.filter(r => r.slipId === params[1]).sort((x, y) => y.attempt - x.attempt).slice(0, 1)
     }
     const voices = () => t.tb_bank_slip_registration_event.filter(e => e.tb_bank_slip_id === params[1])
     if (/SELECT COUNT\(\*\) AS n FROM/.test(sql) && from('tb_bank_slip_registration_event')) {
@@ -310,7 +340,12 @@ export class BankSlipBatchDb {
     }
     if (/FROM setes_central\.tb_state/.test(sql)) return [{ abbreviation: 'PR' }]
     if (/ AS entityId/.test(sql)) return t.tb_bank_slip_title.filter(l => l.tb_bank_slip_id === params[1]).map(l => ({ entityId: l.customerId }))
-    if (/SELECT event, kind, settled_code/.test(sql)) return [this.lastEvent(t, Number(params[1]))].filter(Boolean) as Row[]
+    if (/SELECT event, kind, settled_code/.test(sql)) {
+      const last = this.lastEvent(t, Number(params[1]))
+      return last ? [{ event: last.event, kind: last.kind, settledCode: last.settled_code ?? null }] : []
+    }
+    // as baixas de uma liquidação: aqui não há nenhuma, quem as desfaz tem os testes dela
+    if (/FROM `\w+`\.tb_financial_payment\s+WHERE[\s\S]*settled_code = \?/.test(sql)) return []
     if (from('tb_bank_slip bs') || from('tb_bank_slip WHERE')) {
       return t.tb_bank_slip.filter(wanted()).map(b => ({ id: b.id, bankAccountId: b.tb_bank_account_id, ourNumber: b.our_number, value: b.value, dtExpiration: b.dt_expiration }))
     }

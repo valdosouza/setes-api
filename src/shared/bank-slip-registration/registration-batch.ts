@@ -3,7 +3,7 @@ import logger from '@shared/logger/logger'
 import { HttpError } from '@shared/errors/http-error'
 import { contentionToHttpError } from '@shared/db/contention'
 import { runWithOperationClock } from '@shared/time-zone'
-import { BankHttpError, ChannelEnvironment } from '@shared/bank-channel'
+import { BankHttpError, ChannelEnvironment, OpenedChannel, bankRateLimited } from '@shared/bank-channel'
 import { registerBankSlip, isRuleRefusal, isAmbiguousBankOutcome } from './bank-slip-registration'
 import { RegistrationRow, isLive, latestRegistration } from './registration.repository'
 import {
@@ -27,6 +27,9 @@ export interface BatchRegisterReport {
 /** Chamadas ao banco que UM boleto pode pedir: a pergunta pelo `seuNumero`, quando a última tentativa a exige, e o registro. */
 const CALLS_PER_SLIP = 2
 
+/** A pergunta sobre uma tentativa feita no outro ambiente gasta o limite de lá. */
+const CALLS_ON_PREVIOUS_ENVIRONMENT = 1
+
 /** Não é falha do boleto: o banco não atenderia agora. Nada foi reservado nem enviado. */
 class NoCallSlotError extends Error {
   constructor(public readonly retryAfterSeconds: number) { super('Sem vaga de chamada ao banco') }
@@ -39,8 +42,9 @@ interface Attempted { entry: BatchRegisterEntry; stop?: { by: RegisterStop; retr
  * Lote de REGISTRO no banco (COB.E7.P1.T3, PM-62): registra os boletos um a um, pelo `registerBankSlip` de sempre. Nenhuma
  * regra de registro mora aqui: só quando parar e como dizer o que houve com cada um (§6 e §7 da ficha).
  *
- * O boleto que PODE ter ficado no banco nunca sai recusado nem "tente de novo", e nada é repetido sozinho: duas cobranças
- * vivas do mesmo boleto é o pior desfecho daqui.
+ * Nada é repetido sozinho: duas cobranças vivas do mesmo boleto é o pior desfecho daqui. O boleto que PODE ter ficado no
+ * banco sai `unconfirmed`, com duas exceções em que a dúvida não é de registro: o que foi encerrado aqui durante o envio sai
+ * recusado, com o texto dizendo se a cobrança continua lá, e o que já tem cancelamento pedido ao banco sai `retry`.
  */
 export async function registerBankSlips(
   schemaName: string, institutionId: number, userId: number, slipIds: number[]
@@ -71,15 +75,25 @@ export async function registerBankSlips(
 /** UM boleto do lote. Nunca lança: o desfecho vira linha, e a falha que vale para todos vira motivo de parada. */
 async function registerOneInBatch(slipId: number, scope: Scope): Promise<Attempted> {
   let talkedTo: 'current' | 'previous' | null = null
-  let release = () => {}
+  const releases: (() => void)[] = []
+  /** Guarda vagas até o boleto terminar; sem elas, devolve em quantos segundos abrem. */
+  const reserve = (opened: OpenedChannel, calls: number): number | null => {
+    const slots = opened.adapter.reserveCalls?.(opened.ctx, calls)
+    if (slots && !slots.ok) return slots.retryAfterSeconds
+    if (slots) releases.push(slots.release)
+    return null
+  }
   try {
     const { attempt, requestCode, environment } = await registerBankSlip(scope.schemaName, scope.institutionId, scope.userId, slipId, {
       onChannelOpen: opened => {
-        const slots = opened.adapter.reserveCalls?.(opened.ctx, CALLS_PER_SLIP)
-        if (slots && !slots.ok) throw new NoCallSlotError(slots.retryAfterSeconds)
-        if (slots) release = slots.release
+        const wait = reserve(opened, CALLS_PER_SLIP)
+        if (wait !== null) throw new NoCallSlotError(wait)
       },
-      onBankCall: via => { talkedTo = via },
+      onBankCall: (via, opened) => {
+        // o limite cheio do outro ambiente é deste boleto só: a recusa que o banco daria, sem gastar a chamada
+        if (via === 'previous' && reserve(opened, CALLS_ON_PREVIOUS_ENVIRONMENT) !== null) throw bankRateLimited()
+        talkedTo = via
+      },
     })
     return { entry: { slipId, outcome: 'registered', attempt, requestCode, environment } }
   } catch (err) {
@@ -91,7 +105,7 @@ async function registerOneInBatch(slipId: number, scope: Scope): Promise<Attempt
     }
     return { entry: await entryFor(slipId, err, talkedTo !== null, scope), stop: stopFor(err, talkedTo) }
   } finally {
-    release()
+    for (const release of releases) release()
   }
 }
 
@@ -117,9 +131,19 @@ async function entryFor(slipId: number, err: unknown, talkedToBank: boolean, sco
     return code === 'BANK_SLIP_REGISTRATION_IN_PROGRESS' ? unconfirmed(slipId, err) : refused(slipId, err as HttpError)
   }
   // 3. falou com o banco, ou falha técnica: quem diz o que ficou é a última tentativa gravada
-  if (!(err instanceof HttpError) && !contentionToHttpError(err)) {
-    logger.error('Falha técnica no lote de registro de boletos', { institutionId: scope.institutionId, slipId, talkedToBank, err })
+  const technical = !(err instanceof HttpError) && !contentionToHttpError(err)
+  if (technical) logger.error('Falha técnica no lote de registro de boletos', { institutionId: scope.institutionId, slipId, talkedToBank, err })
+  const entry = await entryFromLastAttempt(slipId, err, scope)
+  if (!technical && (entry.outcome === 'registered' || entry.outcome === 'unconfirmed')) {
+    logger.warn('Lote de registro: a linha deste boleto não traz a causa do erro', {
+      institutionId: scope.institutionId, slipId, outcome: entry.outcome, code, err: (err as Error).message,
+    })
   }
+  return entry
+}
+
+/** A regra 3 da §7: o que está gravado da última tentativa vale mais do que o erro que voltou. */
+async function entryFromLastAttempt(slipId: number, err: unknown, scope: Scope): Promise<BatchRegisterEntry> {
   let latest: RegistrationRow | null
   try {
     latest = await latestRegistration(pool, scope.schemaName, scope.institutionId, slipId)

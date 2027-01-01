@@ -167,6 +167,7 @@ describe('HIGH-3 — tentativa interrompida reconcilia ANTES de virar F', () => 
   it('banco não tem cobrança com o seuNumero → F (source Q) e a nova tentativa segue', async () => {
     ;(repo.latestRegistration as jest.Mock)
       .mockResolvedValueOnce(regInFlightStale())                         // pré-checagem (pool)
+      .mockResolvedValueOnce(regInFlightStale())                         // de novo, sob a trava: ninguém a resolveu no meio (COB.E7.P1)
       .mockResolvedValueOnce(regInFlightStale({ lastKind: 'F', lastEvent: 1 })) // dentro da reserva, já reconciliada
     adapter.findByReference.mockResolvedValue([])
     adapter.register.mockResolvedValue({ requestCode: 'uuid-2' })
@@ -183,6 +184,7 @@ describe('HIGH-3 — tentativa interrompida reconcilia ANTES de virar F', () => 
   it('banco TEM a cobrança → apresentação retroativa (código + S) e 409 já registrado; nenhum novo envio', async () => {
     ;(repo.latestRegistration as jest.Mock)
       .mockResolvedValueOnce(regInFlightStale())
+      .mockResolvedValueOnce(regInFlightStale())                                   // sob a trava
       .mockResolvedValueOnce(regLive({ requestCode: 'found-1', lastKind: 'S' }))   // reconciliada, viva
       .mockResolvedValue(regLive({ requestCode: 'found-1', lastKind: 'S' }))
     adapter.findByReference.mockResolvedValue([status({ requestCode: 'found-1', status: 'A_RECEBER', paidValue: null })])
@@ -216,7 +218,9 @@ describe('MED-1 — reconciliação ignora códigos já conhecidos do boleto', (
   it('cobrança da tentativa 1 (FALHA_EMISSAO, código conhecido) não é adotada pela tentativa 2; a nova é', async () => {
     ;(repo.listInFlightRegistrations as jest.Mock).mockResolvedValue([regInFlightStale({ attempt: 2 })])
     ;(repo.listSlipRequestCodes as jest.Mock).mockResolvedValue(['old-1'])
-    ;(repo.latestRegistration as jest.Mock).mockResolvedValue(regLive({ attempt: 2, requestCode: 'new-2', lastKind: 'S' }))
+    ;(repo.latestRegistration as jest.Mock)
+      .mockResolvedValueOnce(regInFlightStale({ attempt: 2 }))                     // sob a trava
+      .mockResolvedValue(regLive({ attempt: 2, requestCode: 'new-2', lastKind: 'S' }))
     adapter.findByReference.mockResolvedValue([
       status({ requestCode: 'old-1', status: 'FALHA_EMISSAO', statusAt: '2026-09-19T09:00:00' }),
       status({ requestCode: 'new-2', status: 'A_RECEBER', statusAt: '2026-09-19T11:00:00', paidValue: null }),
@@ -229,6 +233,7 @@ describe('MED-1 — reconciliação ignora códigos já conhecidos do boleto', (
   it('só códigos já conhecidos → F (não adota o código velho, que daria ER_DUP_ENTRY)', async () => {
     ;(repo.listInFlightRegistrations as jest.Mock).mockResolvedValue([regInFlightStale({ attempt: 2 })])
     ;(repo.listSlipRequestCodes as jest.Mock).mockResolvedValue(['old-1'])
+    ;(repo.latestRegistration as jest.Mock).mockResolvedValue(regInFlightStale({ attempt: 2 }))
     adapter.findByReference.mockResolvedValue([status({ requestCode: 'old-1', status: 'FALHA_EMISSAO' })])
     const report = await refreshOpenRegistrations(S.schema, S.inst, S.user)
     expect(report.reconciled).toBe(0)

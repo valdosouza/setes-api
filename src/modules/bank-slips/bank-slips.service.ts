@@ -54,7 +54,7 @@ export function parseUnregisteredOnly(raw: unknown): boolean { return parseFlag(
 export function parseOptionalDate(raw: unknown, name: string): string | null {
   if (raw === undefined || raw === '') return null
   if (typeof raw === 'string' && isValidIsoDate(raw)) return raw
-  throw new HttpError(400, `${name} inválido`, [{ field: name, message: 'Data inválida (use AAAA-MM-DD)' }], 'INVALID_DATE')
+  throw new HttpError(400, `${name} inválido`, [{ field: name, message: 'Data inválida (use AAAA-MM-DD)' }], 'VALIDATION_FAILED')
 }
 
 export { BANK_SLIP_SEARCH_CRITERIA, BANK_SLIP_LIST_SORTING }

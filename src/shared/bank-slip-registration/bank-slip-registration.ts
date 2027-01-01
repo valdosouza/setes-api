@@ -202,9 +202,9 @@ export interface RegisterWatch {
   onChannelOpen?: (opened: OpenedChannel) => void
   /**
    * ANTES de cada chamada ao banco (depois da resposta seria tarde: a chamada que falha pareceria não ter acontecido), e por
-   * qual canal: o de hoje da conta, ou o ambiente de uma tentativa antiga.
+   * qual canal: o de hoje da conta, ou o ambiente de uma tentativa antiga. Lançar aqui impede a chamada.
    */
-  onBankCall?: (via: 'current' | 'previous') => void
+  onBankCall?: (via: 'current' | 'previous', opened: OpenedChannel) => void
 }
 
 async function assertNoPendingEffect(q: PoolConnection | typeof pool, schemaName: string, institutionId: number, slipId: number): Promise<void> {
@@ -256,7 +256,7 @@ export async function registerBankSlip(
     // pergunta vai ao ambiente dela, senão "não achou" seria mentira
     const sameEnv = opened.channel.environment === latest0.environment
     const asked = sameEnv ? opened : await openForRegistration(schemaName, institutionId, header.bankAccountId, latest0)
-    watch.onBankCall?.(sameEnv ? 'current' : 'previous')
+    watch.onBankCall?.(sameEnv ? 'current' : 'previous', asked)
     await reconcileInFlightRegistration(schemaName, institutionId, userId, latest0, header, asked)
   }
 
@@ -288,7 +288,7 @@ export async function registerBankSlip(
 
   // 2. o BANCO — fora de qualquer transação
   let requestCode: string
-  watch.onBankCall?.('current')
+  watch.onBankCall?.('current', opened)
   try {
     const messages = header.instruction ? header.instruction.split(/\r?\n/).filter(Boolean) : []
     const r = await opened.adapter.register(opened.ctx, {
@@ -343,7 +343,9 @@ export async function registerBankSlip(
         })
       })
     } catch (err) {
-      logger.error('Apresentação aceita para boleto que não está mais aberto — cancelamento no banco falhou', { institutionId, slipId, attempt, requestCode, err: errMsg(err) })
+      logger.error(cancelledAtBank
+        ? 'Apresentação aceita para boleto que não está mais aberto — o banco cancelou a cobrança, e a anotação aqui falhou'
+        : 'Apresentação aceita para boleto que não está mais aberto — o cancelamento no banco falhou', { institutionId, slipId, attempt, requestCode, err: errMsg(err) })
     }
     throw new HttpError(409, cancelledAtBank
       ? `Boleto ${slipId} deixou de estar em aberto durante o registro — cobrança cancelada no banco`
@@ -706,6 +708,11 @@ async function runRefresh(
  * D-I13: envio interrompido → procura no banco por seuNumero; achou = apresentação
  * retroativa (código + S, e a situação atual entra como voz); não achou = F.
  * Erros PROPAGAM (quem chama decide: a rotina anota, o registro falha fechado).
+ *
+ * `reg` foi lido ANTES da pergunta, e outro pedido pode ter resolvido o mesmo boleto enquanto ela viajava (COB.E7.P1, gate
+ * adversarial). A resposta então já não serve: gravá-la dava por falha uma tentativa que o outro achou viva, ou punha na
+ * tentativa antiga o código da nova, e nos dois casos o boleto ia outra vez ao banco. Devolve false sem gravar nada, e quem
+ * chamou decide pelo que está gravado.
  */
 export async function reconcileInFlightRegistration(
   schemaName: string, institutionId: number, userId: number | null, reg: RegistrationRow,
@@ -725,9 +732,11 @@ export async function reconcileInFlightRegistration(
   const candidates = found.filter(f => !!f.requestCode && !known.has(f.requestCode))
   const match = candidates.length === 0 ? null
     : candidates.reduce((best, f) => (String(f.statusAt ?? '') >= String(best.statusAt ?? '') ? f : best))
-  await withSlipTx('reconciliação de órfão', institutionId, reg.slipId, async conn => {
+  const stillTheSame = await withSlipTx('reconciliação de órfão', institutionId, reg.slipId, async conn => {
     const s = assertSchema(schemaName)
     await lockSlip(conn, s, institutionId, reg.slipId)
+    const now = await latestRegistration(conn, schemaName, institutionId, reg.slipId, true)
+    if (now?.attempt !== reg.attempt || now.requestCode !== reg.requestCode || now.lastEvent !== reg.lastEvent) return false
     if (match) {
       await setRequestCode(conn, schemaName, institutionId, reg.slipId, reg.attempt, match.requestCode)
       await insertRegistrationEvent(conn, schemaName, institutionId, reg.slipId, reg.attempt, userId, {
@@ -739,7 +748,9 @@ export async function reconcileInFlightRegistration(
         kind: 'F', source: 'Q', message: 'Sem resposta do banco e nenhuma cobrança nova com este seuNumero — envio interrompido',
       })
     }
+    return true
   })
+  if (!stillTheSame) return false
   if (match) await refreshRegistration(schemaName, institutionId, userId, reg.slipId, 'Q', { status: match })
   return !!match
 }

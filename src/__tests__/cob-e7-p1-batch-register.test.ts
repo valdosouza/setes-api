@@ -45,6 +45,7 @@ const db = new BankSlipBatchDb()
 const bank = new FakeInterBank()
 const app = bankSlipsApp()
 const settle = settleBatchTx as jest.Mock
+afterEach(() => { expect(db.badReturns()).toEqual([]) })
 beforeEach(() => {
   jest.clearAllMocks()
   db.reset()
@@ -58,6 +59,8 @@ beforeEach(() => {
 /** O registro individual, pela rota de hoje. */
 const registerOne = (id: number) => request(app).post(`/api/bank-slips/${id}/register`).send()
 const allReturned = () => db.connections.map(c => c.release.mock.calls.length + c.destroy.mock.calls.length)
+/** Os textos que foram para o log, sem os dados. */
+const logged = (level: 'error' | 'warn') => (logger[level] as jest.Mock).mock.calls.map(c => c[0])
 /** A nossa regra recusa a baixa do que o banco diz pago (D-I10: o fato fica gravado, sem efeito). */
 const refuseSettlement = () => settle.mockRejectedValue(new HttpError(409, 'Caixa fechado', undefined, 'CASHIER_CLOSED'))
 
@@ -130,7 +133,7 @@ describe('COB.E7.P1.T9 — o boleto que o banco diz pago não volta ao banco', (
         error: 'Boleto 262 deixou de estar em aberto durante o registro, e não deu para cancelar a cobrança no banco: ela continua valendo lá. Cancele-a direto no banco',
       }])
       expect(bank.aliveOf('262')).toHaveLength(1)
-      expect(logger.error).toHaveBeenCalled()
+      expect(logged('error')).toEqual([expect.stringContaining('o cancelamento no banco falhou')])
     })
 
     it('o banco cancelou, e foi a nossa anotação que falhou: a cobrança foi cancelada, e o texto diz isso', async () => {
@@ -138,6 +141,7 @@ describe('COB.E7.P1.T9 — o boleto que o banco diz pago não volta ao banco', (
       db.onQuery = (sql, params) => { if (/INSERT INTO `setes_setes`\.tb_bank_slip_registration_event/.test(sql) && params.includes('K')) throw new Error('disco cheio') }
       const r = await registerOne(262)
       expect(r.body.error).toBe('Boleto 262 deixou de estar em aberto durante o registro — cobrança cancelada no banco')
+      expect(logged('error')).toEqual([expect.stringContaining('o banco cancelou a cobrança, e a anotação aqui falhou')])
     })
   })
 
@@ -386,6 +390,9 @@ describe('COB.E7.P1.T3 — o envio interrompido há mais de 10 minutos: o lote p
   it('o banco tem, com uma situação que não conhecemos: `registered` também', async () => {
     interrupted('NOVA_SITUACAO')
     expect((await batch([262])).results[0]).toEqual(FOUND)
+    expect(logger.warn).toHaveBeenCalledWith('Lote de registro: a linha deste boleto não traz a causa do erro', {
+      institutionId: 1, slipId: 262, outcome: 'registered', code: 'BANK_STATUS_UNKNOWN', err: expect.stringContaining('NOVA_SITUACAO'),
+    })
   })
 
   it('o banco não tem: a tentativa antiga é dada por falha, e o boleto é registrado agora', async () => {
@@ -414,6 +421,10 @@ describe('COB.E7.P1.T3 — o envio interrompido há mais de 10 minutos: o lote p
     const d = await batch([262, 263])
     expect(d.results[0]).toEqual({ slipId: 262, ...UNCONFIRMED })
     expect([d.results[1].outcome, d.stoppedBy]).toEqual(['registered', null])
+    // a linha manda esperar e repetir; se o banco recusar sempre, é no log que se vê por quê
+    expect((logger.warn as jest.Mock).mock.calls).toEqual([['Lote de registro: a linha deste boleto não traz a causa do erro', {
+      institutionId: 1, slipId: 262, outcome: 'unconfirmed', code: 'BANK_REJECTED', err: 'Banco recusou (400): período inválido',
+    }]])
   })
 
   it('a última tentativa foi recusada no OUTRO ambiente, e o banco recusa o certificado dele: `refused`, e o lote segue', async () => {
@@ -431,6 +442,49 @@ describe('COB.E7.P1.T3 — o envio interrompido há mais de 10 minutos: o lote p
     expect(outcomes(d)).toEqual([[262, 'retry', 'BANK_UNAVAILABLE'], [263, 'retry', 'BATCH_STOPPED']])
     expect(d.stoppedBy).toBe('bank-unavailable')
   })
+})
+
+describe('COB.E7.P1.T3 — dois pedidos ao mesmo tempo sobre o boleto interrompido: uma cobrança só (gate adversarial)', () => {
+  /** Um sinal que o teste dá quando quer. */
+  const signal = () => { let give = () => {}; const given = new Promise<void>(r => { give = r }); return { give, given } }
+  /** Os outros pedidos que perguntam ao banco pelo mesmo boleto. */
+  const OTHERS: [string, () => Promise<unknown>][] = [
+    ['outro lote', () => batch([262])],
+    ['o registro individual', () => registerOne(262)],
+    ['a consulta em bloco da tela', () => request(app).post('/api/bank-slips/refresh').send()],
+  ]
+
+  it.each(OTHERS)('o banco TEM a cobrança, e %s pergunta junto: quem responde por último não a dá por falha', async (_name, other) => {
+    db.slip({ id: 262 }).registration({ slipId: 262 })
+    bank.charges.push({ requestCode: 'uuid-antigo', reference: '262', situacao: 'A_RECEBER', amount: 100, environment: 'P' })
+    const asked = signal(), done = signal()
+    bank.onCall = async c => { if (c.kind === 'find' && bank.of('find').length === 1) { asked.give(); await done.given } }
+    const late = Promise.resolve(other())
+    await asked.given
+    const first = await batch([262])                                       // pergunta, acha e grava, enquanto o outro espera
+    done.give()
+    await late
+    expect(first.results[0]).toMatchObject({ outcome: 'registered', requestCode: 'uuid-antigo', attempt: 1 })
+    expect(bank.aliveOf('262').map(c => c.requestCode)).toEqual(['uuid-antigo'])
+    expect(db.attemptsOf(262)).toEqual([[1, 'SG']])
+  })
+
+  it.each(OTHERS.flatMap(([name, other]) => [[name, [] as string[], other] as const, [name, ['F'], other] as const])
+    .filter(([name, kinds]) => !(kinds.length && name.startsWith('a consulta'))))(
+    'o banco NÃO tinha, e a pergunta de quem veio junto (%s, tentativa %j) já vê a cobrança nova: ela é da tentativa nova', async (_name, kinds, other) => {
+      db.slip({ id: 262 }).registration({ slipId: 262, kinds: [...kinds] })
+      const asked = signal(), sent = signal(), done = signal()
+      bank.onCall = async c => { if (c.kind === 'find' && bank.of('find').length === 1) { asked.give(); await sent.given } }
+      bank.onRegistered = async () => { sent.give(); await done.given }     // o banco registrou, e o código ainda não está gravado
+      const late = Promise.resolve(other()).then(r => { done.give(); return r })
+      await asked.given
+      const first = await batch([262])
+      await late
+      expect(first.results[0]).toEqual({ slipId: 262, outcome: 'registered', attempt: 2, requestCode: 'uuid-1', environment: 'P' })
+      expect(db.attemptsOf(262)).toEqual([[1, 'F'], [2, 'S']])
+      expect((await batch([262])).results[0].code).toBe('BANK_SLIP_ALREADY_REGISTERED')
+      expect(bank.aliveOf('262')).toHaveLength(1)
+    })
 })
 
 /** Só a DATA é dublada: o transporte HTTP do teste continua com os temporizadores de verdade. */
@@ -461,17 +515,19 @@ describe('COB.E7.P1.T4 — o lote para antes do limite de chamadas do banco, e d
   }
   const sixty = Array.from({ length: 60 }, (_, i) => 301 + i)
 
-  it.each([['de teste', 'S' as const, 10], ['de produção', 'P' as const, 120]])(
-    '60 boletos no ambiente %s: todos registrados, e o banco nunca recusa por limite', async (_name, environment, limit) => {
-      slips(...sixty)
+  it.each([['de teste', 'S' as const, 10, 60], ['de produção', 'P' as const, 120, 130]])(
+    'ambiente %s: todos os boletos registrados, e o banco nunca recusa por limite', async (_name, environment, limit, howMany) => {
+      const all = Array.from({ length: howMany }, (_, i) => 301 + i)
+      slips(...all)
       db.channels.set(3, { environment, clientId: 'app-1', active: 'S' })
       bank.limit = limit
       // cada resposta do banco leva um tempo: a chamada só sai da conta 60 segundos depois de terminar
       bank.onCall = () => { advance(150) }
-      const { waits, done } = await screen(sixty)
-      expect(done.map(r => [r.slipId, r.outcome])).toEqual(sixty.map(id => [id, 'registered']))
-      expect(sixty.every(id => bank.aliveOf(String(id)).length === 1)).toBe(true)
-      expect(waits.length).toBe(environment === 'S' ? 6 : 0)
+      const { waits, done } = await screen(all)
+      expect(done.map(r => [r.slipId, r.outcome])).toEqual(all.map(id => [id, 'registered']))
+      expect(all.every(id => bank.aliveOf(String(id)).length === 1)).toBe(true)
+      // 9 por minuto no teste (a última vaga fica para a pergunta); na produção, uma espera depois do 119º
+      expect(waits.length).toBe(environment === 'S' ? 6 : 1)
       expect(waits.every(w => w >= 1 && w <= 61)).toBe(true)
     })
 
@@ -491,6 +547,17 @@ describe('COB.E7.P1.T4 — o lote para antes do limite de chamadas do banco, e d
     expect((await batch([310])).results[0].outcome).toBe('registered')
   })
 
+  it('com o limite já cheio, a espera é pela 2ª chamada mais antiga: antes dela só abre uma vaga', async () => {
+    slips(...sixty.slice(0, 11))
+    db.channels.set(3, { environment: 'S', clientId: 'app-1', active: 'S' })
+    bank.onCall = c => { if (c.kind === 'register') advance(1000) }
+    for (const id of sixty.slice(0, 10)) await registerOne(id)                                          // uma por segundo
+    // a mais antiga terminou há 9 s e a seguinte há 8 s: as duas vagas só existem daqui a 52 s
+    expect((await batch([311])).retryAfterSeconds).toBe(52)
+    advance(52_000)
+    expect((await batch([311])).registered).toBe(1)
+  })
+
   it('o que as outras telas chamaram também conta, a repetição depois do 401 inclusive; o token não conta', async () => {
     slips(...sixty.slice(0, 10))
     db.channels.set(3, { environment: 'S', clientId: 'app-1', active: 'S' })
@@ -507,6 +574,20 @@ describe('COB.E7.P1.T4 — o lote para antes do limite de chamadas do banco, e d
     db.channels.set(3, { environment: 'S', clientId: 'app-1', active: 'S' }).set(4, { environment: 'S', clientId: 'app-2', active: 'S' })
     expect((await batch(sixty.slice(0, 9))).registered).toBe(9)
     expect((await batch([400])).registered).toBe(1)
+  })
+
+  it('a pergunta sobre a tentativa feita no OUTRO ambiente também pede vaga, lá: sem ela, o boleto sai `retry` sem chamar o banco', async () => {
+    const ids = sixty.slice(0, 12)
+    ids.forEach(id => db.slip({ id }).registration({ slipId: id, environment: 'S', kinds: ['F'] }))
+    bank.limit = 10                                                                   // o do ambiente de teste; a conta já está em produção
+    const a = await batch(ids.slice(0, 10))
+    const b = await batch(ids.slice(10))
+    expect([a.registered, a.stoppedBy]).toEqual([10, null])
+    expect(b.results.map((r: any) => [r.outcome, r.code])).toEqual([['retry', 'BANK_RATE_LIMITED'], ['retry', 'BANK_RATE_LIMITED']])
+    expect(b.stoppedBy).toBeNull()                                                    // não diz nada sobre o canal de hoje
+    expect(bank.calls.filter(c => c.environment === 'S' && c.kind !== 'token')).toHaveLength(10)
+    advance(61_000)
+    expect((await batch(ids.slice(10))).registered).toBe(2)
   })
 
   it('o boleto recusado devolve as vagas: dez recusas não gastam o minuto', async () => {
