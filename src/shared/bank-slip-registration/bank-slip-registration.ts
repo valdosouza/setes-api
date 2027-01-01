@@ -173,16 +173,19 @@ async function withSlipTx<T>(
 ): Promise<T> {
   return withDeadlockRetry(label, { institutionId, slipId }, 3, async () => {
     const conn = await pool.getConnection()
+    let broken = false
     try {
       await conn.beginTransaction()
       const out = await fn(conn)
       await conn.commit()
       return out
     } catch (err) {
-      await conn.rollback()
+      // o rollback que falha (conexão morta) não esconde o erro original, e a conexão quebrada não volta ao pool (COB.E7.P1)
+      try { await conn.rollback() } catch { broken = true }
       throw err
     } finally {
-      conn.release()
+      if (broken) conn.destroy()
+      else conn.release()
     }
   })
 }
@@ -193,6 +196,14 @@ async function withSlipTx<T>(
 
 export interface RegisterResult { slipId: number; attempt: number; requestCode: string; environment: ChannelEnvironment }
 
+async function assertNoPendingEffect(q: PoolConnection | typeof pool, schemaName: string, institutionId: number, slipId: number): Promise<void> {
+  const pending = await countPendingEffects(q, schemaName, institutionId, slipId)
+  if (pending > 0) {
+    throw new HttpError(409, `Boleto ${slipId} tem ${pending} voz(es) do banco com efeito pendente — reaplique ou resolva a pendência antes de nova apresentação`,
+      undefined, 'BANK_SLIP_EFFECT_PENDING')
+  }
+}
+
 export async function registerBankSlip(
   schemaName: string, institutionId: number, userId: number, slipId: number
 ): Promise<RegisterResult> {
@@ -202,11 +213,7 @@ export async function registerBankSlip(
   // FINAL — sem esta guarda, "Registrar" de novo criava uma 2ª cobrança viva no
   // banco para dinheiro JÁ recebido. A pendência se resolve pelo ato manual
   // (D-I25), nunca por nova apresentação.
-  const pending = await countPendingEffects(pool, schemaName, institutionId, slipId)
-  if (pending > 0) {
-    throw new HttpError(409, `Boleto ${slipId} tem ${pending} voz(es) do banco com efeito pendente — reaplique ou resolva a pendência antes de nova apresentação`,
-      undefined, 'BANK_SLIP_EFFECT_PENDING')
-  }
+  await assertNoPendingEffect(pool, schemaName, institutionId, slipId)
   // Smoke do sandbox (2026-09-21): o banco recusa `dataVencimento` anterior a hoje (400) —
   // o vencimento é NOSSO e imutável no boleto, então falha aqui, com o campo, antes do
   // pagador, do canal e da reserva (evita uma tentativa F só para ouvir o óbvio).
@@ -246,6 +253,10 @@ export async function registerBankSlip(
     if (stateFromLastEvent(slip.lastKind) !== 'open') {
       throw new HttpError(409, `Boleto ${slipId} não está em aberto`, undefined, 'BANK_SLIP_NOT_OPEN')
     }
+    // COB.E7.P1.T9: a pendência de novo, agora com o boleto travado. A pergunta do 0b pode ter acabado de descobrir que o banco
+    // JÁ RECEBEU, com a baixa recusada aqui: a tentativa conta como encerrada, e sem esta conferência o boleto ia de novo ao
+    // banco — uma 2ª cobrança para dinheiro já recebido
+    await assertNoPendingEffect(conn, schemaName, institutionId, slipId)
     const latest = await latestRegistration(conn, schemaName, institutionId, slipId, true)
     if (latest && isLive(latest)) {
       if (latest.lastKind === null) {
@@ -305,8 +316,10 @@ export async function registerBankSlip(
     // e o aceite — não pode sobrar cobrança VIVA no banco para um boleto que não está
     // aberto aqui. Pede o cancelamento ao banco e registra K; se o banco falhar, a
     // apresentação segue viva e visível (a voz seguinte cai em "efeito recusado").
+    let cancelledAtBank = false
     try {
       await opened.adapter.cancel(opened.ctx, requestCode, 'Boleto encerrado durante o registro')
+      cancelledAtBank = true
       await withSlipTx('cancelamento da apresentação órfã', institutionId, slipId, async conn => {
         const s = assertSchema(schemaName)
         await lockSlip(conn, s, institutionId, slipId)
@@ -317,7 +330,10 @@ export async function registerBankSlip(
     } catch (err) {
       logger.error('Apresentação aceita para boleto que não está mais aberto — cancelamento no banco falhou', { institutionId, slipId, attempt, requestCode, err: errMsg(err) })
     }
-    throw new HttpError(409, `Boleto ${slipId} deixou de estar em aberto durante o registro — cobrança cancelada no banco`, undefined, 'BANK_SLIP_NOT_OPEN')
+    throw new HttpError(409, cancelledAtBank
+      ? `Boleto ${slipId} deixou de estar em aberto durante o registro — cobrança cancelada no banco`
+      : `Boleto ${slipId} deixou de estar em aberto durante o registro, e não deu para cancelar a cobrança no banco: ela continua valendo lá. Cancele-a direto no banco`,
+    undefined, 'BANK_SLIP_NOT_OPEN')
   }
   logger.info('Boleto apresentado ao banco', { institutionId, slipId, attempt, requestCode })
   return { slipId, attempt, requestCode, environment: opened.channel.environment }
