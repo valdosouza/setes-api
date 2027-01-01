@@ -151,6 +151,7 @@ describe('registerBankSlip — apresentar ao banco', () => {
     const old = new Date(Date.now() - 30 * 60_000)
     ;(repo.latestRegistration as jest.Mock)
       .mockResolvedValueOnce(regLive({ lastKind: null, lastEvent: null, requestCode: null, createdAt: fmt(old) }))
+      .mockResolvedValueOnce(regLive({ lastKind: null, lastEvent: null, requestCode: null, createdAt: fmt(old) }))   // de novo, sob a trava (COB.E7.P1)
       .mockResolvedValue(regLive({ lastKind: 'F', lastEvent: 1, requestCode: null, createdAt: fmt(old) }))
     ;(repo.insertRegistration as jest.Mock).mockResolvedValue(2)
     adapter.findByReference.mockResolvedValue([])
