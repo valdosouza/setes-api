@@ -133,6 +133,48 @@ router.post('/', controller.issue)
 
 /**
  * @swagger
+ * /api/bank-slips/batch-issue:
+ *   post:
+ *     summary: Emite em LOTE um boleto por título escolhido (COB.E7.P1)
+ *     tags: [BankSlips]
+ *     description: |
+ *       Cada título vira um boleto, com o vencimento e o saldo DELE, pela mesma emissão individual. Um título com problema não
+ *       para os outros. Os itens voltam na ordem recebida, um por título (o repetido conta uma vez). `outcome`: `issued`
+ *       (boleto emitido), `refused` (não pode: `code` e `error` dizem por quê), `retry` (nada foi feito: repita) ou
+ *       `unconfirmed` (a gravação ficou sem resposta: repita, e se o boleto existir volta TITLE_HAS_OPEN_SLIP com o número).
+ *       Depois de 20 segundos nenhum título novo começa: `stoppedBy` vem `time`, e os que faltam, `retry` com BATCH_STOPPED.
+ *     security:
+ *       - BearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             additionalProperties: false
+ *             required: [agreementId, titles]
+ *             properties:
+ *               agreementId: { type: integer, example: 3 }
+ *               titles:
+ *                 type: array
+ *                 minItems: 1
+ *                 maxItems: 50
+ *                 items:
+ *                   type: object
+ *                   additionalProperties: false
+ *                   required: [orderId, parcel]
+ *                   properties: { orderId: { type: integer }, parcel: { type: integer } }
+ *               paymentTypeId: { type: integer, description: 'Só quando há mais de uma forma de boleto habilitada (D15)' }
+ *     responses:
+ *       200: { description: 'Envelope { ok, data: { requested, issued, refused, retry, unconfirmed, stoppedBy, retryAfterSeconds, results } } — mesmo com tudo recusado. Linha emitida: { orderId, parcel, outcome, slipId, ourNumber, documentNumber, value, dtExpiration }; as outras: { orderId, parcel, outcome, code, error, fields? }' }
+ *       400: { description: 'Corpo inválido (campo que não é do contrato, mais de 50 títulos) — nada é emitido' }
+ *       401: { description: Não autenticado }
+ *       403: { description: Sem permissão de INSERIR em boletos }
+ */
+router.post('/batch-issue', controller.batchIssue)
+
+/**
+ * @swagger
  * /api/bank-slips/agreements:
  *   get:
  *     summary: Lookup das carteiras de cobrança ATIVAS (D8)

@@ -7,6 +7,7 @@
  * Espelho no app: apps/web/lib/app/modules/bank_slips/.
  */
 
+import type { FieldError } from '@shared/errors/http-error'
 import type { BankSlipState } from '@shared/bank-slip'
 import type { BankRegistrationState } from '@shared/bank-slip-registration'
 
@@ -101,4 +102,27 @@ export interface OpenTitlesResult {
 export interface BankSlipLookupRow {
   id:   number
   name: string | null
+}
+
+/** Linha que não foi feita, igual nos dois lotes de boleto: por quê, e o que a tela faz com ela (COB.E7.P1, §6 da ficha). */
+export interface BatchUndone {
+  /** `refused` não pode · `retry` nada foi feito, repetir · `unconfirmed` pode ter sido feito. */
+  outcome: 'refused' | 'retry' | 'unconfirmed'
+  code:    string
+  error:   string
+  fields?: FieldError[]
+}
+
+/** Uma linha do lote de emissão (COB.E7.P1.T2). */
+export type BatchIssueEntry = { orderId: number; parcel: number } & (BatchUndone | {
+  outcome: 'issued'; slipId: number; ourNumber: string; documentNumber: string; value: number; dtExpiration: string
+})
+
+export interface BatchIssueReport {
+  requested: number; issued: number; refused: number; retry: number; unconfirmed: number
+  /** Por que o lote parou antes do fim; na emissão, só o tempo da chamada. */
+  stoppedBy: 'time' | null
+  /** Só o lote de registro espera o banco: na emissão é sempre `null` (os dois relatórios têm a mesma forma). */
+  retryAfterSeconds: null
+  results: BatchIssueEntry[]
 }

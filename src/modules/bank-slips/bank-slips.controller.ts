@@ -3,13 +3,14 @@ import logger from '@shared/logger/logger'
 import { handleError, parseBody, parseId } from '@shared/http/controller-utils'
 import { parseListQuery, pagedEnvelope } from '@shared/list'
 import {
-  issueBankSlipDto, settleBankSlipDto, cancelBankSlipDto, reverseBankSlipDto,
+  issueBankSlipDto, batchIssueBankSlipDto, settleBankSlipDto, cancelBankSlipDto, reverseBankSlipDto,
 } from './bank-slips.dto'
 import {
   BankSlipScope, parseState, parsePendingOnly, parseUnregisteredOnly, parseOptionalDate, fetchBankSlips, fetchBankSlipWithRegistrations, fetchAgreementsLookup,
   fetchOpenTitles, issueSlip, settleSlip, cancelSlip, reverseSlip,
   BANK_SLIP_SEARCH_CRITERIA, BANK_SLIP_LIST_SORTING, fetchBankSlipSearchCriteria, fetchAgreementSearchLookup,
 } from './bank-slips.service'
+import { issueSlipBatch } from './bank-slips.batch.service'
 
 /** Escopo SEMPRE do JWT (institution + autor das ações). */
 function scopeOf(req: Request): BankSlipScope {
@@ -91,6 +92,19 @@ export async function issue(req: Request, res: Response): Promise<void> {
     res.status(201).json({ ok: true, data: result })
   } catch (err) {
     handleError(res, err, 'bank-slips POST')
+  }
+}
+
+/** COB.E7.P1: 200 mesmo com tudo recusado (D24) — quem diz o que houve com cada título é a linha dele. */
+export async function batchIssue(req: Request, res: Response): Promise<void> {
+  const body = parseBody(batchIssueBankSlipDto, req, res)
+  if (body === null) return
+  try {
+    const { results, retryAfterSeconds, ...counters } = await issueSlipBatch(body, scopeOf(req))
+    logger.info('Lote de emissão de boletos', { institutionId: req.institution!.institutionId, ...counters })
+    res.json({ ok: true, data: { ...counters, retryAfterSeconds, results } })
+  } catch (err) {
+    handleError(res, err, 'bank-slips/batch-issue POST')
   }
 }
 

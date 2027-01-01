@@ -1,6 +1,9 @@
 import pool from '@shared/db/connection'
 import { assertSchemaName } from '@shared/field-config'
+import logger from '@shared/logger/logger'
 import { withDeadlockRetry } from '@shared/db/deadlock-retry'
+import { isDeadlock, isLockWaitTimeout } from '@shared/db/contention'
+import { BankSlipIssueUnknownError } from './bank-slips.errors'
 import { OPEN_BALANCE_SQL } from '@shared/financial-settlement'
 import { ListQuery, PagedRows, escapeLike, SearchCriterion, ListSorting, orderBySql } from '@shared/list'
 import {
@@ -314,23 +317,99 @@ export async function listOpenTitles(
 /** D-B4 (Rodada 2 do boleto, 2026-09-04): mesmo retry em deadlock do faturamento — ver `@shared/db/deadlock-retry`. */
 const BANK_SLIP_DEADLOCK_ATTEMPTS = 3
 
+/**
+ * `confirm` (COB.E7.P1): o que fazer quando TUDO foi escrito e só o COMMIT voltou com erro — em geral, a conexão que caiu
+ * antes da resposta. Sem ele, o erro sobe como sempre. O deadlock no COMMIT não é dúvida: o InnoDB desfez, e o retry refaz.
+ */
 async function inTx<T>(
-  label: string, meta: Record<string, unknown>, fn: (conn: any) => Promise<T>
+  label: string, meta: Record<string, unknown>, fn: (conn: any) => Promise<T>,
+  confirm?: (written: T, commitError: unknown) => Promise<T>
 ): Promise<T> {
   return withDeadlockRetry(label, meta, BANK_SLIP_DEADLOCK_ATTEMPTS, async () => {
     const conn = await pool.getConnection()
+    let broken = false
+    let written: { result: T } | null = null
+    let commitError: unknown
     try {
       await conn.beginTransaction()
-      const r = await fn(conn)
+      written = { result: await fn(conn) }
       await conn.commit()
-      return r
+      return written.result
     } catch (err) {
-      await conn.rollback()
-      throw err
+      // o rollback que falha (conexão morta) não esconde o erro original, e a conexão quebrada não volta ao pool
+      try { await conn.rollback() } catch { broken = true }
+      if (!confirm || !written || isDeadlock(err)) throw err
+      commitError = err
     } finally {
-      conn.release()
+      if (broken) conn.destroy()
+      else conn.release()
     }
+    // só com a conexão já devolvida: presa, ela seguraria a trava que a confirmação espera
+    return confirm(written.result, commitError)
   })
+}
+
+/** Depois de uma queda, o pool ainda pode entregar outra conexão morta: a tentativa seguinte pega outra. */
+const CONFIRM_ATTEMPTS = 3
+
+/**
+ * O boleto DESTA emissão está gravado? Lê atrás da trava da linha dele: se o servidor ainda está terminando a transação
+ * perdida, a leitura espera, em vez de dizer "não existe" cedo demais. O id sozinho não basta: se a emissão não ficou, o
+ * mesmo id pode ser do boleto que outra pessoa emitiu em seguida.
+ */
+async function isSlipRecorded(
+  r: IssueBankSlipResult, input: IssueBankSlipInput, schemaName: string, institutionId: number, userId: number
+): Promise<boolean> {
+  const conn = await pool.getConnection()
+  let broken = false
+  try {
+    await conn.beginTransaction()
+    const [mine] = await conn.query<any[]>(
+      `SELECT bs.id FROM \`${schemaName}\`.tb_bank_slip bs
+        WHERE bs.id = ? AND bs.tb_institution_id = ? AND bs.our_number = ? AND bs.document_number = ?
+          AND bs.tb_bank_charge_agreement_id = ? AND bs.tb_user_id = ? AND bs.deleted = 'N' FOR UPDATE`,
+      [r.id, institutionId, r.ourNumber, r.documentNumber, input.agreementId, userId]
+    )
+    if (mine.length === 0) return false
+    const [links] = await conn.query<any[]>(
+      `SELECT tb_order_id AS orderId, parcel FROM \`${schemaName}\`.tb_bank_slip_title
+        WHERE tb_institution_id = ? AND tb_bank_slip_id = ? AND terminal = 0 AND deleted = 'N'`,
+      [institutionId, r.id]
+    )
+    const keys = (titles: { orderId: number; parcel: number }[]) => titles.map(t => `${t.orderId}-${t.parcel}`).sort().join()
+    return keys(links as any[]) === keys(input.titles)
+  } finally {
+    try { await conn.rollback() } catch { broken = true }
+    if (broken) conn.destroy()
+    else conn.release()
+  }
+}
+
+/**
+ * COB.E7.P1 (PM-62; molde do COB.E5.P3): o COMMIT da emissão voltou com erro, e o erro do driver não diz se o boleto ficou.
+ * Tratá-lo como falha esconderia um boleto EMITIDO. Quem diz é o banco de dados, por outra conexão.
+ *
+ * Nenhum erro da confirmação sobe cru: um deadlock solto faria o `withDeadlockRetry` emitir de novo, e o título já emitido
+ * voltaria recusado com TITLE_HAS_OPEN_SLIP.
+ */
+async function confirmIssue(
+  r: IssueBankSlipResult, commitError: unknown, input: IssueBankSlipInput,
+  schemaName: string, institutionId: number, userId: number
+): Promise<IssueBankSlipResult> {
+  logger.warn('Gravação da emissão do boleto voltou com erro — conferindo no banco de dados', { institutionId, slipId: r.id, err: commitError })
+  for (let attempt = 1; ; attempt++) {
+    let recorded: boolean
+    try {
+      recorded = await isSlipRecorded(r, input, schemaName, institutionId, userId)
+    } catch (err) {
+      // a espera de trava que estoura não se repete: seria esperar o mesmo tanto outra vez
+      if (attempt >= CONFIRM_ATTEMPTS || isLockWaitTimeout(err)) throw new BankSlipIssueUnknownError(r.id, commitError, err)
+      await new Promise(done => setTimeout(done, 200 * attempt))
+      continue
+    }
+    if (recorded) return r
+    throw commitError
+  }
 }
 
 export function issue(
@@ -338,7 +417,8 @@ export function issue(
 ): Promise<IssueBankSlipResult> {
   assertSchemaName(schemaName)
   return inTx('emissão de boleto', { institutionId },
-    conn => issueBankSlip(conn, schemaName, institutionId, userId, input))
+    conn => issueBankSlip(conn, schemaName, institutionId, userId, input),
+    (written, commitError) => confirmIssue(written, commitError, input, schemaName, institutionId, userId))
 }
 
 export function settle(
