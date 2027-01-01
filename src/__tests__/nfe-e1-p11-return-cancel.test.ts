@@ -1,7 +1,7 @@
 /// <reference types="jest" />
 // NFE.E1.P11.T1 (PM-38; Q-NFE-P1-3 do setes-app; Q-P11-1): a nota de DEVOLUÇÃO faturada cancela no local, pela MESMA barreira da NF-e
-// da venda (D-NE270): autorizada, em voo, cancelamento sem resposta e sem resposta conclusiva barram; nunca transmitida, rejeitada,
-// homologação, denegada e cancelada no fisco liberam. O destino é o da venda (D3/D4/D5; Q-CA1, Q-CA5): sem registro fiscal a nota
+// da venda (D-NE270), nos dois ambientes (SETES-API#11): autorizada, em voo, cancelamento sem resposta e sem resposta conclusiva barram;
+// nunca transmitida, rejeitada, denegada e cancelada no fisco liberam. O destino é o da venda (D3/D4/D5; Q-CA1): sem registro fiscal a nota
 // some e a devolução volta a 'A' (Q-P11-1: "Volta a aberta" — e refatura, `nfe-e1-p11-return-rebill.test.ts`); com registro a nota
 // fica e a devolução vira 'C'. Os elos por item NÃO são tocados (D-A36: o evento C tira a devolução da conta do saldo devolvível).
 // A âncora soft-deletada (D-A31) cancela igual. A venda de origem continua barrada pela devolução aberta (inclusive a reaberta) ou
@@ -126,8 +126,8 @@ describe('NFE.E1.P11.T1 — cancelar a nota da devolução (barreira da NF-e, D-
     expectReopened(await cancel({ merchandiseFiscal: [unrecorded({ lastKind: 'R', lastCode: '225', lastSource: 'P' })] }))
   })
 
-  it('3. autorizada em produção: 409 com o bloco fiscal `authorized` do ramo de mercadoria', async () => {
-    expect(fiscalOf(await refused({ merchandiseFiscal: [nfe()] }))).toEqual([{ kind: 'authorized', attempt: 1, branch: 'merchandise' }])
+  it.each(['H', 'P'] as const)('3. autorizada (ambiente %s): 409 com o bloco fiscal `authorized` do ramo de mercadoria', async environment => {
+    expect(fiscalOf(await refused({ merchandiseFiscal: [nfe({ environment })] }))).toEqual([{ kind: 'authorized', attempt: 1, branch: 'merchandise' }])
   })
 
   it('4. sem resposta conclusiva (F): 409 `unanswered`', async () => {
@@ -142,12 +142,8 @@ describe('NFE.E1.P11.T1 — cancelar a nota da devolução (barreira da NF-e, D-
     }
   })
 
-  it('4c. autorizada em HOMOLOGAÇÃO: não barra e não é registro (Q-CA5) — cancela como a nunca transmitida', async () => {
-    expectReopened(await cancel({ merchandiseFiscal: [nfe({ environment: 'H' })] }))
-  })
-
-  it('4d. denegada em produção (D/110, só nota antiga — RF-NFE-82): não barra e é registro — a nota fica e a devolução vira C', async () => {
-    expectClosed(await cancel({ merchandiseFiscal: [nfe({ lastKind: 'D', lastCode: '110' })] }))
+  it.each(['H', 'P'] as const)('4d. denegada (ambiente %s; D/110, só nota antiga — RF-NFE-82): não barra e é registro — a nota fica e a devolução vira C', async environment => {
+    expectClosed(await cancel({ merchandiseFiscal: [nfe({ lastKind: 'D', lastCode: '110', environment })] }))
   })
 
   it('4e. cancelamento sem resposta (K): 409 `cancel-in-flight`', async () => {
@@ -155,10 +151,10 @@ describe('NFE.E1.P11.T1 — cancelar a nota da devolução (barreira da NF-e, D-
       .toEqual([{ kind: 'cancel-in-flight', attempt: 1, branch: 'merchandise' }])
   })
 
-  it('5. cancelada no fisco (C/135 e C/155, produção): cancela; a nota FICA com o evento C e a devolução vira C', async () => {
+  it.each(['H', 'P'] as const)('5. cancelada no fisco (ambiente %s; C/135 e C/155): cancela; a nota FICA com o evento C e a devolução vira C', async environment => {
     for (const code of ['135', '155']) {
       jest.clearAllMocks()
-      expectClosed(await cancel({ merchandiseFiscal: [nfe({ lastKind: 'C', lastCode: code })] }))
+      expectClosed(await cancel({ merchandiseFiscal: [nfe({ lastKind: 'C', lastCode: code, environment })] }))
     }
   })
 

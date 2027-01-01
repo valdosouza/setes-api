@@ -443,14 +443,17 @@ describe('buildCancelPlan — bloco fiscal pela voz do fiscal_api (F2a A3)', () 
     expect(lockAt).toBeGreaterThanOrEqual(0); expect(lockAt).toBeLessThan(fiscalAt)  // D-F121: a trava da nota vem ANTES
     expect(calls.some(q => /tb_invoice_service_transmission t\b|setes_setes`\.tb_invoice_service_transmission/.test(q))).toBe(false)   // nada das tabelas do ERP
   })
-  it('Q-CA5b: NFS-e autorizada em HOMOLOGAÇÃO não bloqueia — cancelamento local direto, caminho da pendente', async () => {
+  // SETES-API#11 (CANC.E6.P1; revê a Q-CA5b): a autorizada prende o cancelamento local nos dois ambientes, com a mesma frase
+  it.each(['H', 'P'] as const)('NFS-e autorizada (ambiente %s): o cancelamento é recusado com "cancele a NFS-e no fisco primeiro" e nada é gravado', async environment => {
     const conn = fakeConn()
-    planQueries(conn, { fiscal: [row({ environment: 'H' })] })
-    const plan = await buildCancelPlan(conn as any, 'setes_setes', 1, 100)
-    expect(plan.blocks).toEqual([])
-    expect(plan.fiscalRecord).toBe(false)
+    planQueries(conn, { fiscal: [row({ environment })] })
+    const err: any = await cancelInvoice(conn as any, ...scope, { orderId: 100, reason: 'erro' }, lifeEnds()).then(() => null, e => e)
+    expect(err).toMatchObject({ statusCode: 409, code: 'INVOICE_CANCEL_BLOCKED' })
+    expect(err.fields).toEqual([{ field: 'fiscal', ref: '2', barrier: { kind: 'authorized', attempt: 2 },
+      message: 'NFS-e 710 autorizada no fisco (tentativa 2) — cancele a NFS-e no fisco primeiro (o fisco fala primeiro)' }])
+    expect(conn.query).toHaveBeenCalledTimes(PLAN_QUERIES)   // só o plano
   })
-  it('Q-CA5b: cancelamento em VOO (K) continua bloqueando mesmo em homologação', async () => {
+  it('cancelamento em VOO (K) bloqueia também em homologação', async () => {
     const conn = fakeConn()
     planQueries(conn, { fiscal: [row({ environment: 'H', lastKind: 'K', lastSource: 'P' })] })
     expect((await buildCancelPlan(conn as any, 'setes_setes', 1, 100)).blocks)
@@ -534,24 +537,32 @@ describe('D3/D4 — nota com REGISTRO FISCAL cancelada FICA (Q-CA1…Q-CA4, Vald
   const execTail = (conn: any) =>
     conn.query.mockImplementation(async (sql: string) => (/MAX\(event\)/.test(String(sql)) ? [[{ nextEvent: 2 }]] : [[]]))
 
-  it('plano: registro fiscal = isFiscalRecord da vigente (fato `authority_recorded` EM PRODUÇÃO — nota (8): nunca a chave); sem registro (R/F) ou sem transmissão = pendente', async () => {
-    let conn = fakeConn(); planQueries(conn, { fiscal: [row({ lastKind: 'C', lastCode: '101101' })] })
+  it.each(['H', 'P'] as const)('plano (ambiente %s): registro fiscal = o fisco registrou a vigente (fato `authority_recorded` — nota (8): nunca a chave; SETES-API#11: nos dois ambientes); sem registro (R/F) ou sem transmissão = pendente', async environment => {
+    let conn = fakeConn(); planQueries(conn, { fiscal: [row({ lastKind: 'C', lastCode: '101101', environment })] })
     expect((await buildCancelPlan(conn as any, 'setes_setes', 1, 100)).fiscalRecord).toBe(true)
-    conn = fakeConn(); planQueries(conn, { fiscal: [unrec({ lastKind: 'R', lastSource: 'P' })] })
-    expect((await buildCancelPlan(conn as any, 'setes_setes', 1, 100)).fiscalRecord).toBe(false)
+    for (const lastKind of ['R', 'F']) {
+      conn = fakeConn(); planQueries(conn, { fiscal: [unrec({ lastKind, lastSource: 'P', environment })] })
+      expect((await buildCancelPlan(conn as any, 'setes_setes', 1, 100)).fiscalRecord).toBe(false)
+    }
     conn = fakeConn(); planQueries(conn)
     expect((await buildCancelPlan(conn as any, 'setes_setes', 1, 100)).fiscalRecord).toBe(false)
   })
 
-  it('Q-CA5: registro em HOMOLOGAÇÃO não é registro fiscal — cancelada segue o caminho da pendente (nota S, pedido A)', async () => {
-    const conn = fakeConn()
-    planQueries(conn, { fiscal: [row({ lastKind: 'C', lastCode: '101101', environment: 'H' })] })
-    expect((await buildCancelPlan(conn as any, 'setes_setes', 1, 100)).fiscalRecord).toBe(false)
+  it.each(['H', 'P'] as const)('pendente (ambiente %s): recusada pelo fisco ou nunca transmitida cancela com a nota S e o pedido de volta a A', async environment => {
+    for (const fiscal of [[unrec({ lastKind: 'R', lastSource: 'P', environment })], []]) {
+      const conn = fakeConn()
+      planQueries(conn, { fiscal })
+      execTail(conn)
+      expect((await cancelInvoice(conn as any, ...scope, { orderId: 100, reason: 'erro' }, lifeEnds())).event).toBe(2)
+      const sqls = conn.query.mock.calls.map((c: any) => String(c[0]))
+      expect(sqls.some(q => /tb_invoice SET deleted = 'S'/.test(q))).toBe(true)
+      expect(sqls[sqls.length - 1]).toMatch(/UPDATE `setes_setes`.tb_order SET status = 'A'/)
+    }
   })
 
-  it('venda com registro fiscal: financeiro desfeito e evento C, mas nota/ramos/snapshots FICAM e o pedido vira C (nunca A); nenhum vínculo gravado na voz (D-F28/D-F110)', async () => {
+  it.each(['H', 'P'] as const)('venda com registro fiscal (ambiente %s): financeiro desfeito e evento C, mas nota/ramos/snapshots FICAM e o pedido vira C (nunca A); nenhum vínculo gravado na voz (D-F28/D-F110)', async environment => {
     const conn = fakeConn()
-    planQueries(conn, { fiscal: [row({ lastKind: 'C', lastCode: '101101' })] })
+    planQueries(conn, { fiscal: [row({ lastKind: 'C', lastCode: '101101', environment })] })
     execTail(conn)
     const r = await cancelInvoice(conn as any, ...scope, { orderId: 100, reason: 'Cancelada no fisco' }, lifeEnds())
     expect(r.event).toBe(2)
@@ -567,7 +578,7 @@ describe('D3/D4 — nota com REGISTRO FISCAL cancelada FICA (Q-CA1…Q-CA4, Vald
     expect(after[after.length - 1]).toMatch(/UPDATE `setes_setes`.tb_order SET status = 'C'/)
   })
 
-  it('OS com registro fiscal: NÃO reabre (sem open_lock) e LIBERA a competência; trava D5 ocupada não bloqueia', async () => {
+  it.each(['H', 'P'] as const)('OS com registro fiscal (ambiente %s): NÃO reabre (sem open_lock) e LIBERA a competência; trava D5 ocupada não bloqueia', async environment => {
     const conn = fakeConn()
     conn.query
       .mockResolvedValueOnce([[{ status: 'F' }]])
@@ -578,7 +589,7 @@ describe('D3/D4 — nota com REGISTRO FISCAL cancelada FICA (Q-CA1…Q-CA4, Vald
       .mockResolvedValueOnce([[{ id: 9000 }]])              // cliente JÁ tem outra OS aberta (trava ocupada)
       .mockResolvedValueOnce([[]]).mockResolvedValueOnce([[]]).mockResolvedValueOnce([[]])
       .mockResolvedValueOnce([[]]).mockResolvedValueOnce([[]])
-      .mockResolvedValueOnce([[rawServiceRow({ invoiceId: 8011, lifeEvent: 1, lastKind: 'C', lastCode: '101101' })]])   // voz: C registrada em P
+      .mockResolvedValueOnce([[rawServiceRow({ invoiceId: 8011, lifeEvent: 1, lastKind: 'C', lastCode: '101101', environment })]])   // voz: C registrada
     execTail(conn)
     const r = await cancelInvoice(conn as any, ...scope, { orderId: 8011, reason: 'Cancelada no fisco' }, lifeEnds())
     expect(r.event).toBe(2)
@@ -633,14 +644,33 @@ describe('NFE.E1.P4.T1 — plano de cancelamento com a NF-e', () => {
     expect(conn2.query).toHaveBeenCalledTimes(PLAN_QUERIES)   // só o plano — nenhuma gravação
   })
 
-  it('NF-e autorizada em produção: bloco `authorized` do ramo de mercadoria ("cancele a NF-e no fisco primeiro") e a nota tem registro fiscal', async () => {
+  // SETES-API#11: nos dois ambientes; a registrada cujo cancelamento o fisco RECUSOU (R/501) segue viva no fisco e barra igual
+  it.each([['H', {}], ['P', {}], ['H', { lastKind: 'R', lastCode: '501' }], ['P', { lastKind: 'R', lastCode: '501' }]])(
+    'NF-e registrada (ambiente %s, %j): bloco `authorized` do ramo de mercadoria ("cancele a NF-e no fisco primeiro"), a nota tem registro fiscal e nada é gravado', async (environment, over) => {
+      const conn = fakeConn()
+      planQueries(conn, { merchandiseFiscal: [nfe({ environment, ...over })] })
+      const plan = await buildCancelPlan(conn as any, 'setes_setes', 1, 100)
+      expect(fiscalBlocks(plan)).toEqual([expect.objectContaining({
+        barrier: { kind: 'authorized', attempt: 1, branch: 'merchandise' }, message: expect.stringMatching(/^NF-e autorizada no fisco[\s\S]*cancele a NF-e no fisco primeiro/),
+      })])
+      expect(plan.fiscalRecord).toBe(true)
+      const conn2 = fakeConn()
+      planQueries(conn2, { merchandiseFiscal: [nfe({ environment, ...over })] })
+      await expect(cancelInvoice(conn2 as any, ...scope, { orderId: 100, reason: 'erro' }, lifeEnds()))
+        .rejects.toMatchObject({ statusCode: 409, code: 'INVOICE_CANCEL_BLOCKED' })
+      expect(conn2.query).toHaveBeenCalledTimes(PLAN_QUERIES)
+    })
+
+  it.each(['H', 'P'] as const)('NF-e cancelada no fisco (ambiente %s): cancela com a nota VIVA, evento C e pedido C — nunca some nem reabre (caso do 1923, Valdo 2026-12-31)', async environment => {
     const conn = fakeConn()
-    planQueries(conn, { merchandiseFiscal: [nfe()] })
-    const plan = await buildCancelPlan(conn as any, 'setes_setes', 1, 100)
-    expect(fiscalBlocks(plan)).toEqual([expect.objectContaining({
-      barrier: { kind: 'authorized', attempt: 1, branch: 'merchandise' }, message: expect.stringMatching(/^NF-e autorizada no fisco[\s\S]*cancele a NF-e no fisco primeiro/),
-    })])
-    expect(plan.fiscalRecord).toBe(true)
+    planQueries(conn, { merchandiseFiscal: [nfe({ lastKind: 'C', lastCode: '135', environment })] })
+    conn.query.mockImplementation(async (sql: string) => (/MAX\(event\)/.test(String(sql)) ? [[{ nextEvent: 2 }]] : [[]]))
+    expect((await cancelInvoice(conn as any, ...scope, { orderId: 100, reason: 'Cancelada no fisco' }, lifeEnds())).event).toBe(2)
+    const sqls = conn.query.mock.calls.map((c: any) => String(c[0]))
+    expect(sqls.some(q => /INSERT INTO `setes_setes`.tb_invoice_event/.test(q))).toBe(true)
+    expect(sqls.some(q => /tb_invoice SET deleted = 'S'/.test(q))).toBe(false)
+    expect(sqls.some(q => /tb_order SET status = 'A'/.test(q))).toBe(false)
+    expect(sqls[sqls.length - 1]).toMatch(/UPDATE `setes_setes`.tb_order SET status = 'C'/)
   })
 
   it('NF-e rejeitada ou nunca transmitida: sem bloco fiscal e sem registro — cancelamento local direto', async () => {

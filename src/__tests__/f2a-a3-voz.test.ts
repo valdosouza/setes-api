@@ -172,10 +172,11 @@ describe('D-F114 — fiscalEffectOf: o efeito da voz na nota é UMA classificaç
 
 describe('fiscalCancelBarrier — predicados do núcleo, nunca coluna crua', () => {
   const r = (list: any[]) => ({ service: list, current: list.length ? list[list.length - 1] : null })
-  it('autorizada em PRODUÇÃO barra; em HOMOLOGAÇÃO não (Q-CA5b); voz C não barra (é o caminho do efeito)', () => {
-    expect(fiscalCancelBarrier(r([serviceView()]))).toMatchObject({ kind: 'authorized', attempt: 1, nfseNumber: '710' })
-    expect(fiscalCancelBarrier(r([serviceView({ environment: 'H' })]))).toEqual({ kind: 'none' })
-    expect(fiscalCancelBarrier(r([serviceView({ lastKind: 'C', lastCode: '101101' })]))).toEqual({ kind: 'none' })
+  it.each(['H', 'P'] as const)('ambiente %s: autorizada (A e N) barra; voz C não barra, é o caminho do efeito (SETES-API#11)', environment => {
+    for (const lastKind of ['A', 'N'] as const) {
+      expect(fiscalCancelBarrier(r([serviceView({ environment, lastKind })]))).toEqual({ kind: 'authorized', attempt: 1, nfseNumber: '710' })
+    }
+    expect(fiscalCancelBarrier(r([serviceView({ environment, lastKind: 'C', lastCode: '101101' })]))).toEqual({ kind: 'none' })
   })
   it('S, K e reserva sem voz barram em qualquer ambiente', () => {
     expect(fiscalCancelBarrier(r([unrecorded({ lastKind: 'S' })]))).toMatchObject({ kind: 'in-flight' })

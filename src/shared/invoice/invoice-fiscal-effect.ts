@@ -1,5 +1,5 @@
 import {
-  currentOf, isLiveTransmission, isAuthorized, isFiscalRecord, localCancelPending, isSubstitutionCancel, reconfirmationVerdict,
+  currentOf, isLiveTransmission, isAuthorized, isFiscalRecord, authorityRecordedOf, localCancelPending, isSubstitutionCancel, reconfirmationVerdict,
   fiscalStateOf, blocksNewAttempt, VOICE_READINGS,
 } from 'fiscal-api/reading'
 import type {
@@ -59,12 +59,21 @@ export async function readInvoiceFiscal(
 }
 
 /**
- * Registro FISCAL da nota (Q-CA5/D3/D4): o fisco registrou o documento EM PRODUÇÃO — fato da view (D-NE56), nunca a chave. Em
- * QUALQUER ramo (D-E11): a nota com NF-e autorizada em produção — ou denegada antiga (D-E7/D-NE61: publicada sempre registrada) —
- * nunca some, mesmo com a NFS-e nunca transmitida.
+ * O fisco registrou o documento desta tentativa — em QUALQUER ambiente (SETES-API#11, Valdo 2026-12-30/31, revê a Q-CA5 e a Q-CA5b:
+ * a homologação se comporta como a produção, senão não há processo de homologação). O fato é o do núcleo (`authority_recorded` —
+ * D-NE56), nunca a chave nem o ambiente.
+ */
+function recordedAtAuthority(tx: ServiceTransmissionView | MerchandiseTransmissionView | null | undefined): boolean {
+  return !!tx && authorityRecordedOf(tx)
+}
+
+/**
+ * Registro FISCAL da nota (D3/D4): o fisco registrou o documento (`recordedAtAuthority`, nos dois ambientes). Em QUALQUER ramo
+ * (D-E11): a nota com NF-e autorizada — ou denegada antiga (D-E7/D-NE61: publicada sempre registrada) — nunca some, mesmo com a
+ * NFS-e nunca transmitida.
  */
 export function invoiceFiscalRecord(r: InvoiceFiscalReading): boolean {
-  return isFiscalRecord(r.current) || isFiscalRecord(r.merchandiseCurrent ?? null)
+  return recordedAtAuthority(r.current) || recordedAtAuthority(r.merchandiseCurrent)
 }
 
 /**
@@ -87,9 +96,8 @@ export type FiscalCancelBarrier =
 
 /**
  * O que o FISCO diz sobre cancelar a nota LOCALMENTE (o bloco `fiscal` do plano — D-F29/D-F109):
- *  1. barreira pela VIGENTE (fatos do núcleo — §22.2): VIVA (em voo, S, K) bloqueia sempre; AUTORIZADA bloqueia só com REGISTRO
- *     FISCAL (produção — a de homologação não prende a nota, Q-CA5b). Nunca `isLive || isFiscalRecord` (barraria a voz C de produção,
- *     que é o caminho do efeito);
+ *  1. barreira pela VIGENTE (fatos do núcleo — §22.2): VIVA (em voo, S, K) ou AUTORIZADA bloqueia, nos dois ambientes
+ *     (SETES-API#11): cancela-se no fisco primeiro. Nunca "registrada, logo barra" (barraria a voz C, que é o caminho do efeito);
  *  2. a PROVA da reconferência (D-F29/D-F90): o VEREDITO do núcleo (D-F109) — irmã viva = em andamento; `provada`/`nao-exigida`
  *     liberam; o resto pede reconferir na nfse-api (o setes-api nunca pergunta ao fisco — D-F4).
  */
@@ -100,7 +108,7 @@ export function fiscalCancelBarrier(r: InvoiceFiscalReading): FiscalCancelBarrie
     const kind = fiscalStateOf(cur) === 'cancel_in_flight' ? 'cancel-in-flight' : 'in-flight'
     return { kind, attempt: cur.attempt, nfseNumber: cur.nfseNumber }
   }
-  if (cur && isAuthorized(cur) && isFiscalRecord(cur)) return { kind: 'authorized', attempt: cur.attempt, nfseNumber: cur.nfseNumber }
+  if (cur && isAuthorized(cur)) return { kind: 'authorized', attempt: cur.attempt, nfseNumber: cur.nfseNumber }
   const verdict = reconfirmationVerdict(r.service)
   switch (verdict.reason) {
     case 'provada':
@@ -124,16 +132,14 @@ export type MerchandiseCancelBarrier =
  * O que a NF-e diz sobre cancelar a nota LOCALMENTE — pelos predicados do núcleo, nunca pela letra crua (§3.9 item 1 da onda da
  * NF-e, com a D-NE270), olhando TODAS as tentativas da vida:
  *  1. alguma tentativa VIVA (em voo, em processamento, cancelamento sem resposta) → barra (`in-flight` / `cancel-in-flight`);
- *  2. a vigente AUTORIZADA com registro fiscal (produção) → `authorized`: cancele a NF-e no fisco primeiro. A autorizada em
- *     homologação não prende a nota (Q-CA5b);
+ *  2. a vigente AUTORIZADA → `authorized`: cancele a NF-e no fisco primeiro, nos dois ambientes (SETES-API#11);
  *  3. a vigente REGISTRADA pelo fisco (o documento da vida é esse; as tentativas anteriores sem resposta foram resolvidas por ele),
  *     pelo ESTADO dela — nunca "registrada, logo liberada" (gate adversarial do NFE.E1.P4: `blocksNewAttempt` só diz que registrou):
  *      · cancelada no fisco (o caminho do efeito) ou denegada antiga (D-E7: não vai ao fisco; a nota fica pelo
  *        `invoiceFiscalRecord`) → nada;
- *      · autorizada em homologação → nada (Q-CA5b);
  *      · registrada com última voz de FALHA (ex.: o pedido de cancelamento ficou sem resposta) → `unanswered` (D-NE270);
- *      · registrada com última voz de REJEIÇÃO (ex.: o fisco recusou o cancelamento): o documento segue vivo no fisco → em
- *        produção `authorized`; em homologação nada;
+ *      · registrada com última voz de REJEIÇÃO (ex.: o fisco recusou o cancelamento): o documento segue vivo no fisco →
+ *        `authorized`;
  *  4. sem registro: alguma tentativa `failed` (sem resposta conclusiva) → `unanswered` — D-NE270: a NF-e pendente de retorno pode
  *     já estar autorizada (RF-NFE-17); barra até a nfe-api consultar e a voz mudar, mesmo que uma tentativa POSTERIOR tenha sido
  *     rejeitada;
@@ -146,12 +152,12 @@ export function merchandiseCancelBarrier(list: readonly MerchandiseTransmissionV
   if (live) {
     return { kind: fiscalStateOf(live) === 'cancel_in_flight' ? 'cancel-in-flight' : 'in-flight', attempt: live.attempt }
   }
-  if (cur && isAuthorized(cur) && isFiscalRecord(cur)) return { kind: 'authorized', attempt: cur.attempt }
+  if (cur && isAuthorized(cur)) return { kind: 'authorized', attempt: cur.attempt }
   if (cur && blocksNewAttempt(cur)) {                             // final e REGISTRADA pelo fisco (D-NE56) — regra 3, pelo estado
     const state = fiscalStateOf(cur)
     if (state === 'failed') return { kind: 'unanswered', attempt: cur.attempt }
-    if (state === 'rejected' && isFiscalRecord(cur)) return { kind: 'authorized', attempt: cur.attempt }
-    return { kind: 'none' }                                       // cancelada, denegada, autorizada/rejeitada em homologação
+    if (state === 'rejected') return { kind: 'authorized', attempt: cur.attempt }
+    return { kind: 'none' }                                       // cancelada ou denegada
   }
   const unanswered = list.filter(t => fiscalStateOf(t) === 'failed')
   if (unanswered.length > 0) return { kind: 'unanswered', attempt: Math.max(...unanswered.map(t => t.attempt)) }
