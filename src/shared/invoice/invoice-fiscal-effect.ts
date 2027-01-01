@@ -70,7 +70,7 @@ function recordedAtAuthority(tx: ServiceTransmissionView | MerchandiseTransmissi
 /**
  * Registro FISCAL da nota (D3/D4): o fisco registrou o documento (`recordedAtAuthority`, nos dois ambientes). Em QUALQUER ramo
  * (D-E11): a nota com NF-e autorizada — ou denegada antiga (D-E7/D-NE61: publicada sempre registrada) — nunca some, mesmo com a
- * NFS-e nunca transmitida.
+ * NFS-e nunca transmitida. Não é o `isFiscalRecord` do núcleo, que ainda exige produção.
  */
 export function invoiceFiscalRecord(r: InvoiceFiscalReading): boolean {
   return recordedAtAuthority(r.current) || recordedAtAuthority(r.merchandiseCurrent)
@@ -100,7 +100,8 @@ export type FiscalCancelBarrier =
  *  1. barreira pela VIGENTE (fatos do núcleo — §22.2): VIVA (em voo, S, K) ou AUTORIZADA bloqueia, nos dois ambientes
  *     (SETES-API#11): cancela-se no fisco primeiro. Nunca "registrada, logo barra" (barraria a voz C, que é o caminho do efeito);
  *  2. a PROVA da reconferência (D-F29/D-F90): o VEREDITO do núcleo (D-F109) — irmã viva = em andamento; `provada`/`nao-exigida`
- *     liberam; o resto pede reconferir na nfse-api (o setes-api nunca pergunta ao fisco — D-F4).
+ *     liberam; o resto pede reconferir na nfse-api (o setes-api nunca pergunta ao fisco — D-F4). Regra do núcleo, que hoje só pede a
+ *     prova em PRODUÇÃO: a única diferença que resta entre os ambientes (mudança pedida à fiscal-api).
  */
 export function fiscalCancelBarrier(r: InvoiceFiscalReading): FiscalCancelBarrier {
   const cur = r.current

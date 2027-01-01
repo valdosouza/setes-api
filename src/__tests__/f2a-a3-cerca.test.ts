@@ -125,7 +125,7 @@ describe('cerca F2a A3 — o setes-api é PASSIVO', () => {
     const bad: string[] = []
     for (const f of FILES.filter(x => SCOPE.some(sc => rel(x).startsWith(sc)))) {
       const visit = (n: ts.Node): void => {
-        // x.environment === 'H' | 'P' (ou !==) — o ambiente não decide nada aqui (SETES-API#11); o fato é o registro do núcleo
+        // x.environment === 'H' | 'P' (ou !==) — o ERP não decide por ambiente (SETES-API#11): o fato é o registro do núcleo
         if (ts.isBinaryExpression(n) && /^(===|!==|==|!=)$/.test(n.operatorToken.getText())) {
           const sides = [n.left, n.right]
           const env = sides.some(x => ts.isPropertyAccessExpression(x) && x.name.text === 'environment')
