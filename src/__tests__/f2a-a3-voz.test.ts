@@ -192,6 +192,12 @@ describe('fiscalCancelBarrier — predicados do núcleo, nunca coluna crua', () 
     expect(fiscalCancelBarrier(r([unrecorded(f)]))).toEqual({ kind: 'reconfirm', reason: 'sem-e2404', attempt: 1 })
     expect(fiscalCancelBarrier(r([unrecorded({ ...f, nfseNotGeneratedAt: '2026-10-11 00:00:00' })]))).toEqual({ kind: 'none' })
   })
+  // gate adversarial do CANC.E6.P1: a empresa voltou para H depois do envio em P sem resposta — a de P continua pedindo a prova
+  it('ambientes misturados: F por consulta em P e nova tentativa recusada em H → reconfirm da de P', () => {
+    const f = { lastKind: 'F', lastSource: 'Q' as const, createdAt: '2026-10-10 12:00:00', lastEventAt: '2026-10-10 12:10:00' }
+    expect(fiscalCancelBarrier(r([unrecorded({ ...f, attempt: 1 }), unrecorded({ attempt: 2, environment: 'H', lastKind: 'R', lastSource: 'P' })])))
+      .toMatchObject({ kind: 'reconfirm', attempt: 1 })
+  })
 })
 
 describe('F2A3-SOC-08 — a chave é IDENTIDADE do documento registrado, lida só DEPOIS do fato (fiscalRecordKey)', () => {

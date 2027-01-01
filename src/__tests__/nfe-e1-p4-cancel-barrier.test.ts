@@ -129,6 +129,20 @@ describe('NFE.E1.P4.T1 — nota conjugada: os dois ramos compõem (D-E11, D-NE22
     expect(invoiceFiscalRecord(r)).toBe(true)
   })
 
+  // gate adversarial do CANC.E6.P1: a empresa trocou de ambiente no meio — nenhuma barreira pode ignorar o que está no outro ambiente
+  it.each([['H', 'P'], ['P', 'H']] as const)('ambientes misturados (%s e %s): a NF-e sem resposta ou em voo num ambiente barra, mesmo com a vigente recusada no outro', (one, other) => {
+    const refused = pending({ attempt: 2, lastKind: 'R', lastCode: '225', environment: other })
+    expect(merchandiseCancelBarrier([pending({ attempt: 1, lastKind: 'F', environment: one }), refused])).toEqual({ kind: 'unanswered', attempt: 1 })
+    expect(merchandiseCancelBarrier([pending({ attempt: 1, environment: one }), refused])).toEqual({ kind: 'in-flight', attempt: 1 })
+  })
+  it.each([['H', 'P'], ['P', 'H']] as const)('conjugada com a NFS-e em %s e a NF-e em %s: barra pelo ramo autorizado, e a nota fica', (s, m) => {
+    const serviceCancelled = reading([merchandiseView({ environment: m })], [serviceView({ lastKind: 'C', lastCode: '101101', environment: s })])
+    expect(fiscalCancelBarriers(serviceCancelled).map(b => [b.branch, b.barrier.kind])).toEqual([['merchandise', 'authorized']])
+    const merchandiseCancelled = reading([merchandiseView({ lastKind: 'C', lastCode: '135', environment: m })], [serviceView({ environment: s })])
+    expect(fiscalCancelBarriers(merchandiseCancelled).map(b => [b.branch, b.barrier.kind])).toEqual([['service', 'authorized']])
+    expect([serviceCancelled, merchandiseCancelled].map(invoiceFiscalRecord)).toEqual([true, true])
+  })
+
   it('NFS-e nunca transmitida + NF-e sem resposta → barra pela NF-e (`unanswered`)', () => {
     expect(fiscalCancelBarriers(reading([pending({ lastKind: 'F' })]))).toEqual([{ branch: 'merchandise', barrier: { kind: 'unanswered', attempt: 1 } }])
   })
