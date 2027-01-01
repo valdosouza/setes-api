@@ -1,6 +1,6 @@
 /// <reference types="jest" />
 /**
- * Banco DUBLADO do lote de faturamento da OS (COB.E5.P1 e COB.E5.P2): responde, pelo texto do SQL, às leituras do
+ * Banco DUBLADO do lote de faturamento da OS (COB.E5.P1 a COB.E5.P3): responde, pelo texto do SQL, às leituras do
  * lote e da transação de `generateInvoice`, para os testes exercitarem o repositório VERDADEIRO pela porta pública
  * (`invoiceOrderBatch`). Os fatos da competência são UMA lista só: o agregado que decide a recusa e o detalhe que a
  * explica leem as mesmas linhas — e cada filtro do WHERE só vale se estiver escrito no SQL. Recusa o que o banco real
@@ -39,6 +39,9 @@ export function fact(over: Partial<CompetenceFact> = {}): CompetenceFact {
 
 export const lockWait = () =>
   Object.assign(new Error('Lock wait timeout exceeded; try restarting transaction'), { code: 'ER_LOCK_WAIT_TIMEOUT', errno: 1205 })
+/** A conexão que caiu: fatal, como o mysql2 a entrega a quem esperava resposta. */
+export const connectionLost = () =>
+  Object.assign(new Error('Connection lost: The server closed the connection.'), { code: 'PROTOCOL_CONNECTION_LOST', fatal: true })
 export const deadlock = () =>
   Object.assign(new Error('Deadlock found when trying to get lock'), { code: 'ER_LOCK_DEADLOCK', errno: 1213 })
 
@@ -58,6 +61,10 @@ export class ServiceOrderBatchDb {
   customerOf: (orderId: number, via: 'pool' | 'conn') => number = () => 263
   /** Roda antes de o pool responder ao DETALHE dos fatos (a leitura sem agregado). */
   onDetailRead: () => void = () => {}
+  /** Roda antes de o pool dizer se a ordem existe — a 1ª leitura de cada ordem do lote (COB.E5.P3). */
+  onExistsRead: (orderId: number) => void = () => {}
+  /** Roda antes de o pool responder às condições da ordem (o agregado dos fatos) — a 2ª leitura (COB.E5.P3). */
+  onTermsRead: (orderId: number) => void = () => {}
 
   commits = 0
   rollbacks = 0
@@ -84,6 +91,8 @@ export class ServiceOrderBatchDb {
     this.onInstitutionLock = () => {}
     this.onOrderLock = () => {}
     this.onDetailRead = () => {}
+    this.onExistsRead = () => {}
+    this.onTermsRead = () => {}
     this.customerOf = () => 263
     this.invoiced = new Set()
     this.commits = 0
@@ -112,7 +121,7 @@ export class ServiceOrderBatchDb {
     }
     if (/tb_institution WHERE id = \? FOR UPDATE/.test(sql)) { this.onInstitutionLock(this.institutionLocks); return [[{ id: params[0] }]] }
     if (/SELECT o\.status/.test(sql)) { this.onOrderLock(Number(params[0])); return [[{ status: this.invoiced.has(Number(params[0])) ? 'F' : 'A' }]] }
-    if (/SELECT 1 FROM .*tb_service_order/.test(sql)) return [this.missingOrders.has(Number(params[0])) ? [] : [{ 1: 1 }]]
+    if (/SELECT 1 FROM .*tb_service_order/.test(sql)) { this.onExistsRead(Number(params[0])); return [this.missingOrders.has(Number(params[0])) ? [] : [{ 1: 1 }]] }
     if (/AS itemsQtde/.test(sql)) return [[{ itemsQtde: 1, productQtde: 1, productValue: 150, discountValue: 0 }]]
     if (/COUNT\(\*\) AS n/.test(sql)) return [[{ n: /LEFT JOIN/.test(sql) ? 0 : 1 }]]
     if (/tb_customer_id AS customerId/.test(sql)) return [[{ customerId: this.customerOf(Number(params[0]), via) }]]
@@ -132,6 +141,7 @@ export class ServiceOrderBatchDb {
       && (!/comp\.deleted = 'N'/.test(sql) || f.deleted === 'N'))
 
     if (/COUNT\(DISTINCT/.test(sql)) {
+      if (via === 'pool') this.onTermsRead(Number(bound.find(([col]) => col === 'tb_order_id')![1]))
       const days = new Set(rows.map(r => r.payment_day).filter(d => d !== null))
       const types = rows.map(r => r.tb_payment_types_id).filter((t): t is number => t !== null)
       return [{
