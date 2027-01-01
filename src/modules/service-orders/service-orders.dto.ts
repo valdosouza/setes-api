@@ -66,7 +66,9 @@ export const batchInvoiceDto = invoiceDto.extend({
    * 2026-11-03): a 1ª espera estourada (`FOR UPDATE WAIT 10`) para o bloco.
    * Sobra a ordem presa por quem mexe só nela: o lock da ORDEM não tem prazo
    * próprio (vale o `innodb_lock_wait_timeout` do servidor), e a passada extra
-   * o espera de novo.
+   * o espera de novo. E o banco que fica MUDO (COB.E5.P3): cada ordem espera os
+   * 10 s de conexão do driver antes de sair com erro — mais de 8 min em 50 —,
+   * porque o lote não para por falha técnica.
    */
   orderIds: z.array(z.number().int().positive())
              .min(1, 'Selecione ao menos uma ordem')

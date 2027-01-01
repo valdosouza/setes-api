@@ -39,6 +39,17 @@ export const ORDER_NOT_ATTEMPTED_BUSY_MSG =
   'Ordem não tentada: o lote parou porque outra operação da empresa está em andamento'
 
 /**
+ * COB.E5.P3 (PM-82): a conexão caiu na resposta da gravação e não deu para confirmar depois (banco sem resposta, trava
+ * ocupada ou leitura que falhou). A ordem PODE estar faturada —
+ * por isso a linha não diz "falha" nem "tente de novo": quem confere é o operador. Repetir é seguro (a já faturada volta
+ * ORDER_INVOICED). O código vive só na linha do relatório, como o INTERNAL_ERROR: não é recusa do catálogo de erros.
+ */
+export const ORDER_INVOICE_UNCONFIRMED = 'ORDER_INVOICE_UNCONFIRMED'
+export const ORDER_INVOICE_UNCONFIRMED_MSG =
+  'Não deu para confirmar se esta ordem foi faturada: a conexão com o banco caiu na hora de gravar. '
+  + 'Confira a ordem; se ela ainda estiver aberta, fature de novo'
+
+/**
  * COB.E5.P1 (Q-R5.3): uma competência da ordem recusada, no formato do `fields[]` — "07/2026 · contrato 51 · dia 5 ·
  * Dinheiro". O que falta é DITO ("sem dia", "sem forma combinada"): é justamente o que explica a recusa.
  */

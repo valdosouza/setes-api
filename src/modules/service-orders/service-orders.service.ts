@@ -26,7 +26,9 @@ export { SERVICE_ORDER_SEARCH_CRITERIA, SERVICE_ORDER_LIST_SORTING }
 import {
   ORDER_NO_CONTRACT_DUE_DAY_MSG, ORDER_NO_CONTRACT_PAYMENT_TYPE_MSG,
   ORDER_STANDALONE_DUE_DAY_MSG, ORDER_STANDALONE_PAYMENT_TYPE_MSG, ORDER_NOT_ATTEMPTED_BUSY_MSG, competenceTermsField,
+  ORDER_INVOICE_UNCONFIRMED, ORDER_INVOICE_UNCONFIRMED_MSG,
 } from './service-orders.messages'
+import { InvoiceOutcomeUnknownError } from './service-orders.errors'
 import { fifthBusinessDaySuggestion, contractDaySuggestion } from './service-orders.calc'
 import { listEnabledPaymentTypes, EnabledPaymentType } from '@shared/payment-types'
 
@@ -177,6 +179,11 @@ export async function invoiceOrder(
  * ela estoura, as ordens seguintes esperariam o mesmo tanto para perder — o lote
  * PARA ali. As que faltavam voltam `retryable` sem serem tentadas; as já
  * faturadas ficam faturadas, cada uma na sua transação.
+ *
+ * BANCO QUE CAI (COB.E5.P3 — PM-82, Valdo 2027-01-01): a falha é da ordem em que aconteceu, e o lote segue; o relatório
+ * das já faturadas nunca se perde. Se a conexão cai na resposta da gravação, a ordem sai como o banco disser que ela
+ * ficou — e, se não der para confirmar, com um aviso próprio (`unconfirmed`), nunca como "falha inesperada". A espera
+ * pela trava da empresa que estoura NA CONFIRMAÇÃO não para o lote: a ordem seguinte a encontra, e é ela que o para.
  */
 export async function invoiceOrderBatch(
   input: BatchInvoiceInput, scope: ServiceOrderScope
@@ -219,6 +226,7 @@ export async function invoiceOrderBatch(
       r => (r.chargedParcels ?? 0) > 0
         && (r.chargedParcels ?? 0) < (r.chargeableParcels ?? 0)).length,
     retryable: results.filter(r => r.retryable === true).length,
+    unconfirmed: results.filter(r => r.code === ORDER_INVOICE_UNCONFIRMED).length,
     // D-IB65 (fase IBS/CBS, IB-2): quantas faturadas levam o grupo IBS/CBS e quantas saíram SEM ele — antes da
     // obrigação a omissão não é erro, mas não pode passar sem ninguém ver (envio voluntário desligado em dezembro)
     ibscbsDeclared: faturadas.filter(r => r.ibscbs?.declared === true).length,
@@ -251,65 +259,67 @@ async function withCompetenceTerms(
 }
 
 /**
- * UMA ordem do lote: resolve as condições, fatura e traduz o desfecho em linha. `onInstitutionBusy` avisa o laço de que
- * a espera que estourou foi a da trava da empresa — o aviso é interno e nunca entra na linha do relatório.
+ * UMA ordem do lote: resolve as condições, fatura e traduz o desfecho em linha — nunca lança (D7). `onInstitutionBusy`
+ * avisa o laço de que a espera que estourou foi a da trava da empresa — o aviso é interno e nunca entra no relatório.
  */
 async function invoiceOneInBatch(
   orderId: number, input: BatchInvoiceInput, scope: ServiceOrderScope, onInstitutionBusy: () => void
 ): Promise<BatchInvoiceEntry> {
   let dtExpiration  = input.dtExpiration
   let paymentTypeId = input.paymentTypeId
-  // A consulta do contrato roda ANTES do faturamento, então uma ordem que nem
-  // existe saía com "acerte o contrato do cliente" quando o corpo não trazia
-  // as condições, e com "ordem não encontrada" quando trazia (gate
-  // adversarial). O motivo tem que ser o mesmo nos dois caminhos.
-  const existe = await orderExists(orderId, scope.schemaName, scope.institutionId)
-  if (!existe) {
-    return {
-      orderId, ok: false,
-      error: `Ordem de serviço ${orderId} não encontrada`,
-      code:  'ORDER_NOT_FOUND',
-    }
-  }
-
-  // O contrato é consultado UMA vez por ordem e só quando falta alguma
-  // condição — informar as duas no corpo é override total (D13/D14). D23: o
-  // que volta são as condições CONGELADAS no fato da competência, não as do
-  // contrato vivo. Esta leitura (fora da transação) serve à recusa ANTECIPADA
-  // com motivo e ao relatório; a que GRAVA é reconferida dentro da transação
-  // de `generateInvoice`, sob o lock da ordem (M1 do gate socrático R5).
-  const termsFromContract = { dtExpiration: !dtExpiration, paymentTypeId: !paymentTypeId }
-  if (!dtExpiration || !paymentTypeId) {
-    const ref = await contractBillingReference(orderId, scope.schemaName, scope.institutionId)
-
-    if (!dtExpiration) {
-      if (!ref?.paymentDay) {
-        // achado 1 do gate adversarial R5: OS avulsa (nenhum fato) × fatos que
-        // DIVERGEM (contrato editado entre dois meses não faturados) são becos
-        // diferentes — "acerte o contrato" não resolve o segundo (D23)
-        return {
-          orderId, ok: false,
-          error: ref ? ORDER_NO_CONTRACT_DUE_DAY_MSG : ORDER_STANDALONE_DUE_DAY_MSG,
-          code:  'ORDER_NO_CONTRACT_DUE_DAY',
-        }
-      }
-      const [ano, mes] = ref.competence.split('-').map(Number)
-      dtExpiration = contractDaySuggestion(ano, mes, ref.paymentDay)
-    }
-
-    if (!paymentTypeId) {
-      if (!ref?.paymentTypeId) {
-        return {
-          orderId, ok: false, dtExpiration,
-          error: ref ? ORDER_NO_CONTRACT_PAYMENT_TYPE_MSG : ORDER_STANDALONE_PAYMENT_TYPE_MSG,
-          code:  'ORDER_NO_CONTRACT_PAYMENT_TYPE',
-        }
-      }
-      paymentTypeId = ref.paymentTypeId
-    }
-  }
-
+  // COB.E5.P3 (PM-82): TUDO o que lê ou grava por esta ordem fica DENTRO da proteção dela. As leituras de antes do
+  // faturamento rodavam fora: o banco caindo numa delas derrubava o lote, e o relatório das ordens já faturadas se perdia.
   try {
+    // A consulta do contrato roda ANTES do faturamento, então uma ordem que nem
+    // existe saía com "acerte o contrato do cliente" quando o corpo não trazia
+    // as condições, e com "ordem não encontrada" quando trazia (gate
+    // adversarial). O motivo tem que ser o mesmo nos dois caminhos.
+    const existe = await orderExists(orderId, scope.schemaName, scope.institutionId)
+    if (!existe) {
+      return {
+        orderId, ok: false,
+        error: `Ordem de serviço ${orderId} não encontrada`,
+        code:  'ORDER_NOT_FOUND',
+      }
+    }
+
+    // O contrato é consultado UMA vez por ordem e só quando falta alguma
+    // condição — informar as duas no corpo é override total (D13/D14). D23: o
+    // que volta são as condições CONGELADAS no fato da competência, não as do
+    // contrato vivo. Esta leitura (fora da transação) serve à recusa ANTECIPADA
+    // com motivo e ao relatório; a que GRAVA é reconferida dentro da transação
+    // de `generateInvoice`, sob o lock da ordem (M1 do gate socrático R5).
+    const termsFromContract = { dtExpiration: !dtExpiration, paymentTypeId: !paymentTypeId }
+    if (!dtExpiration || !paymentTypeId) {
+      const ref = await contractBillingReference(orderId, scope.schemaName, scope.institutionId)
+
+      if (!dtExpiration) {
+        if (!ref?.paymentDay) {
+          // achado 1 do gate adversarial R5: OS avulsa (nenhum fato) × fatos que
+          // DIVERGEM (contrato editado entre dois meses não faturados) são becos
+          // diferentes — "acerte o contrato" não resolve o segundo (D23)
+          return {
+            orderId, ok: false,
+            error: ref ? ORDER_NO_CONTRACT_DUE_DAY_MSG : ORDER_STANDALONE_DUE_DAY_MSG,
+            code:  'ORDER_NO_CONTRACT_DUE_DAY',
+          }
+        }
+        const [ano, mes] = ref.competence.split('-').map(Number)
+        dtExpiration = contractDaySuggestion(ano, mes, ref.paymentDay)
+      }
+
+      if (!paymentTypeId) {
+        if (!ref?.paymentTypeId) {
+          return {
+            orderId, ok: false, dtExpiration,
+            error: ref ? ORDER_NO_CONTRACT_PAYMENT_TYPE_MSG : ORDER_STANDALONE_PAYMENT_TYPE_MSG,
+            code:  'ORDER_NO_CONTRACT_PAYMENT_TYPE',
+          }
+        }
+        paymentTypeId = ref.paymentTypeId
+      }
+    }
+
     // D30: cobrança recorrente é UMA parcela — o DTO já recusa outro valor; aqui
     // é cinto para quem chamar o service por fora da rota.
     const r = await invoiceOrder(orderId,
@@ -344,6 +354,13 @@ async function invoiceOneInBatch(
       logger.error('Falha técnica no lote de faturamento', {
         institutionId: scope.institutionId, orderId, err,
       })
+    }
+    // COB.E5.P3: a resposta da gravação se perdeu e o banco não confirmou — a ordem pode estar FATURADA: nem falha, nem recusa
+    if (err instanceof InvoiceOutcomeUnknownError) {
+      return {
+        orderId, ok: false, dtExpiration, paymentTypeId,
+        error: ORDER_INVOICE_UNCONFIRMED_MSG, code: ORDER_INVOICE_UNCONFIRMED,
+      }
     }
     return {
       orderId, ok: false, dtExpiration, paymentTypeId,

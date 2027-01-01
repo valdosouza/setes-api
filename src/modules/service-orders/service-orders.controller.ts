@@ -170,6 +170,7 @@ export async function batchInvoice(req: Request, res: Response): Promise<void> {
       institutionId: req.institution!.institutionId,
       requested: report.requested, invoiced: report.invoiced, failed: report.failed,
       retryable: report.retryable,   // COB.E5.P2: sem ele, o bloco que parou na trava da empresa parece N recusas
+      unconfirmed: report.unconfirmed,   // COB.E5.P3: podem estar faturadas — não são recusas
     })
     res.json({ ok: true, data: report })
   } catch (err) {

@@ -204,6 +204,10 @@ export interface BatchInvoiceEntry {
   /** D-IB65: a declaração IBS/CBS desta ordem (só nas faturadas). */
   ibscbs?:        IbscbsOutcome
   error?:         string
+  /**
+   * COB.E5.P3: `ORDER_INVOICE_UNCONFIRMED` NÃO é recusa — a conexão caiu na hora de gravar, e a ordem pode estar faturada.
+   * É para conferir; a linha não leva `retryable`.
+   */
   code?:          string
   /**
    * COB.E5.P1: só na recusa por condição (`ORDER_NO_CONTRACT_DUE_DAY` e `ORDER_NO_CONTRACT_PAYMENT_TYPE`) de ordem com
@@ -229,8 +233,11 @@ export interface BatchInvoiceReport {
   uncharged: number
   /** Subconjunto de `uncharged`: faturadas com cobrança PARCIAL (0 < cobradas < cobráveis). */
   partiallyCharged: number
-  /** Linhas `retryable`, já contadas em `failed` (recusadas de verdade = `failed` − `retryable`) — repetir é do operador. */
+  /** Linhas `retryable`, já contadas em `failed` — repetir é do operador. */
   retryable: number
+  /** COB.E5.P3: linhas `ORDER_INVOICE_UNCONFIRMED`, já contadas em `failed` — conferir é do operador. Recusadas de verdade =
+   *  `failed` − `retryable` − `unconfirmed`. */
+  unconfirmed: number
   /** D-IB65: faturadas COM o grupo IBS/CBS × SEM ele (antes da obrigação; o motivo vai em cada linha). */
   ibscbsDeclared: number
   ibscbsOmitted:  number
