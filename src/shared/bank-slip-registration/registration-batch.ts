@@ -134,7 +134,9 @@ async function entryFor(slipId: number, err: unknown, talkedToBank: boolean, sco
   const technical = !(err instanceof HttpError) && !contentionToHttpError(err)
   if (technical) logger.error('Falha técnica no lote de registro de boletos', { institutionId: scope.institutionId, slipId, talkedToBank, err })
   const entry = await entryFromLastAttempt(slipId, err, scope)
-  if (!technical && (entry.outcome === 'registered' || entry.outcome === 'unconfirmed')) {
+  // estes dois não são erro do banco: dizem o que a própria linha já diz
+  const expected = code === 'BANK_SLIP_ALREADY_REGISTERED' || code === 'BANK_SLIP_REGISTRATION_IN_PROGRESS'
+  if (!technical && !expected && (entry.outcome === 'registered' || entry.outcome === 'unconfirmed')) {
     logger.warn('Lote de registro: a linha deste boleto não traz a causa do erro', {
       institutionId: scope.institutionId, slipId, outcome: entry.outcome, code, err: (err as Error).message,
     })

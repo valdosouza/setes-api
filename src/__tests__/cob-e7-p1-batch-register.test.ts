@@ -385,6 +385,7 @@ describe('COB.E7.P1.T3 — o envio interrompido há mais de 10 minutos: o lote p
     interrupted('A_RECEBER')
     expect((await batch([262])).results[0]).toEqual(FOUND)
     expect([bank.of('find').length, bank.of('register').length]).toEqual([1, 0])
+    expect(logger.warn).not.toHaveBeenCalled()                               // deu certo: não há causa a procurar
   })
 
   it('o banco tem, com uma situação que não conhecemos: `registered` também', async () => {
@@ -485,6 +486,48 @@ describe('COB.E7.P1.T3 — dois pedidos ao mesmo tempo sobre o boleto interrompi
       expect((await batch([262])).results[0].code).toBe('BANK_SLIP_ALREADY_REGISTERED')
       expect(bank.aliveOf('262')).toHaveLength(1)
     })
+
+  it('o outro pedido abriu uma tentativa e o banco a recusou: a nossa pergunta foi sobre a anterior, e a linha manda repetir', async () => {
+    db.slip({ id: 262 }).registration({ slipId: 262, kinds: ['F'] })
+    const asked = signal(), done = signal()
+    bank.onCall = async c => {
+      if (c.kind === 'find' && bank.of('find').length === 1) { asked.give(); await done.given }
+      if (c.kind === 'register') return json(400, { title: 'CEP não atendido' })
+    }
+    const late = batch([262])
+    await asked.given
+    expect((await batch([262])).results[0]).toMatchObject({ outcome: 'refused', code: 'BANK_REJECTED' })
+    done.give()
+    expect((await late).results[0]).toEqual({ slipId: 262, outcome: 'retry', code: 'RESOURCE_BUSY', error: 'Registro em uso por outra operação — tente novamente' })
+    expect([bank.of('register').length, db.attemptsOf(262)]).toEqual([1, [[1, 'F'], [2, 'F']]])
+  })
+
+  it('o outro não achou e deu a tentativa por falha, e a nossa pergunta achou: nada é mandado, e a repetição a reencontra', async () => {
+    db.slip({ id: 262 }).registration({ slipId: 262 })
+    const asked = signal(), done = signal()
+    bank.onCall = async c => { if (c.kind === 'find' && bank.of('find').length === 1) { asked.give(); await done.given } }
+    const late = batch([262])
+    await asked.given
+    await request(app).post('/api/bank-slips/refresh').send()                 // não acha: a tentativa 1 vira F
+    expect(db.attemptsOf(262)).toEqual([[1, 'F']])
+    bank.charges.push({ requestCode: 'uuid-tardio', reference: '262', situacao: 'A_RECEBER', amount: 100, environment: 'P' })
+    done.give()
+    expect((await late).results[0]).toMatchObject({ outcome: 'retry', code: 'RESOURCE_BUSY' })
+    expect((await batch([262])).results[0]).toMatchObject({ outcome: 'registered', requestCode: 'uuid-tardio' })
+    expect(bank.aliveOf('262')).toHaveLength(1)
+  })
+
+  it('a consulta em bloco só conta como resolvido o que ela mesma resolveu', async () => {
+    db.slip({ id: 262 }).registration({ slipId: 262 })
+    bank.charges.push({ requestCode: 'uuid-antigo', reference: '262', situacao: 'A_RECEBER', amount: 100, environment: 'P' })
+    const asked = signal(), done = signal()
+    bank.onCall = async c => { if (c.kind === 'find' && bank.of('find').length === 1) { asked.give(); await done.given } }
+    const late = Promise.resolve(request(app).post('/api/bank-slips/refresh').send())
+    await asked.given
+    await batch([262])
+    done.give()
+    expect((await late).body.data).toMatchObject({ reconciled: 0, errors: [] })
+  })
 })
 
 /** Só a DATA é dublada: o transporte HTTP do teste continua com os temporizadores de verdade. */

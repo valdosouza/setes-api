@@ -251,13 +251,16 @@ export async function registerBankSlip(
   // gate adversarial): antes de apresentar DE NOVO, um GET por seuNumero garante que
   // o banco não tem uma cobrança viva que nós desconhecemos.
   const latest0 = await latestRegistration(pool, schemaName, institutionId, slipId)
+  /** A tentativa sobre a qual o banco respondeu, e cuja resposta ainda valia quando foi gravada. */
+  let answeredAttempt: number | null = null
   if (latest0 && !latest0.requestCode && (isInterruptedInFlight(latest0) || latest0.lastKind === 'F')) {
     // o canal aberto é o ATUAL; a tentativa antiga tem o ambiente CONGELADO (S→P): a
     // pergunta vai ao ambiente dela, senão "não achou" seria mentira
     const sameEnv = opened.channel.environment === latest0.environment
     const asked = sameEnv ? opened : await openForRegistration(schemaName, institutionId, header.bankAccountId, latest0)
     watch.onBankCall?.(sameEnv ? 'current' : 'previous', asked)
-    await reconcileInFlightRegistration(schemaName, institutionId, userId, latest0, header, asked)
+    const answer = await reconcileInFlightRegistration(schemaName, institutionId, userId, latest0, header, asked)
+    if (answer !== 'outdated') answeredAttempt = latest0.attempt
   }
 
   // 1. RESERVA sob o lock do boleto: aberto, sem apresentação vigente
@@ -282,6 +285,11 @@ export async function registerBankSlip(
         throw new HttpError(409, `Boleto ${slipId} já está registrado no banco (tentativa ${latest.attempt}, ${latest.lastBankStatus ?? latest.lastKind})`,
           undefined, 'BANK_SLIP_ALREADY_REGISTERED')
       }
+    }
+    // a última, dada por falha sem código, só abre caminho se foi sobre ELA que o banco respondeu (COB.E7.P1, gate
+    // adversarial): outro pedido pode tê-la aberto ou encerrado enquanto a nossa pergunta viajava. Repetir pergunta de novo
+    if (latest && !latest.requestCode && latest.attempt !== answeredAttempt) {
+      throw new HttpError(409, 'Registro em uso por outra operação — tente novamente', undefined, 'RESOURCE_BUSY')
     }
     return insertRegistration(conn, schemaName, institutionId, slipId, opened.channel.environment, userId)
   })
@@ -711,13 +719,13 @@ async function runRefresh(
  *
  * `reg` foi lido ANTES da pergunta, e outro pedido pode ter resolvido o mesmo boleto enquanto ela viajava (COB.E7.P1, gate
  * adversarial). A resposta então já não serve: gravá-la dava por falha uma tentativa que o outro achou viva, ou punha na
- * tentativa antiga o código da nova, e nos dois casos o boleto ia outra vez ao banco. Devolve false sem gravar nada, e quem
+ * tentativa antiga o código da nova, e nos dois casos o boleto ia outra vez ao banco. Nada é gravado (`outdated`), e quem
  * chamou decide pelo que está gravado.
  */
 export async function reconcileInFlightRegistration(
   schemaName: string, institutionId: number, userId: number | null, reg: RegistrationRow,
   header?: SlipHeader, opened?: OpenedChannel
-): Promise<boolean> {
+): Promise<'found' | 'not-found' | 'outdated'> {
   const h = header ?? await readSlipHeader(schemaName, institutionId, reg.slipId)
   const o = opened ?? await openForRegistration(schemaName, institutionId, h.bankAccountId, reg)
   // Q-TZ1 (M11): created_at é instante UTC — a janela de busca no banco começa no DIA da zona
@@ -750,9 +758,10 @@ export async function reconcileInFlightRegistration(
     }
     return true
   })
-  if (!stillTheSame) return false
-  if (match) await refreshRegistration(schemaName, institutionId, userId, reg.slipId, 'Q', { status: match })
-  return !!match
+  if (!stillTheSame) return 'outdated'
+  if (!match) return 'not-found'
+  await refreshRegistration(schemaName, institutionId, userId, reg.slipId, 'Q', { status: match })
+  return 'found'
 }
 
 /** Varredura dos órfãos (rotina): anota erros no relatório; banco fora/limite ou orçamento estourado param cedo. */
@@ -764,7 +773,7 @@ export async function reconcileInFlightRegistrations(
   for (const reg of stuck) {
     if (Date.now() >= deadline) { if (report) report.stoppedEarly = true; break }
     try {
-      if (await reconcileInFlightRegistration(schemaName, institutionId, userId, reg)) reconciled += 1
+      if (await reconcileInFlightRegistration(schemaName, institutionId, userId, reg) === 'found') reconciled += 1
     } catch (err) {
       report?.errors.push({ slipId: reg.slipId, code: err instanceof HttpError ? err.code ?? null : null, message: errMsg(err) })
       if (stopsTheRun(err)) { if (report) report.stoppedEarly = true; break }
