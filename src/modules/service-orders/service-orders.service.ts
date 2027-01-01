@@ -182,7 +182,8 @@ export async function invoiceOrder(
  *
  * BANCO QUE CAI (COB.E5.P3 — PM-82, Valdo 2027-01-01): a falha é da ordem em que aconteceu, e o lote segue; o relatório
  * das já faturadas nunca se perde. Se a conexão cai na resposta da gravação, a ordem sai como o banco disser que ela
- * ficou — e, se ele não responder, com um aviso próprio (`unconfirmed`), nunca como falha.
+ * ficou — e, se não der para confirmar, com um aviso próprio (`unconfirmed`), nunca como "falha inesperada". A espera
+ * pela trava da empresa que estoura NA CONFIRMAÇÃO não para o lote: a ordem seguinte a encontra, e é ela que o para.
  */
 export async function invoiceOrderBatch(
   input: BatchInvoiceInput, scope: ServiceOrderScope

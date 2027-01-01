@@ -383,6 +383,7 @@ router.delete('/:id/items/:itemId', privilegeAct(PRIVILEGE_ALTERAR), controller.
  *       404: { description: OS não encontrada }
  *       409: { description: Ordem já faturada }
  *       422: { description: 'Depois da obrigação (D-IB8/D-IB62/D-IB63): INVOICE_SERVICE_IBSCBS_REQUIRED (classificação cClassTrib+cIndOp e NBS aceitas em todo serviço) ou INVOICE_SERVICE_MULTI_DECLARATION (serviços com declarações diferentes) — fields[] por serviço (product.N); a mensagem nomeia os serviços. D-IB99: IBSCBS_REGULAR_REGIME_UNSUPPORTED quando a opção de apuração do IBS/CBS vigente na competência é o regime regular (2/3), ainda não suportado — nada é gravado' }
+ *       500: { description: 'Falha técnica, com ref. Se a conexão caiu na hora de gravar e não deu para confirmar no banco (PM-82), a ordem PODE estar faturada — conferir antes de tratar como não faturada; repetir é seguro (a já faturada volta 409 ORDER_INVOICED)' }
  */
 // Q-G23 (Valdo 2026-09-09): FATURAR na interface do ramo (seed 53) — admin/super passam
 router.post('/:id/invoice', privilegeAct(PRIVILEGE_FATURAR), controller.invoice)
@@ -428,9 +429,10 @@ router.post('/:id/invoice', privilegeAct(PRIVILEGE_FATURAR), controller.invoice)
  *       e faltam `dtExpiration` e `paymentTypeId`; `failed` inclui as `retryable`;
  *       **resposta da gravação perdida (PM-82, 2027-01-01)** — a conexão com o banco
  *       caiu na hora de gravar: a API confere no banco, e a ordem gravada sai como
- *       faturada. Sem resposta do banco, a linha vem `ok: false` com
- *       `ORDER_INVOICE_UNCONFIRMED`, sem `retryable`: a ordem PODE estar faturada, e é
- *       para conferir. `unconfirmed` as conta, e `failed` as inclui;
+ *       faturada. Se não der para confirmar (banco sem resposta, trava ocupada ou
+ *       leitura que falhou), a linha vem `ok: false` com `ORDER_INVOICE_UNCONFIRMED`,
+ *       sem `retryable`: a ordem PODE estar faturada, e é para conferir. `unconfirmed`
+ *       as conta, `failed` as inclui, e o lote segue;
  *       D26 — cada
  *       linha traz `chargedParcels/chargeableParcels` e `uncharged` conta a
  *       cobrança PARCIAL (`partiallyCharged` é o subconjunto); D27 — teto de

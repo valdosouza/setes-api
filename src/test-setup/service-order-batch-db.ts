@@ -85,6 +85,8 @@ export class ServiceOrderBatchDb {
    * RESPOSTA que se perdeu.
    */
   onCommit: (moment: 'before' | 'after', orderId: number) => void = () => {}
+  /** Roda no rollback; recebe a posição da conexão em `connections`. */
+  onRollback: (conn: number) => void = () => {}
 
   commits = 0
   rollbacks = 0
@@ -102,11 +104,11 @@ export class ServiceOrderBatchDb {
   }
 
   /** Outra pessoa, por fora do lote: faturou a ordem (com o evento dado) ou cancelou a nota dela no fisco. */
-  setElsewhere(orderId: number, status: 'F' | 'C', event?: { event: number; number: string; userId: number }): void {
+  setElsewhere(orderId: number, status: 'F' | 'C', event?: { event: number; number: string; userId: number; institutionId?: number }): void {
     this.status.set(orderId, status)
     if (event) {
       this.events.push({
-        tb_institution_id: INSTITUTION, tb_invoice_id: orderId, terminal: 0, kind: 'E', deleted: 'N',
+        tb_institution_id: event.institutionId ?? INSTITUTION, tb_invoice_id: orderId, terminal: 0, kind: 'E', deleted: 'N',
         event: event.event, number: event.number, tb_user_id: event.userId,
       })
     }
@@ -130,6 +132,7 @@ export class ServiceOrderBatchDb {
     this.customerOf = () => 263
     this.onConnect = () => {}
     this.onCommit = () => {}
+    this.onRollback = () => {}
     this.status = new Map()
     this.events = []
     this.connections = []
@@ -161,7 +164,7 @@ export class ServiceOrderBatchDb {
         this.commits++
         this.onCommit('after', orderId)
       })),
-      rollback: jest.fn(() => alive(() => { tx = { invoiced: [], events: [] }; this.rollbacks++ })),
+      rollback: jest.fn(() => alive(() => { this.onRollback(position); tx = { invoiced: [], events: [] }; this.rollbacks++ })),
       release: jest.fn(), destroy: jest.fn(),
     }
     this.connections.push(conn)

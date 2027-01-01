@@ -39,7 +39,8 @@ export const ORDER_NOT_ATTEMPTED_BUSY_MSG =
   'Ordem não tentada: o lote parou porque outra operação da empresa está em andamento'
 
 /**
- * COB.E5.P3 (PM-82): a conexão caiu na resposta da gravação e o banco não respondeu depois. A ordem PODE estar faturada —
+ * COB.E5.P3 (PM-82): a conexão caiu na resposta da gravação e não deu para confirmar depois (banco sem resposta, trava
+ * ocupada ou leitura que falhou). A ordem PODE estar faturada —
  * por isso a linha não diz "falha" nem "tente de novo": quem confere é o operador. Repetir é seguro (a já faturada volta
  * ORDER_INVOICED). O código vive só na linha do relatório, como o INTERNAL_ERROR: não é recusa do catálogo de erros.
  */

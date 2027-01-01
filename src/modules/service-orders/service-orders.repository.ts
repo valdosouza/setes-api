@@ -1128,7 +1128,7 @@ export async function freezeServiceOrderIss(
 /** O que o faturamento devolve, guardado ANTES do COMMIT, e o evento E que o identifica no banco. */
 interface PendingInvoice { event: number; result: InvoiceResult }
 
-/** Depois de uma queda, o pool ainda pode entregar outra conexão morta: a tentativa seguinte pega uma nova. */
+/** Depois de uma queda, o pool ainda pode entregar outra conexão morta: a tentativa seguinte pega outra. */
 const CONFIRM_ATTEMPTS = 3
 
 /**
@@ -1170,8 +1170,8 @@ async function readInvoiceOutcome(
 }
 
 /**
- * COB.E5.P3 (PM-82, Valdo 2027-01-01): a conexão caiu na resposta do COMMIT. O erro do driver não diz se o banco gravou, e
- * tratá-lo como falha escondia uma ordem FATURADA. Quem diz é o banco, por outra conexão.
+ * COB.E5.P3 (PM-82, Valdo 2027-01-01): o COMMIT voltou com erro — em geral, a conexão que caiu antes da resposta. O erro do
+ * driver não diz se o banco gravou, e tratá-lo como falha escondia uma ordem FATURADA. Quem diz é o banco, por outra conexão.
  *
  * Nenhum erro da confirmação sobe cru: um deadlock solto faria o `withDeadlockRetry` refazer o faturamento, e a ordem já
  * faturada voltaria recusada com ORDER_INVOICED. Só valem as três respostas de `readInvoiceOutcome`; o resto é "não sei".
@@ -1180,7 +1180,7 @@ async function confirmInvoice(
   orderId: number, pending: PendingInvoice, commitError: unknown,
   schemaName: string, institutionId: number, userId: number
 ): Promise<InvoiceResult> {
-  logger.warn('Faturamento da OS sem a resposta da gravação — conferindo no banco', { institutionId, orderId, err: commitError })
+  logger.warn('Gravação do faturamento da OS voltou com erro — conferindo no banco', { institutionId, orderId, err: commitError })
   for (let attempt = 1; ; attempt++) {
     let outcome: 'recorded' | 'open' | HttpError
     try {

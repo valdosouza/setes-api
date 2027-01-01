@@ -167,8 +167,7 @@ const UNCONFIRMED = {
 }
 
 /** A conexão cai no COMMIT da ordem, uma vez: `after` = o banco gravou e a resposta se perdeu; `before` = não gravou. */
-const loseCommit = (orderId: number, moment: 'before' | 'after', onLoss: () => void = () => {}) => {
-  const down = connectionLost()
+const loseCommit = (orderId: number, moment: 'before' | 'after', onLoss: () => void = () => {}, down: Error = connectionLost()) => {
   let lost = false
   db.onCommit = (m, id) => { if (!lost && id === orderId && m === moment) { lost = true; onLoss(); throw down } }
   return down
@@ -198,6 +197,30 @@ describe('COB.E5.P3 — a conexão cai na hora de gravar: a ordem FATURADA nunca
     expect(issued(11)).toBe(1)
     expect(logger.error).not.toHaveBeenCalled()                // faturou: não é falha — mas a queda fica no log
     expect(logger.warn).toHaveBeenCalledWith(expect.any(String), { institutionId: 1, orderId: 11, err: down })
+  })
+
+  it.each([
+    ['a rede derruba a conexão (RST)', Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET', fatal: true })],
+    ['o prazo da rede estoura', Object.assign(new Error('read ETIMEDOUT'), { code: 'ETIMEDOUT', fatal: true })],
+    ['o erro vem sem código, com a conexão viva', new Error('Packets out of order')],
+  ])('qualquer erro no COMMIT é conferido no banco, não só a conexão fechada: %s → faturada', async (_, down) => {
+    loseCommit(11, 'after', undefined, down)
+
+    const r = await batch([10, 11])
+
+    expect(r.results[1]).toEqual({ ...r.results[0], orderId: 11 })
+    expect(r).toMatchObject({ invoiced: 2, failed: 0, unconfirmed: 0 })
+  })
+
+  it('a conexão da confirmação cai DEPOIS de responder → vale a resposta, e a conexão é descartada', async () => {
+    loseCommit(11, 'after')
+    db.onRollback = conn => { if (conn === 1) throw connectionLost() }
+
+    const r = await batch([11])
+
+    expect(r.results[0]).toMatchObject({ orderId: 11, ok: true, invoiceNumber: '12' })
+    expect(db.connections).toHaveLength(2)
+    expect(db.connections[1].destroy).toHaveBeenCalledTimes(1)
   })
 
   it('a confirmação é outra conexão, pedida depois de a 1ª ser descartada; espera as mesmas travas e só LÊ', async () => {
@@ -282,12 +305,14 @@ describe('COB.E5.P3 — a conexão cai na hora de gravar: a ordem FATURADA nunca
     for (const c of db.connections) {                          // nenhuma conexão esquecida, nenhuma devolvida duas vezes
       expect(c.release.mock.calls.length + c.destroy.mock.calls.length).toBe(1)
     }
+    expect(db.connections[1].destroy).toHaveBeenCalledTimes(1) // a morta da confirmação é descartada, não devolvida
   })
 
   it.each([
     ['outra pessoa, com o MESMO número de evento e de nota', { event: 1, number: '12', userId: 99 }],
     ['a mesma pessoa, em outra nota', { event: 1, number: '13', userId: 7 }],
     ['a mesma pessoa, em outro evento', { event: 2, number: '12', userId: 7 }],
+    ['a mesma pessoa, em outro estabelecimento (o id da ordem se repete entre eles)', { event: 1, number: '12', userId: 7, institutionId: 2 }],
   ])('não gravou, e a ordem foi faturada no intervalo por %s → recusada com o motivo, nunca dita faturada aqui', async (_, event) => {
     loseCommit(11, 'before', () => db.setElsewhere(11, 'F', event))
 
@@ -295,6 +320,15 @@ describe('COB.E5.P3 — a conexão cai na hora de gravar: a ordem FATURADA nunca
 
     expect(r.results[0]).toMatchObject({ orderId: 11, ok: false, code: 'ORDER_INVOICED' })
     expect(r).toMatchObject({ failed: 1, retryable: 0, unconfirmed: 0 })
+  })
+
+  it('o evento conferido é o DESTA ordem: a nota da ordem anterior do lote não serve de prova', async () => {
+    loseCommit(11, 'before', () => db.setElsewhere(11, 'F', { event: 1, number: '13', userId: 99 }))
+
+    const r = await batch([10, 11])                            // a 10 gravou o evento 1 da nota 12, do mesmo usuário
+
+    expect(r.results[0]).toMatchObject({ orderId: 10, ok: true })
+    expect(r.results[1]).toMatchObject({ orderId: 11, ok: false, code: 'ORDER_INVOICED' })
   })
 
   it('não gravou, e a ordem foi cancelada no intervalo → o motivo de hoje', async () => {
@@ -327,6 +361,8 @@ describe('COB.E5.P3 — a conexão cai na hora de gravar: a ordem FATURADA nunca
 
     expect(r.results[0]).toMatchObject({ orderId: 11, ok: true })
     expect(db.commits).toBe(1)
+    expect(db.connections[0].rollback).toHaveBeenCalledTimes(1)   // a conexão está viva: desfaz e volta ao pool
+    expect(db.connections[0].release).toHaveBeenCalledTimes(1)
   })
 })
 
