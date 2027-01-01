@@ -29,6 +29,7 @@ import {
   applyTitleAutomation, resolveTitleAutomationConfig,
 } from '@shared/title-automation'
 import { assertPaymentRules } from '@shared/order-installment'
+import { getCatalogPaymentTypes } from '@shared/payment-types'
 import {
   ORDER_NO_CONTRACT_DUE_DAY_MSG, ORDER_NO_CONTRACT_PAYMENT_TYPE_MSG,
   ORDER_STANDALONE_DUE_DAY_MSG, ORDER_STANDALONE_PAYMENT_TYPE_MSG,
@@ -39,7 +40,7 @@ import {
 import {
   ServiceOrderListRow, ServiceOrderFull, OpenOrderInput, OrderItemInput,
   MonthlyRunInput, MonthlyRunReport, InvoiceInput, InvoiceResult,
-  ServiceProductLookupRow, ServiceOrderCustomerLookupRow,
+  ServiceProductLookupRow, ServiceOrderCustomerLookupRow, CompetenceTerms,
 } from './service-orders.interface'
 
 /**
@@ -925,6 +926,39 @@ export async function contractBillingReference(
     [institutionId, orderId]
   )
   return mapBillingReference(rows[0])
+}
+
+/**
+ * COB.E5.P1 (Q-R5.3): as condições de CADA competência da ordem — o detalhe da recusa que o agregado acima decide, com
+ * o mesmo recorte de fatos (institution, ordem, terminal 0, vivos). Só exibição: nada se decide por esta leitura, por
+ * isso ela é pelo pool e sem trava. DISTINCT: serviços do mesmo contrato, no mesmo mês e com as mesmas condições, são
+ * uma linha só. A descrição vem do catálogo CENTRAL, que responde também pela forma já desabilitada na institution.
+ */
+export async function listCompetenceTerms(
+  orderId: number, schemaName: string, institutionId: number
+): Promise<CompetenceTerms[]> {
+  assertSchemaName(schemaName)
+  const [rows] = await pool.query<any[]>(
+    `SELECT DISTINCT comp.competence, comp.tb_contract_id AS contractId,
+            comp.payment_day AS paymentDay, comp.tb_payment_types_id AS paymentTypeId
+       FROM \`${schemaName}\`.tb_contract_item_competence comp
+      WHERE comp.tb_institution_id = ? AND comp.tb_order_id = ? AND comp.terminal = 0
+        AND comp.deleted = 'N'
+      ORDER BY comp.competence, comp.tb_contract_id, comp.payment_day, comp.tb_payment_types_id`,
+    [institutionId, orderId]
+  )
+  const catalog = await getCatalogPaymentTypes(
+    pool, rows.filter(r => r.paymentTypeId != null).map(r => Number(r.paymentTypeId)))
+  return rows.map(r => {
+    const paymentTypeId = r.paymentTypeId == null ? null : Number(r.paymentTypeId)
+    return {
+      competence: String(r.competence),
+      contractId: Number(r.contractId),
+      paymentDay: r.paymentDay == null ? null : Number(r.paymentDay),
+      paymentTypeId,
+      paymentTypeDescription: paymentTypeId === null ? null : catalog.get(paymentTypeId)?.description ?? null,
+    }
+  })
 }
 
 /**

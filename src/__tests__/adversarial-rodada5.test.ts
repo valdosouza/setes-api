@@ -53,6 +53,7 @@ describe('Achado adversarial R5 — fatos congelados DIVERGENTES na mesma OS (ef
     mockQuery
       .mockResolvedValueOnce([[{ 1: 1 }]])                       // orderExists
       .mockResolvedValueOnce(agregado({ dias: 2, paymentDay: 5 })) // 2026-07 dia 5 × 2026-08 dia 6
+      .mockResolvedValueOnce([[]])                               // detalhe das competências (COB.E5.P1, teste próprio)
 
     const r = await invoiceOrderBatch({ orderIds: [7989], parcels: 1 } as any, scope)
 
@@ -67,6 +68,7 @@ describe('Achado adversarial R5 — fatos congelados DIVERGENTES na mesma OS (ef
     mockQuery
       .mockResolvedValueOnce([[{ 1: 1 }]])
       .mockResolvedValueOnce(agregado({ formas: 2, comForma: 2, paymentTypeId: 1 }))
+      .mockResolvedValueOnce([[]])
 
     const r = await invoiceOrderBatch({ orderIds: [7989], parcels: 1, dtExpiration: '2026-10-05' } as any, scope)
 
@@ -79,6 +81,7 @@ describe('Achado adversarial R5 — fatos congelados DIVERGENTES na mesma OS (ef
     mockQuery
       .mockResolvedValueOnce([[{ 1: 1 }]])
       .mockResolvedValueOnce([[{ competence: null }]])              // MAX() de zero linhas
+      .mockResolvedValueOnce([[]])
 
     const r = await invoiceOrderBatch({ orderIds: [7980], parcels: 1 } as any, scope)
 

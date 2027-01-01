@@ -2,7 +2,9 @@
 // Q-A3 (cancelamento de nota, Valdo 2026-09-09 — transversal): lock wait
 // (ER_LOCK_WAIT_TIMEOUT) é contenção normal → 409 RESOURCE_BUSY em TODOS os
 // módulos, sem crashlytics; deadlock continua técnico (o retry já reexecutou).
-import { contentionToHttpError, isLockWaitTimeout } from '../shared/db/contention'
+import {
+  contentionToHttpError, isLockWaitTimeout, markInstitutionLock, isInstitutionLockTimeout,
+} from '../shared/db/contention'
 import { handleError } from '../shared/http/controller-utils'
 import { HttpError } from '../shared/errors/http-error'
 
@@ -33,12 +35,32 @@ describe('@shared/db/contention', () => {
     expect(contentionToHttpError(new Error('x'))).toBeNull()
     expect(contentionToHttpError({ code: 'ER_LOCK_WAIT_TIMEOUT' })).toMatchObject({ statusCode: 409, code: 'RESOURCE_BUSY' })
   })
+  it('a trava da institution (COB.E5.P2) só se distingue pela marca: sem ela, é a contenção comum', () => {
+    const err = { code: 'ER_LOCK_WAIT_TIMEOUT' }
+    expect(isInstitutionLockTimeout(err)).toBe(false)
+    markInstitutionLock(err)
+    expect(isInstitutionLockTimeout(err)).toBe(true)
+    expect(isInstitutionLockTimeout({ code: 'ER_LOCK_WAIT_TIMEOUT' })).toBe(false)   // a marca é do erro, não global
+    for (const other of [{ code: 'ER_LOCK_DEADLOCK' }, new Error('x'), null, undefined]) {
+      markInstitutionLock(other)
+      expect(isInstitutionLockTimeout(other)).toBe(false)
+    }
+  })
 })
 
 describe('handleError × contenção', () => {
   it('lock wait → 409 RESOURCE_BUSY, sem ref e sem crashlytics', () => {
     const res = fakeRes()
     handleError(res, Object.assign(new Error('Lock wait timeout exceeded'), { code: 'ER_LOCK_WAIT_TIMEOUT' }), 'checks.deposit')
+    expect(res.status).toHaveBeenCalledWith(409)
+    expect(res.json).toHaveBeenCalledWith({ error: expect.stringMatching(/em uso/), code: 'RESOURCE_BUSY' })
+    expect(crash.recordCrash).not.toHaveBeenCalled()
+  })
+  it('lock wait na trava da institution → a MESMA resposta nos outros módulos: a marca não aparece', () => {
+    const err = Object.assign(new Error('Lock wait timeout exceeded'), { code: 'ER_LOCK_WAIT_TIMEOUT' })
+    markInstitutionLock(err)
+    const res = fakeRes()
+    handleError(res, err, 'billing.invoice')
     expect(res.status).toHaveBeenCalledWith(409)
     expect(res.json).toHaveBeenCalledWith({ error: expect.stringMatching(/em uso/), code: 'RESOURCE_BUSY' })
     expect(crash.recordCrash).not.toHaveBeenCalled()

@@ -1,6 +1,7 @@
 import { IbscbsOutcome } from '@shared/ibscbs-classification'
 import type { IbscbsPreview } from '@shared/service-ibscbs-declaration'
 import type { FrozenIbscbsDeclaration } from '@shared/invoice'
+import type { FieldError } from '@shared/errors/http-error'
 
 /**
  * Tipos do módulo service-orders — Ordens de Serviço / ciclo mensal
@@ -159,10 +160,32 @@ export interface BatchInvoiceInput
   paymentTypeId?: number
 }
 
+/**
+ * COB.E5.P1 (Q-R5.3, Valdo 2026-11-11): as condições CONGELADAS de uma competência da ordem (D23) — o que o operador
+ * precisa ver quando o lote recusa porque os meses não combinam. Uma por combinação de mês, contrato, dia e forma.
+ */
+export interface CompetenceTerms {
+  /** 'AAAA-MM'. */
+  competence: string
+  contractId: number
+  paymentDay: number | null
+  paymentTypeId: number | null
+  /** Do catálogo central; null = contrato sem forma combinada, ou forma que não está mais no catálogo. */
+  paymentTypeDescription: string | null
+}
+
+/**
+ * A linha de `fields[]` com os DADOS ao lado do texto, para a tela escrever no idioma dela. `field` é
+ * `competence.AAAA-MM` e NÃO é chave: dois contratos no mesmo mês repetem o valor. Mês + contrato também não é: o
+ * contrato editado entre duas rodadas do mesmo mês deixa dois serviços dele com condições diferentes.
+ */
+export interface CompetenceTermsField extends FieldError, CompetenceTerms {}
+
 export interface BatchInvoiceEntry {
   orderId:        number
   ok:             boolean
-  /** Vencimento REALMENTE usado nesta ordem — com a D13 ele varia por cliente. */
+  /** Vencimento REALMENTE usado nesta ordem — com a D13 ele varia por cliente. Em linha recusada, este e a forma
+   *  abaixo são o que o lote TENTARIA usar, e podem faltar; na ordem não tentada (COB.E5.P2), faltam os dois. */
   dtExpiration?:  string
   /** Forma REALMENTE usada nesta ordem (D14). */
   paymentTypeId?: number
@@ -183,8 +206,15 @@ export interface BatchInvoiceEntry {
   error?:         string
   code?:          string
   /**
-   * D25 (Q-P3): a ordem recusada por CONTENÇÃO já foi reexecutada UMA vez ao
-   * final do lote e continuou ocupada — "tente de novo" é decisão do operador.
+   * COB.E5.P1: só na recusa por condição (`ORDER_NO_CONTRACT_DUE_DAY` e `ORDER_NO_CONTRACT_PAYMENT_TYPE`) de ordem com
+   * competência de contrato — TODAS as competências da ordem, e não só as que divergem (sem as outras não há com o
+   * que comparar). Ausente na ordem avulsa, nas outras recusas e quando o detalhe não pôde ser lido.
+   */
+  fields?:        CompetenceTermsField[]
+  /**
+   * "Tente de novo" é decisão do operador. Toda linha que sai com `RESOURCE_BUSY` leva `true`: a ordem que já ganhou a
+   * passada extra da D25 (Q-P3) e continuou ocupada, e — COB.E5.P2 (Q-R5.1) — a que esbarrou na trava da empresa, as
+   * que o lote nem tentou por causa dela e a que, presa antes por outro motivo, perdeu a passada extra.
    */
   retryable?:     boolean
 }
@@ -199,7 +229,7 @@ export interface BatchInvoiceReport {
   uncharged: number
   /** Subconjunto de `uncharged`: faturadas com cobrança PARCIAL (0 < cobradas < cobráveis). */
   partiallyCharged: number
-  /** Recusadas por contenção que a passada extra (D25) NÃO resolveu — repetir é do operador. */
+  /** Linhas `retryable`, já contadas em `failed` (recusadas de verdade = `failed` − `retryable`) — repetir é do operador. */
   retryable: number
   /** D-IB65: faturadas COM o grupo IBS/CBS × SEM ele (antes da obrigação; o motivo vai em cada linha). */
   ibscbsDeclared: number

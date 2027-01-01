@@ -7,14 +7,14 @@
 // aparecem diferente no relatório.
 import { invoiceOrderBatch } from '../modules/service-orders/service-orders.service'
 import {
-  generateInvoice, contractBillingReference, orderExists,
+  generateInvoice, contractBillingReference, orderExists, listCompetenceTerms,
 } from '../modules/service-orders/service-orders.repository'
 import { HttpError } from '../shared/errors/http-error'
 import logger from '../shared/logger/logger'
 
 jest.mock('../modules/service-orders/service-orders.repository', () => ({
   __esModule: true, generateInvoice: jest.fn(), contractBillingReference: jest.fn(),
-  orderExists: jest.fn(),
+  orderExists: jest.fn(), listCompetenceTerms: jest.fn(),
 }))
 jest.mock('../shared/logger/logger', () => ({
   __esModule: true, default: { error: jest.fn(), warn: jest.fn(), info: jest.fn() },
@@ -23,6 +23,7 @@ jest.mock('../shared/logger/logger', () => ({
 const mockInvoice = generateInvoice as jest.Mock
 const mockRef    = contractBillingReference as jest.Mock
 const mockExists = orderExists as jest.Mock
+const mockTerms  = listCompetenceTerms as jest.Mock   // COB.E5.P1: o detalhe da recusa tem teste próprio
 const scope = { schemaName: 'setes_setes', institutionId: 1, userId: 1 }
 const lote = (orderIds: number[]) => ({
   orderIds, dtExpiration: '2026-10-05', paymentTypeId: 6, parcels: 1,
@@ -32,6 +33,7 @@ beforeEach(() => {
   jest.clearAllMocks()
   // default: toda ordem existe e veio de contrato com dia 10 na competência 2026-09
   mockExists.mockResolvedValue(true)
+  mockTerms.mockResolvedValue([])
   mockRef.mockResolvedValue({ paymentDay: 10, paymentTypeId: 6, competence: '2026-09' })
 })
 

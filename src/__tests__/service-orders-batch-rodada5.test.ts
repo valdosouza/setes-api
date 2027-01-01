@@ -38,6 +38,8 @@ beforeEach(() => {
   mockRef.mockResolvedValue({ paymentDay: 10, paymentTypeId: 6, competence: '2026-09' })
 })
 
+// A contenção destes testes é de UMA ordem (`lockWait` sem a marca da trava da institution): a da empresa, que para o
+// lote inteiro sem passada extra, é a do cob-e5-p2-institution-busy.test.ts (Q-R5.1).
 describe('D25 — contenção: uma passada extra ao final, depois é do operador', () => {
   it('ordem ocupada na 1ª passada e livre na 2ª → sai FATURADA, na posição original do relatório', async () => {
     let tentativas11 = 0

@@ -405,13 +405,28 @@ router.post('/:id/invoice', privilegeAct(PRIVILEGE_FATURAR), controller.invoice)
  *       é de cada cliente. Informar `dtExpiration` é OVERRIDE do operador e
  *       vale para o lote inteiro. Ordem sem contrato (OS avulsa) ou com
  *       contratos que divergem no dia é recusada com `ORDER_NO_CONTRACT_DUE_DAY`
- *       — o lote nunca inventa data. Forma e parcelas seguem valendo para todas;
- *       quem precisa de forma diferente faz dois lotes.
+ *       — o lote nunca inventa data. A **forma** segue a mesma regra (D14), com
+ *       `ORDER_NO_CONTRACT_PAYMENT_TYPE`; parcelas, sempre 1 (D30).
+ *       **Competências que não combinam (Q-R5.3/Q-R5.4, 2026-11-11)**: a ordem
+ *       segue recusada, e a linha de `ORDER_NO_CONTRACT_DUE_DAY` e de
+ *       `ORDER_NO_CONTRACT_PAYMENT_TYPE` traz em `fields[]` uma entrada por
+ *       competência da ordem — `{ field: 'competence.2026-07', message:
+ *       '07/2026 · contrato 51 · dia 5 · Dinheiro', competence, contractId,
+ *       paymentDay, paymentTypeId, paymentTypeDescription }`; os três últimos
+ *       podem ser nulos. Nem `field` nem mês + contrato é chave: os dois se
+ *       repetem.
+ *       Sem `fields`: ordem avulsa, ou o detalhe não pôde ser lido.
  *       **Rodada 5 (2026-09-19)**: D23 — as condições vêm do FATO da competência
  *       (congeladas na injeção), não do contrato vivo; D24 — `ok: true` e 200
  *       mesmo com `invoiced: 0` (a operação "tentar e relatar" executou); D25 —
  *       ordem recusada por contenção é reexecutada UMA vez ao final e, se ainda
- *       ocupada, volta com `retryable: true` (repetir é do operador); D26 — cada
+ *       ocupada, volta com `retryable: true` (repetir é do operador); a exceção é
+ *       a trava da EMPRESA (Q-R5.1, 2026-11-03): a 1ª espera que estoura nela
+ *       (~10 s) PARA o bloco, sem passada extra — a que esbarrou e as seguintes
+ *       voltam `RESOURCE_BUSY` com `retryable: true`, como a que estava presa
+ *       antes por outro motivo. As seguintes nem foram tentadas: `error` diz isso,
+ *       e faltam `dtExpiration` e `paymentTypeId`; `failed` inclui as `retryable`;
+ *       D26 — cada
  *       linha traz `chargedParcels/chargeableParcels` e `uncharged` conta a
  *       cobrança PARCIAL (`partiallyCharged` é o subconjunto); D27 — teto de
  *       **50** ordens por requisição (a tela fatia e agrega).
@@ -429,7 +444,7 @@ router.post('/:id/invoice', privilegeAct(PRIVILEGE_FATURAR), controller.invoice)
  *               paymentTypeId: { type: integer, description: 'OPCIONAL (D14) — ausente = forma combinada no contrato de cada ordem' }
  *               parcels: { type: integer, enum: [1], default: 1, description: 'D30 — cobrança recorrente é sempre 1 parcela; outro valor → 400 (parcelamento só no faturamento individual)' }
  *     responses:
- *       200: { description: 'Envelope { ok, data: { requested, invoiced, failed, uncharged, partiallyCharged, retryable, ibscbsDeclared, ibscbsOmitted, results[] } } — cada linha traz dtExpiration/paymentTypeId REALMENTE usados, chargedParcels/chargeableParcels, retryable e ibscbs { declared, omitted[] } (IB-2, D-IB65: faturadas COM × SEM o grupo IBS/CBS CONGELADO no ramo — vai ao DPS a partir da IB-3; depois da obrigação a ordem sem declaração cai com o 422 e a mensagem nomeia os serviços) — omitted[] ∈ not-classified | no-line | not-applicable | requires-regular | place-indicator | nbs-missing | nbs-not-accepted | divergent | cst-without-group (lista FECHADA — IBSCBS_OMISSIONS, D-IB91; cst-without-group = CST que não leva o grupo IBS/CBS, D-IB113)' }
+ *       200: { description: 'Envelope { ok, data: { requested, invoiced, failed, uncharged, partiallyCharged, retryable, ibscbsDeclared, ibscbsOmitted, results[] } } — cada linha faturada traz dtExpiration/paymentTypeId REALMENTE usados (na recusada, são o que o lote tentaria usar e podem faltar), chargedParcels/chargeableParcels e ibscbs; a recusada traz error, code e, conforme o caso, retryable e fields[] — ibscbs { declared, omitted[] } (IB-2, D-IB65: faturadas COM × SEM o grupo IBS/CBS CONGELADO no ramo — vai ao DPS a partir da IB-3; depois da obrigação a ordem sem declaração cai com o 422 e a mensagem nomeia os serviços) — omitted[] ∈ not-classified | no-line | not-applicable | requires-regular | place-indicator | nbs-missing | nbs-not-accepted | divergent | cst-without-group (lista FECHADA — IBSCBS_OMISSIONS, D-IB91; cst-without-group = CST que não leva o grupo IBS/CBS, D-IB113)' }
  *       400: { description: Validação do lote }
  *       401: { description: Não autenticado }
  *       403: { description: Sem o privilégio FATURAR }

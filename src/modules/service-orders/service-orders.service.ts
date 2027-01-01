@@ -3,7 +3,7 @@ import { walletSalesmanId } from '@shared/customer-wallet'
 import { HttpError } from '@shared/errors/http-error'
 import { ListQuery, PagedRows, PublicSearchCriterion, publicCriteria } from '@shared/list'
 import logger from '@shared/logger/logger'
-import { contentionToHttpError } from '@shared/db/contention'
+import { contentionToHttpError, isInstitutionLockTimeout } from '@shared/db/contention'
 import { readFiscalSeals, FiscalSeal, UNAVAILABLE_SEAL, readFrozenIbscbs } from '@shared/invoice'
 import { previewServiceIbscbs } from '@shared/service-ibscbs-declaration'
 import { FiscalVoiceUnavailableError } from '@shared/fiscal-voice'
@@ -18,14 +18,14 @@ import {
 import {
   listOrders, getOrder, openOrder, addItem, updateItem, removeItem,
   cancelOrder, monthlyRun, generateInvoice, listProductsLookup, contractPaymentDay,
-  contractBillingReference, orderExists,
+  contractBillingReference, orderExists, listCompetenceTerms,
   SERVICE_ORDER_SEARCH_CRITERIA, SERVICE_ORDER_LIST_SORTING, listCustomerLookup,
 } from './service-orders.repository'
 
 export { SERVICE_ORDER_SEARCH_CRITERIA, SERVICE_ORDER_LIST_SORTING }
 import {
   ORDER_NO_CONTRACT_DUE_DAY_MSG, ORDER_NO_CONTRACT_PAYMENT_TYPE_MSG,
-  ORDER_STANDALONE_DUE_DAY_MSG, ORDER_STANDALONE_PAYMENT_TYPE_MSG,
+  ORDER_STANDALONE_DUE_DAY_MSG, ORDER_STANDALONE_PAYMENT_TYPE_MSG, ORDER_NOT_ATTEMPTED_BUSY_MSG, competenceTermsField,
 } from './service-orders.messages'
 import { fifthBusinessDaySuggestion, contractDaySuggestion } from './service-orders.calc'
 import { listEnabledPaymentTypes, EnabledPaymentType } from '@shared/payment-types'
@@ -169,30 +169,42 @@ export async function invoiceOrder(
  * Com `dtExpiration`, o operador sobrepõe e a data vale para o lote inteiro.
  * Ordem sem contrato (OS avulsa) ou com contratos que DIVERGEM no dia não tem
  * "dia do contrato": é RECUSADA com motivo legível, nunca faturada com uma
- * data inventada pelo sistema.
+ * data inventada pelo sistema. A recusa por competências que não combinam mostra
+ * cada uma delas em `fields[]` (COB.E5.P1 — Q-R5.3/Q-R5.4, Valdo 2026-11-11).
+ *
+ * TRAVA DA EMPRESA (COB.E5.P2 — Q-R5.1, Valdo 2026-11-03: "abortar no 1º
+ * ocupado"): toda ordem começa pela mesma linha da institution. Se a espera por
+ * ela estoura, as ordens seguintes esperariam o mesmo tanto para perder — o lote
+ * PARA ali. As que faltavam voltam `retryable` sem serem tentadas; as já
+ * faturadas ficam faturadas, cada uma na sua transação.
  */
 export async function invoiceOrderBatch(
   input: BatchInvoiceInput, scope: ServiceOrderScope
 ): Promise<BatchInvoiceReport> {
   const ids = [...new Set(input.orderIds)]
   const results: BatchInvoiceEntry[] = []
+  let institutionBusy = false
+  const onInstitutionBusy = () => { institutionBusy = true }
+  // Q-TZ9: relógio POR ORDEM — um lote que cruza a meia-noite não fatura com o "ontem"
+  const attempt = async (orderId: number): Promise<BatchInvoiceEntry> => withCompetenceTerms(
+    await runWithOperationClock(new Date(), () => invoiceOneInBatch(orderId, input, scope, onInstitutionBusy)), scope)
 
   for (const orderId of ids) {
-    // Q-TZ9: relógio POR ORDEM — um lote que cruza a meia-noite não fatura com o "ontem"
-    results.push(await runWithOperationClock(new Date(), () => invoiceOneInBatch(orderId, input, scope)))
+    results.push(institutionBusy
+      ? { orderId, ok: false, error: ORDER_NOT_ATTEMPTED_BUSY_MSG, code: 'RESOURCE_BUSY' }
+      : await attempt(orderId))
   }
 
   // D25 (Q-P3, Valdo 2026-09-19): ordem recusada por CONTENÇÃO ganha UMA passada
-  // extra ao final do lote — quem a segurava (outro faturamento, a rotina mensal,
-  // uma baixa) normalmente já soltou. Uma só: a 2ª derrota vira `retryable` e a
+  // extra ao final do lote — o que a prendia (alguém mexendo só nela, um deadlock
+  // esgotado, o cliente trocado no meio) normalmente já passou. Uma só: a 2ª derrota vira `retryable` e a
   // decisão de repetir é do operador (a tela mantém a ordem marcada). Sem
-  // estado novo, sem fila: é o mesmo caminho, duas vezes.
+  // estado novo, sem fila: é o mesmo caminho, duas vezes. Com a trava da EMPRESA
+  // presa (COB.E5.P2) não há passada extra para ninguém: ela esperaria a mesma trava.
   for (let i = 0; i < results.length; i++) {
     if (results[i].ok || results[i].code !== 'RESOURCE_BUSY') continue
-    const again = await runWithOperationClock(new Date(), () => invoiceOneInBatch(results[i].orderId, input, scope))
-    results[i] = again.ok || again.code !== 'RESOURCE_BUSY'
-      ? again
-      : { ...again, retryable: true }
+    if (!institutionBusy) results[i] = await attempt(results[i].orderId)
+    if (!results[i].ok && results[i].code === 'RESOURCE_BUSY') results[i] = { ...results[i], retryable: true }
   }
 
   const faturadas = results.filter(r => r.ok)
@@ -215,9 +227,35 @@ export async function invoiceOrderBatch(
   }
 }
 
-/** UMA ordem do lote: resolve as condições, fatura e traduz o desfecho em linha. */
+/** As recusas por condição: as duas portas (antes e dentro da transação) usam os mesmos códigos. */
+const COMPETENCE_TERMS_CODES: ReadonlySet<string> = new Set(['ORDER_NO_CONTRACT_DUE_DAY', 'ORDER_NO_CONTRACT_PAYMENT_TYPE'])
+
+/**
+ * COB.E5.P1 (Q-R5.3): acrescenta à recusa por condição o detalhe de cada competência da ordem. Um ponto só, DEPOIS do
+ * desfecho, porque a recusa vem de duas portas; na de dentro, a transação já foi desfeita. É exibição: se a leitura
+ * falhar, a recusa sai com o motivo e o lote segue (D7) — o relatório das ordens já faturadas nunca se perde por ela.
+ */
+async function withCompetenceTerms(
+  entry: BatchInvoiceEntry, scope: ServiceOrderScope
+): Promise<BatchInvoiceEntry> {
+  if (entry.ok || !COMPETENCE_TERMS_CODES.has(entry.code ?? '')) return entry
+  try {
+    const terms = await listCompetenceTerms(entry.orderId, scope.schemaName, scope.institutionId)
+    return terms.length > 0 ? { ...entry, fields: terms.map(competenceTermsField) } : entry   // avulsa: nada a mostrar
+  } catch (err) {
+    logger.error('Detalhe das competências indisponível na recusa do lote (COB.E5.P1)', {
+      institutionId: scope.institutionId, orderId: entry.orderId, err,
+    })
+    return entry
+  }
+}
+
+/**
+ * UMA ordem do lote: resolve as condições, fatura e traduz o desfecho em linha. `onInstitutionBusy` avisa o laço de que
+ * a espera que estourou foi a da trava da empresa — o aviso é interno e nunca entra na linha do relatório.
+ */
 async function invoiceOneInBatch(
-  orderId: number, input: BatchInvoiceInput, scope: ServiceOrderScope
+  orderId: number, input: BatchInvoiceInput, scope: ServiceOrderScope, onInstitutionBusy: () => void
 ): Promise<BatchInvoiceEntry> {
   let dtExpiration  = input.dtExpiration
   let paymentTypeId = input.paymentTypeId
@@ -296,6 +334,7 @@ async function invoiceOneInBatch(
     // fronteira, então a tradução tem que ser feita à mão, senão a ordem que
     // só precisa ser reenviada chega ao operador como bug (gate adversarial,
     // achado 2).
+    if (isInstitutionLockTimeout(err)) onInstitutionBusy()
     const contencao = contentionToHttpError(err)
     const e = contencao ?? (err as HttpError)
     const negocio = contencao !== null || err instanceof HttpError
