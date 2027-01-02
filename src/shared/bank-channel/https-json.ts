@@ -40,6 +40,11 @@ export class BankHttpError extends HttpError {
   }
 }
 
+/** O banco recusou por excesso de chamadas, ou recusaria: quem conta as vagas lança o mesmo erro sem gastar a chamada. */
+export function bankRateLimited(bankStatus = 0, bankBody = ''): BankHttpError {
+  return new BankHttpError(503, 'Limite de chamadas do banco atingido — tente novamente em 1 minuto', 'BANK_RATE_LIMITED', bankStatus, bankBody)
+}
+
 export function httpsRequest(call: HttpsCall): Promise<HttpsResult> {
   const u = new URL(call.url)
   return new Promise((resolve, reject) => {
@@ -135,7 +140,7 @@ export async function bankJson<T = any>(call: HttpsCall, label: string): Promise
     throw new BankHttpError(404, `Banco não encontrou o recurso: ${msg || label}`, 'BANK_RESOURCE_NOT_FOUND', res.status, res.text)
   }
   if (res.status === 429) {
-    throw new BankHttpError(503, 'Limite de chamadas do banco atingido — tente novamente em 1 minuto', 'BANK_RATE_LIMITED', res.status, res.text)
+    throw bankRateLimited(res.status, res.text)
   }
   throw new BankHttpError(422, `Banco recusou (${res.status}): ${msg}`, 'BANK_REJECTED', res.status, res.text)
 }

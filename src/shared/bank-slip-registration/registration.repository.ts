@@ -26,6 +26,38 @@ export const EFFECT_KINDS: ReadonlySet<string> = new Set(['R', 'C', 'V'])
 /** SQL da pendência: voz com efeito e sem `slip_event` (D-I10) — usado na lista e no detalhe. */
 export const PENDING_EFFECT_WHERE = `deleted = 'N' AND kind IN ('R','C','V') AND slip_event IS NULL`
 
+/** A situação do boleto no banco como a LISTA a mostra; `null` = nunca foi apresentado (COB.E7.P1.T8). */
+export type BankRegistrationState = 'in-progress' | 'interrupted' | 'registered' | 'refused' | 'closed'
+
+/** Encerradas que não são recusa — a mesma lista que `isLive` usa, sem o F. */
+const CLOSED_KINDS = [...FINAL_REGISTRATION_KINDS].filter(k => k !== 'F').map(k => `'${k}'`).join(', ')
+
+/**
+ * SQL da situação do boleto no banco, pela ÚLTIMA tentativa dele e pelo último evento dela. "Vivo no banco" é o mesmo
+ * `isLive` que decide se o boleto pode ser registrado; a tentativa sem resposta se divide pelo tempo, como em
+ * `isInterruptedInFlight`: recente = em andamento; passada do prazo = interrompida, e registrar de novo pergunta ao banco.
+ */
+export const BANK_REGISTRATION_SQL = (s: string, inFlightMinutes: number, slipAlias = 'bs') =>
+  `(SELECT CASE
+            WHEN le.kind IS NULL AND r.request_code IS NULL AND r.created_at < DATE_SUB(NOW(), INTERVAL ${Number(inFlightMinutes)} MINUTE) THEN 'interrupted'
+            WHEN le.kind IS NULL THEN 'in-progress'
+            WHEN le.kind = 'F' THEN 'refused'
+            WHEN le.kind IN (${CLOSED_KINDS}) THEN 'closed'
+            ELSE 'registered' END
+     FROM \`${s}\`.tb_bank_slip_registration r
+     LEFT JOIN \`${s}\`.tb_bank_slip_registration_event le
+       ON le.tb_institution_id = r.tb_institution_id AND le.tb_bank_slip_id = r.tb_bank_slip_id
+      AND le.attempt = r.attempt AND le.deleted = 'N'
+      AND le.event = (SELECT MAX(x.event) FROM \`${s}\`.tb_bank_slip_registration_event x
+                       WHERE x.tb_institution_id = r.tb_institution_id AND x.tb_bank_slip_id = r.tb_bank_slip_id
+                         AND x.attempt = r.attempt AND x.deleted = 'N')
+    WHERE r.tb_institution_id = ${slipAlias}.tb_institution_id AND r.tb_bank_slip_id = ${slipAlias}.id AND r.deleted = 'N'
+    ORDER BY r.attempt DESC LIMIT 1)`
+
+/** Filtro da lista: o boleto ABERTO que não está vivo no banco — o que dá para mandar registrar. Usa os apelidos das colunas. */
+export const UNREGISTERED_HAVING =
+  `state = 'open' AND (bankRegistration IS NULL OR bankRegistration NOT IN ('in-progress', 'registered'))`
+
 export interface RegistrationRow {
   institutionId:  number
   slipId:         number

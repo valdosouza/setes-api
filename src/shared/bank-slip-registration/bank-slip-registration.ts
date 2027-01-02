@@ -173,16 +173,19 @@ async function withSlipTx<T>(
 ): Promise<T> {
   return withDeadlockRetry(label, { institutionId, slipId }, 3, async () => {
     const conn = await pool.getConnection()
+    let broken = false
     try {
       await conn.beginTransaction()
       const out = await fn(conn)
       await conn.commit()
       return out
     } catch (err) {
-      await conn.rollback()
+      // o rollback que falha (conexão morta) não esconde o erro original, e a conexão quebrada não volta ao pool (COB.E7.P1)
+      try { await conn.rollback() } catch { broken = true }
       throw err
     } finally {
-      conn.release()
+      if (broken) conn.destroy()
+      else conn.release()
     }
   })
 }
@@ -193,8 +196,27 @@ async function withSlipTx<T>(
 
 export interface RegisterResult { slipId: number; attempt: number; requestCode: string; environment: ChannelEnvironment }
 
+/** O que o LOTE acompanha de um registro (COB.E7.P1.T3). O registro individual não passa nada, e responde como sempre. */
+export interface RegisterWatch {
+  /** O canal abriu e nada foi reservado: lançar aqui deixa o boleto como estava. */
+  onChannelOpen?: (opened: OpenedChannel) => void
+  /**
+   * ANTES de cada chamada ao banco (depois da resposta seria tarde: a chamada que falha pareceria não ter acontecido), e por
+   * qual canal: o de hoje da conta, ou o ambiente de uma tentativa antiga. Lançar aqui impede a chamada.
+   */
+  onBankCall?: (via: 'current' | 'previous', opened: OpenedChannel) => void
+}
+
+async function assertNoPendingEffect(q: PoolConnection | typeof pool, schemaName: string, institutionId: number, slipId: number): Promise<void> {
+  const pending = await countPendingEffects(q, schemaName, institutionId, slipId)
+  if (pending > 0) {
+    throw new HttpError(409, `Boleto ${slipId} tem ${pending} voz(es) do banco com efeito pendente — reaplique ou resolva a pendência antes de nova apresentação`,
+      undefined, 'BANK_SLIP_EFFECT_PENDING')
+  }
+}
+
 export async function registerBankSlip(
-  schemaName: string, institutionId: number, userId: number, slipId: number
+  schemaName: string, institutionId: number, userId: number, slipId: number, watch: RegisterWatch = {}
 ): Promise<RegisterResult> {
   const header = await readSlipHeader(schemaName, institutionId, slipId)
   // 0. tudo que é NOSSO e pode faltar falha ANTES de reservar e antes do banco.
@@ -202,11 +224,7 @@ export async function registerBankSlip(
   // FINAL — sem esta guarda, "Registrar" de novo criava uma 2ª cobrança viva no
   // banco para dinheiro JÁ recebido. A pendência se resolve pelo ato manual
   // (D-I25), nunca por nova apresentação.
-  const pending = await countPendingEffects(pool, schemaName, institutionId, slipId)
-  if (pending > 0) {
-    throw new HttpError(409, `Boleto ${slipId} tem ${pending} voz(es) do banco com efeito pendente — reaplique ou resolva a pendência antes de nova apresentação`,
-      undefined, 'BANK_SLIP_EFFECT_PENDING')
-  }
+  await assertNoPendingEffect(pool, schemaName, institutionId, slipId)
   // Smoke do sandbox (2026-09-21): o banco recusa `dataVencimento` anterior a hoje (400) —
   // o vencimento é NOSSO e imutável no boleto, então falha aqui, com o campo, antes do
   // pagador, do canal e da reserva (evita uma tentativa F só para ouvir o óbvio).
@@ -217,6 +235,7 @@ export async function registerBankSlip(
   }
   const payer = await buildPayer(schemaName, institutionId, slipId)
   const opened = await openBankChannel(schemaName, institutionId, header.bankAccountId)
+  watch.onChannelOpen?.(opened)
   if (header.ourNumber.length > 15) {
     throw new HttpError(422, `Nosso número ${header.ourNumber} excede 15 caracteres (limite do seuNumero)`,
       [{ field: 'ourNumber', message: 'Máximo 15' }], 'BANK_SLIP_REFERENCE_TOO_LONG')
@@ -232,11 +251,16 @@ export async function registerBankSlip(
   // gate adversarial): antes de apresentar DE NOVO, um GET por seuNumero garante que
   // o banco não tem uma cobrança viva que nós desconhecemos.
   const latest0 = await latestRegistration(pool, schemaName, institutionId, slipId)
+  /** A tentativa sobre a qual o banco respondeu, e cuja resposta ainda valia quando foi gravada. */
+  let answeredAttempt: number | null = null
   if (latest0 && !latest0.requestCode && (isInterruptedInFlight(latest0) || latest0.lastKind === 'F')) {
     // o canal aberto é o ATUAL; a tentativa antiga tem o ambiente CONGELADO (S→P): a
     // pergunta vai ao ambiente dela, senão "não achou" seria mentira
     const sameEnv = opened.channel.environment === latest0.environment
-    await reconcileInFlightRegistration(schemaName, institutionId, userId, latest0, header, sameEnv ? opened : undefined)
+    const asked = sameEnv ? opened : await openForRegistration(schemaName, institutionId, header.bankAccountId, latest0)
+    watch.onBankCall?.(sameEnv ? 'current' : 'previous', asked)
+    const answer = await reconcileInFlightRegistration(schemaName, institutionId, userId, latest0, header, asked)
+    if (answer !== 'outdated') answeredAttempt = latest0.attempt
   }
 
   // 1. RESERVA sob o lock do boleto: aberto, sem apresentação vigente
@@ -246,6 +270,10 @@ export async function registerBankSlip(
     if (stateFromLastEvent(slip.lastKind) !== 'open') {
       throw new HttpError(409, `Boleto ${slipId} não está em aberto`, undefined, 'BANK_SLIP_NOT_OPEN')
     }
+    // COB.E7.P1.T9: a pendência de novo, agora com o boleto travado. A pergunta do 0b pode ter acabado de descobrir que o banco
+    // JÁ RECEBEU, com a baixa recusada aqui: a tentativa conta como encerrada, e sem esta conferência o boleto ia de novo ao
+    // banco — uma 2ª cobrança para dinheiro já recebido
+    await assertNoPendingEffect(conn, schemaName, institutionId, slipId)
     const latest = await latestRegistration(conn, schemaName, institutionId, slipId, true)
     if (latest && isLive(latest)) {
       if (latest.lastKind === null) {
@@ -258,11 +286,17 @@ export async function registerBankSlip(
           undefined, 'BANK_SLIP_ALREADY_REGISTERED')
       }
     }
+    // a última, dada por falha sem código, só abre caminho se foi sobre ELA que o banco respondeu (COB.E7.P1, gate
+    // adversarial): outro pedido pode tê-la aberto ou encerrado enquanto a nossa pergunta viajava. Repetir pergunta de novo
+    if (latest && !latest.requestCode && latest.attempt !== answeredAttempt) {
+      throw new HttpError(409, 'Registro em uso por outra operação — tente novamente', undefined, 'RESOURCE_BUSY')
+    }
     return insertRegistration(conn, schemaName, institutionId, slipId, opened.channel.environment, userId)
   })
 
   // 2. o BANCO — fora de qualquer transação
   let requestCode: string
+  watch.onBankCall?.('current', opened)
   try {
     const messages = header.instruction ? header.instruction.split(/\r?\n/).filter(Boolean) : []
     const r = await opened.adapter.register(opened.ctx, {
@@ -305,8 +339,10 @@ export async function registerBankSlip(
     // e o aceite — não pode sobrar cobrança VIVA no banco para um boleto que não está
     // aberto aqui. Pede o cancelamento ao banco e registra K; se o banco falhar, a
     // apresentação segue viva e visível (a voz seguinte cai em "efeito recusado").
+    let cancelledAtBank = false
     try {
       await opened.adapter.cancel(opened.ctx, requestCode, 'Boleto encerrado durante o registro')
+      cancelledAtBank = true
       await withSlipTx('cancelamento da apresentação órfã', institutionId, slipId, async conn => {
         const s = assertSchema(schemaName)
         await lockSlip(conn, s, institutionId, slipId)
@@ -315,9 +351,14 @@ export async function registerBankSlip(
         })
       })
     } catch (err) {
-      logger.error('Apresentação aceita para boleto que não está mais aberto — cancelamento no banco falhou', { institutionId, slipId, attempt, requestCode, err: errMsg(err) })
+      logger.error(cancelledAtBank
+        ? 'Apresentação aceita para boleto que não está mais aberto — o banco cancelou a cobrança, e a anotação aqui falhou'
+        : 'Apresentação aceita para boleto que não está mais aberto — o cancelamento no banco falhou', { institutionId, slipId, attempt, requestCode, err: errMsg(err) })
     }
-    throw new HttpError(409, `Boleto ${slipId} deixou de estar em aberto durante o registro — cobrança cancelada no banco`, undefined, 'BANK_SLIP_NOT_OPEN')
+    throw new HttpError(409, cancelledAtBank
+      ? `Boleto ${slipId} deixou de estar em aberto durante o registro — cobrança cancelada no banco`
+      : `Boleto ${slipId} deixou de estar em aberto durante o registro, e não deu para cancelar a cobrança no banco: ela continua valendo lá. Cancele-a direto no banco`,
+    undefined, 'BANK_SLIP_NOT_OPEN')
   }
   logger.info('Boleto apresentado ao banco', { institutionId, slipId, attempt, requestCode })
   return { slipId, attempt, requestCode, environment: opened.channel.environment }
@@ -336,7 +377,7 @@ export interface RefreshResult {
 }
 
 /** Recusa de REGRA nossa (HttpError 4xx) × falha transitória/de programa (tudo o mais). */
-function isRuleRefusal(err: unknown): boolean {
+export function isRuleRefusal(err: unknown): boolean {
   if (isLockWaitTimeout(err) || isDeadlock(err)) return false
   if (!(err instanceof HttpError)) return false
   if (err.code === 'RESOURCE_BUSY') return false
@@ -344,7 +385,7 @@ function isRuleRefusal(err: unknown): boolean {
 }
 
 /** O banco pode ter aceitado sem nos dizer: rede/timeout/5xx/429 (bankStatus 0 ou ≥ 500) ou 2xx sem JSON. */
-function isAmbiguousBankOutcome(err: unknown): boolean {
+export function isAmbiguousBankOutcome(err: unknown): boolean {
   if (!(err instanceof BankHttpError)) return !(err instanceof HttpError)   // erro de programa/rede cru = ambíguo
   if (err.code === 'BANK_UNAVAILABLE' || err.code === 'BANK_RATE_LIMITED') return true
   return err.bankStatus >= 200 && err.bankStatus < 300
@@ -675,11 +716,16 @@ async function runRefresh(
  * D-I13: envio interrompido → procura no banco por seuNumero; achou = apresentação
  * retroativa (código + S, e a situação atual entra como voz); não achou = F.
  * Erros PROPAGAM (quem chama decide: a rotina anota, o registro falha fechado).
+ *
+ * `reg` foi lido ANTES da pergunta, e outro pedido pode ter resolvido o mesmo boleto enquanto ela viajava (COB.E7.P1, gate
+ * adversarial). A resposta então já não serve: gravá-la dava por falha uma tentativa que o outro achou viva, ou punha na
+ * tentativa antiga o código da nova, e nos dois casos o boleto ia outra vez ao banco. Nada é gravado (`outdated`), e quem
+ * chamou decide pelo que está gravado.
  */
 export async function reconcileInFlightRegistration(
   schemaName: string, institutionId: number, userId: number | null, reg: RegistrationRow,
   header?: SlipHeader, opened?: OpenedChannel
-): Promise<boolean> {
+): Promise<'found' | 'not-found' | 'outdated'> {
   const h = header ?? await readSlipHeader(schemaName, institutionId, reg.slipId)
   const o = opened ?? await openForRegistration(schemaName, institutionId, h.bankAccountId, reg)
   // Q-TZ1 (M11): created_at é instante UTC — a janela de busca no banco começa no DIA da zona
@@ -694,9 +740,11 @@ export async function reconcileInFlightRegistration(
   const candidates = found.filter(f => !!f.requestCode && !known.has(f.requestCode))
   const match = candidates.length === 0 ? null
     : candidates.reduce((best, f) => (String(f.statusAt ?? '') >= String(best.statusAt ?? '') ? f : best))
-  await withSlipTx('reconciliação de órfão', institutionId, reg.slipId, async conn => {
+  const stillTheSame = await withSlipTx('reconciliação de órfão', institutionId, reg.slipId, async conn => {
     const s = assertSchema(schemaName)
     await lockSlip(conn, s, institutionId, reg.slipId)
+    const now = await latestRegistration(conn, schemaName, institutionId, reg.slipId, true)
+    if (now?.attempt !== reg.attempt || now.requestCode !== reg.requestCode || now.lastEvent !== reg.lastEvent) return false
     if (match) {
       await setRequestCode(conn, schemaName, institutionId, reg.slipId, reg.attempt, match.requestCode)
       await insertRegistrationEvent(conn, schemaName, institutionId, reg.slipId, reg.attempt, userId, {
@@ -708,9 +756,12 @@ export async function reconcileInFlightRegistration(
         kind: 'F', source: 'Q', message: 'Sem resposta do banco e nenhuma cobrança nova com este seuNumero — envio interrompido',
       })
     }
+    return true
   })
-  if (match) await refreshRegistration(schemaName, institutionId, userId, reg.slipId, 'Q', { status: match })
-  return !!match
+  if (!stillTheSame) return 'outdated'
+  if (!match) return 'not-found'
+  await refreshRegistration(schemaName, institutionId, userId, reg.slipId, 'Q', { status: match })
+  return 'found'
 }
 
 /** Varredura dos órfãos (rotina): anota erros no relatório; banco fora/limite ou orçamento estourado param cedo. */
@@ -722,7 +773,7 @@ export async function reconcileInFlightRegistrations(
   for (const reg of stuck) {
     if (Date.now() >= deadline) { if (report) report.stoppedEarly = true; break }
     try {
-      if (await reconcileInFlightRegistration(schemaName, institutionId, userId, reg)) reconciled += 1
+      if (await reconcileInFlightRegistration(schemaName, institutionId, userId, reg) === 'found') reconciled += 1
     } catch (err) {
       report?.errors.push({ slipId: reg.slipId, code: err instanceof HttpError ? err.code ?? null : null, message: errMsg(err) })
       if (stopsTheRun(err)) { if (report) report.stoppedEarly = true; break }

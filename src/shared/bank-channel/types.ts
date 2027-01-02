@@ -106,9 +106,17 @@ export interface AdapterContext {
   secrets: ChannelSecrets
 }
 
+/** Vagas no limite de chamadas do banco: `release` as devolve; sem vaga, em quanto tempo elas abrem. */
+export type CallReservation = { ok: true; release: () => void } | { ok: false; retryAfterSeconds: number }
+
 /** Contrato do adaptador de um banco (dialeto). Registro por número FEBRABAN. */
 export interface BankChargeAdapter {
   readonly bankNumber: string
+  /**
+   * Guarda `calls` vagas de chamada antes de começar um item do lote (COB.E7.P1). Recusa, com o erro de hoje, o canal que nem
+   * chegaria a falar com o banco por falta de dado nosso. Opcional: o banco sem limite conhecido não o implementa.
+   */
+  reserveCalls?(ctx: AdapterContext, calls: number): CallReservation
   register(ctx: AdapterContext, input: ChargeRegisterInput): Promise<{ requestCode: string }>
   query(ctx: AdapterContext, requestCode: string): Promise<ChargeStatus>
   cancel(ctx: AdapterContext, requestCode: string, reason: string): Promise<void>

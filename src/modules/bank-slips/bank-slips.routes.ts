@@ -34,6 +34,10 @@ const router = Router()
  *         schema: { type: boolean, default: false }
  *         description: 'true = só boletos com voz do banco de efeito RECUSADO ainda não reaplicado (D-I28)'
  *       - in: query
+ *         name: unregistered
+ *         schema: { type: boolean, default: false }
+ *         description: 'true = só boletos ABERTOS que não estão vivos no banco (bankRegistration nulo, interrupted, refused ou closed) — os que dá para registrar'
+ *       - in: query
  *         name: page
  *         schema: { type: integer, minimum: 1, default: 1 }
  *       - in: query
@@ -48,7 +52,7 @@ const router = Router()
  *         schema: { type: string }
  *         description: 'Ordem da lista — <chave>:asc|desc, com uma chave de sortOptions (code, customerName, ourNumber, dtExpiration, value). Vazio vai para o fim. Ausente ou inválida = ordem padrão, sem erro'
  *     responses:
- *       200: { description: 'Envelope paginado { ok, data, page, pageSize, total, sort (aplicada; null = padrão), sortOptions [{ key, labelKey, initialDirection }] } — data lista { id, ourNumber, documentNumber, dtEmission, dtExpiration, value, state, bankAccountLabel, customerName, titles, pendingBankEffects }' }
+ *       200: { description: 'Envelope paginado { ok, data, page, pageSize, total, sort (aplicada; null = padrão), sortOptions [{ key, labelKey, initialDirection }] } — data lista { id, ourNumber, documentNumber, dtEmission, dtExpiration, value, state, bankAccountLabel, customerName, titles, pendingBankEffects, bankRegistration } — bankRegistration: null (nunca foi ao banco), in-progress (enviado há menos de 10 min, sem resposta), interrupted (sem resposta há mais), registered (vivo no banco), refused (última tentativa recusada) ou closed (o banco encerrou)' }
  *       400: { description: status inválido }
  *       401: { description: Não autenticado }
  *       500: { description: Erro interno }
@@ -129,6 +133,49 @@ router.post('/', controller.issue)
 
 /**
  * @swagger
+ * /api/bank-slips/batch-issue:
+ *   post:
+ *     summary: Emite em LOTE um boleto por título escolhido (COB.E7.P1)
+ *     tags: [BankSlips]
+ *     description: |
+ *       Cada título vira um boleto, com o vencimento e o saldo DELE, pela mesma emissão individual. Um título com problema não
+ *       para os outros. Os itens voltam na ordem recebida, um por título (o repetido conta uma vez). `outcome`: `issued`
+ *       (boleto emitido), `refused` (não pode: `code` e `error` dizem por quê), `retry` (nada foi feito: repita) ou
+ *       `unconfirmed` (a gravação ficou sem resposta: repita, e se o boleto existir volta TITLE_HAS_OPEN_SLIP com o número).
+ *       Depois de 20 segundos nenhum título novo começa: `stoppedBy` vem `time`, e os que faltam, `retry` com BATCH_STOPPED.
+ *     security:
+ *       - BearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             additionalProperties: false
+ *             required: [agreementId, titles]
+ *             properties:
+ *               agreementId: { type: integer, example: 3 }
+ *               titles:
+ *                 type: array
+ *                 minItems: 1
+ *                 maxItems: 50
+ *                 items:
+ *                   type: object
+ *                   additionalProperties: false
+ *                   required: [orderId, parcel]
+ *                   properties: { orderId: { type: integer }, parcel: { type: integer } }
+ *               paymentTypeId: { type: integer, description: 'Só quando há mais de uma forma de boleto habilitada (D15)' }
+ *     responses:
+ *       200: { description: 'Envelope { ok, data: { requested, issued, refused, retry, unconfirmed, stoppedBy, retryAfterSeconds, results } } — mesmo com tudo recusado. Linha emitida: { orderId, parcel, outcome, slipId, ourNumber, documentNumber, value, dtExpiration }; as outras: { orderId, parcel, outcome, code, error, fields? }' }
+ *       400: { description: 'Corpo inválido (campo que não é do contrato, mais de 50 títulos) — nada é emitido' }
+ *       401: { description: Não autenticado }
+ *       403: { description: Sem permissão de INSERIR em boletos }
+ *       500: { description: 'Erro interno: o relatório não veio, e parte dos títulos pode ter sido emitida' }
+ */
+router.post('/batch-issue', controller.batchIssue)
+
+/**
+ * @swagger
  * /api/bank-slips/agreements:
  *   get:
  *     summary: Lookup das carteiras de cobrança ATIVAS (D8)
@@ -159,8 +206,17 @@ router.get('/agreements', controller.agreementsLookup)
  *         name: customerId
  *         schema: { type: integer }
  *         description: Restringe a um cliente (agrupamento — D9)
+ *       - in: query
+ *         name: dueFrom
+ *         schema: { type: string, example: '2027-02-01' }
+ *         description: Vencimento a partir de (inclusive)
+ *       - in: query
+ *         name: dueTo
+ *         schema: { type: string, example: '2027-02-28' }
+ *         description: Vencimento até (inclusive)
  *     responses:
- *       200: { description: 'Envelope { ok, data } — lista { orderId, parcel, number, customerId, entityName, dtExpiration, balance, paymentTypeDescription } (máx. 100)' }
+ *       200: { description: 'Envelope { ok, data, truncated } — lista { orderId, parcel, number, customerId, entityName, dtExpiration, balance, paymentTypeDescription, paymentTypeKind (B = boleto) } (máx. 100; truncated = há mais). Não traz título PA (compensação de parceria, devolução ao fornecedor)' }
+ *       400: { description: 'customerId, dueFrom ou dueTo inválido' }
  *       401: { description: Não autenticado }
  *       500: { description: Erro interno }
  */
@@ -371,6 +427,40 @@ router.post('/:id/register', privilegeAct(PRIVILEGE_TRANSMITIR), registration.re
 router.post('/:id/refresh', privilegeAct(PRIVILEGE_CONSULTAR), registration.refresh)          // D-PV40: consultar o banco = CONSULTAR
 router.get('/:id/pdf', privilegeAct(PRIVILEGE_IMPRIMIR), registration.pdf)                    // D-PV7: PDF = 4
 router.post('/:id/pay-sandbox', privilegeAct(PRIVILEGE_TRANSMITIR), registration.paySandboxHandler)   // D-PV40: simular o pagamento MUDA estado no banco de testes = TRANSMITIR
+
+/**
+ * @swagger
+ * /api/bank-slips/batch-register:
+ *   post:
+ *     tags: [BankSlips]
+ *     summary: Registra no banco, em LOTE, os boletos escolhidos (COB.E7.P1)
+ *     description: |
+ *       Um a um, pelo mesmo registro individual, na ordem recebida; o repetido conta uma vez. `outcome`: `registered` (o banco
+ *       aceitou, agora ou num envio anterior que tinha ficado sem resposta), `refused` (não pode: `code`, `error` e às vezes
+ *       `fields` dizem por quê), `retry` (nada ficou no banco: repita) ou `unconfirmed` (o banco PODE ter registrado: espere
+ *       10 minutos e registre de novo, que o sistema pergunta ao banco antes de mandar outra vez).
+ *       O lote para, e devolve os que faltam como `retry` com BATCH_STOPPED, quando o tempo da chamada acaba (`time`), o banco
+ *       está fora (`bank-unavailable`), o limite de chamadas dele chega (`bank-rate-limit`, com `retryAfterSeconds`) ou ele
+ *       recusa o certificado ou a senha da conta (`bank-credential`).
+ *     security: [{ BearerAuth: [] }]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             additionalProperties: false
+ *             required: [slipIds]
+ *             properties:
+ *               slipIds: { type: array, minItems: 1, maxItems: 10, items: { type: integer }, example: [262, 263] }
+ *     responses:
+ *       200: { description: 'Envelope { ok, data: { requested, registered, refused, retry, unconfirmed, stoppedBy, retryAfterSeconds, results } } — mesmo com tudo recusado. Linha registrada: { slipId, outcome, attempt, requestCode, environment }; as outras: { slipId, outcome, code, error, fields? }' }
+ *       400: { description: 'Corpo inválido (campo que não é do contrato, mais de 10 boletos) — nada vai ao banco' }
+ *       401: { description: Não autenticado }
+ *       403: { description: Sem permissão de TRANSMITIR em boletos }
+ *       500: { description: 'Erro interno: o relatório não veio, e parte dos boletos pode ter ido ao banco' }
+ */
+router.post('/batch-register', privilegeAct(PRIVILEGE_TRANSMITIR), registration.batchRegister)   // D-PV7: registrar no banco = 9
 
 /**
  * @swagger

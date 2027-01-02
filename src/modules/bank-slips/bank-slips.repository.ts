@@ -1,9 +1,14 @@
 import pool from '@shared/db/connection'
 import { assertSchemaName } from '@shared/field-config'
+import logger from '@shared/logger/logger'
 import { withDeadlockRetry } from '@shared/db/deadlock-retry'
+import { isDeadlock, isLockWaitTimeout } from '@shared/db/contention'
+import { BankSlipIssueUnknownError } from './bank-slips.errors'
 import { OPEN_BALANCE_SQL } from '@shared/financial-settlement'
 import { ListQuery, PagedRows, escapeLike, SearchCriterion, ListSorting, orderBySql } from '@shared/list'
-import { PENDING_EFFECT_WHERE } from '@shared/bank-slip-registration'
+import {
+  PENDING_EFFECT_WHERE, BANK_REGISTRATION_SQL, UNREGISTERED_HAVING, IN_FLIGHT_MINUTES,
+} from '@shared/bank-slip-registration'
 import {
   LAST_EVENT_KIND_SQL, stateFromLastEvent, BankSlipState,
   issueBankSlip, settleBankSlip, cancelBankSlip, reverseBankSlipSettlement,
@@ -105,12 +110,17 @@ const SLIP_CUSTOMERS_JOIN = (s: string) => `
  */
 export async function listBankSlips(
   status: BankSlipState | '', query: ListQuery, schemaName: string, institutionId: number,
-  opts: { pendingOnly?: boolean } = {}
+  opts: { pendingOnly?: boolean; unregisteredOnly?: boolean } = {}
 ): Promise<PagedRows<BankSlipListRow>> {
   assertSchemaName(schemaName)
   const s = schemaName
   const like = query.filter ? `%${escapeLike(query.filter)}%` : null
-  const havingParts = [status ? 'state = ?' : '', opts.pendingOnly ? 'pendingBankEffects > 0' : ''].filter(Boolean)
+  const havingParts = [
+    status ? 'state = ?' : '',
+    opts.pendingOnly ? 'pendingBankEffects > 0' : '',
+    opts.unregisteredOnly ? UNREGISTERED_HAVING : '',
+  ].filter(Boolean)
+  const bankRegistration = `${BANK_REGISTRATION_SQL(s, IN_FLIGHT_MINUTES)} AS bankRegistration`
   const having = havingParts.length ? `HAVING ${havingParts.join(' AND ')}` : ''
   const where =
     `FROM \`${s}\`.tb_bank_slip bs
@@ -134,7 +144,8 @@ export async function listBankSlips(
             (SELECT COUNT(*) FROM \`${s}\`.tb_bank_slip_title t
               WHERE t.tb_institution_id = bs.tb_institution_id AND t.tb_bank_slip_id = bs.id
                 AND t.deleted = 'N') AS titles,
-            ${PENDING_EFFECTS_SQL(s)} AS pendingBankEffects
+            ${PENDING_EFFECTS_SQL(s)} AS pendingBankEffects,
+            ${bankRegistration}
      ${where}
      ${having}
      ORDER BY ${orderBySql(BANK_SLIP_LIST_SORTING, query.sort)}
@@ -143,7 +154,7 @@ export async function listBankSlips(
   )
   const [count] = await pool.query<any[]>(
     `SELECT COUNT(*) AS total FROM (
-       SELECT ${STATE_SQL(s)} AS state, ${PENDING_EFFECTS_SQL(s)} AS pendingBankEffects ${where} ${having}
+       SELECT ${STATE_SQL(s)} AS state, ${PENDING_EFFECTS_SQL(s)} AS pendingBankEffects${opts.unregisteredOnly ? `, ${bankRegistration}` : ''} ${where} ${having}
      ) t`,
     [...params, ...havingParams]
   )
@@ -240,13 +251,23 @@ export async function listAgreementsLookup(
   return rows
 }
 
-/** Lookup: títulos a RECEBER abertos sem boleto vigente (candidatos à emissão). */
+/** Quantos títulos a lista mostra de uma vez; além disso, o filtro é que reduz. */
+export const OPEN_TITLES_MAX = 100
+
+/**
+ * Lookup: títulos a RECEBER abertos sem boleto vigente (candidatos à emissão). Traz UM a mais que o máximo, para quem chama
+ * saber que a lista foi cortada (COB.E7.P1.T8). Título `PA` com operação de crédito não é cobrança de cliente: é a
+ * compensação de parceria (`settlement-batch`) ou a devolução ao fornecedor (`billing.context`).
+ */
 export async function listOpenTitles(
-  filter: string, customerId: number | null, schemaName: string, institutionId: number
+  filter: string, customerId: number | null, schemaName: string, institutionId: number,
+  due: { from?: string | null; to?: string | null } = {}
 ): Promise<OpenTitleRow[]> {
   assertSchemaName(schemaName)
   const s = schemaName
   const like = filter ? `%${escapeLike(filter)}%` : null
+  const from = due.from ?? null
+  const to = due.to ?? null
   const [rows] = await pool.query<any[]>(
     `SELECT * FROM (
        SELECT f.tb_order_id AS orderId, f.parcel, fb.number,
@@ -254,7 +275,7 @@ export async function listOpenTitles(
               COALESCE(e.nick_trade, e.name_company) AS entityName,
               DATE_FORMAT(f.dt_expiration, '%Y-%m-%d') AS dtExpiration,
               ${OPEN_BALANCE_SQL(s, 'f')} AS balance,
-              pt.description AS paymentTypeDescription,
+              pt.description AS paymentTypeDescription, pt.kind AS paymentTypeKind,
               (SELECT COUNT(*) FROM \`${s}\`.tb_bank_slip_title t
                  INNER JOIN \`${s}\`.tb_bank_slip bs
                     ON bs.id = t.tb_bank_slip_id AND bs.tb_institution_id = t.tb_institution_id
@@ -276,14 +297,15 @@ export async function listOpenTitles(
            ON e.id = COALESCE(osl.tb_customer_id, osv.tb_customer_id, ofn.tb_entity_id)
          LEFT JOIN setes_central.tb_payment_types pt ON pt.id = f.tb_payment_types_id
         WHERE f.tb_institution_id = ? AND f.terminal = 0 AND f.deleted = 'N'
-          AND COALESCE(fb.operation, 'C') <> 'D'
+          AND COALESCE(fb.operation, 'C') <> 'D' AND COALESCE(fb.kind, '') <> 'PA'
           AND (? IS NULL OR e.nick_trade LIKE ? OR e.name_company LIKE ? OR fb.number LIKE ?)
+          AND (? IS NULL OR f.dt_expiration >= ?) AND (? IS NULL OR f.dt_expiration <= ?)
      ) x
      WHERE x.balance > 0 AND x.openSlips = 0
        AND (? IS NULL OR x.customerId = ?)
      ORDER BY x.dtExpiration, x.orderId, x.parcel
-     LIMIT 100`,
-    [institutionId, like, like, like, like, customerId, customerId]
+     LIMIT ${OPEN_TITLES_MAX + 1}`,
+    [institutionId, like, like, like, like, from, from, to, to, customerId, customerId]
   )
   return rows.map(({ openSlips, ...r }) => r) as OpenTitleRow[]
 }
@@ -295,23 +317,99 @@ export async function listOpenTitles(
 /** D-B4 (Rodada 2 do boleto, 2026-09-04): mesmo retry em deadlock do faturamento — ver `@shared/db/deadlock-retry`. */
 const BANK_SLIP_DEADLOCK_ATTEMPTS = 3
 
+/**
+ * `confirm` (COB.E7.P1): o que fazer quando TUDO foi escrito e só o COMMIT voltou com erro — em geral, a conexão que caiu
+ * antes da resposta. Sem ele, o erro sobe como sempre. O deadlock no COMMIT não é dúvida: o InnoDB desfez, e o retry refaz.
+ */
 async function inTx<T>(
-  label: string, meta: Record<string, unknown>, fn: (conn: any) => Promise<T>
+  label: string, meta: Record<string, unknown>, fn: (conn: any) => Promise<T>,
+  confirm?: (written: T, commitError: unknown) => Promise<T>
 ): Promise<T> {
   return withDeadlockRetry(label, meta, BANK_SLIP_DEADLOCK_ATTEMPTS, async () => {
     const conn = await pool.getConnection()
+    let broken = false
+    let written: { result: T } | null = null
+    let commitError: unknown
     try {
       await conn.beginTransaction()
-      const r = await fn(conn)
+      written = { result: await fn(conn) }
       await conn.commit()
-      return r
+      return written.result
     } catch (err) {
-      await conn.rollback()
-      throw err
+      // o rollback que falha (conexão morta) não esconde o erro original, e a conexão quebrada não volta ao pool
+      try { await conn.rollback() } catch { broken = true }
+      if (!confirm || !written || isDeadlock(err)) throw err
+      commitError = err
     } finally {
-      conn.release()
+      if (broken) conn.destroy()
+      else conn.release()
     }
+    // só com a conexão já devolvida: presa, ela seguraria a trava que a confirmação espera
+    return confirm(written.result, commitError)
   })
+}
+
+/** Depois de uma queda, o pool ainda pode entregar outra conexão morta: a tentativa seguinte pega outra. */
+const CONFIRM_ATTEMPTS = 3
+
+/**
+ * O boleto DESTA emissão está gravado? Lê atrás da trava da linha dele: se o servidor ainda está terminando a transação
+ * perdida, a leitura espera, em vez de dizer "não existe" cedo demais. O id sozinho não basta: se a emissão não ficou, o
+ * mesmo id pode ser do boleto que outra pessoa emitiu em seguida.
+ */
+async function isSlipRecorded(
+  r: IssueBankSlipResult, input: IssueBankSlipInput, schemaName: string, institutionId: number, userId: number
+): Promise<boolean> {
+  const conn = await pool.getConnection()
+  let broken = false
+  try {
+    await conn.beginTransaction()
+    const [mine] = await conn.query<any[]>(
+      `SELECT bs.id FROM \`${schemaName}\`.tb_bank_slip bs
+        WHERE bs.id = ? AND bs.tb_institution_id = ? AND bs.our_number = ? AND bs.document_number = ?
+          AND bs.tb_bank_charge_agreement_id = ? AND bs.tb_user_id = ? AND bs.deleted = 'N' FOR UPDATE`,
+      [r.id, institutionId, r.ourNumber, r.documentNumber, input.agreementId, userId]
+    )
+    if (mine.length === 0) return false
+    const [links] = await conn.query<any[]>(
+      `SELECT tb_order_id AS orderId, parcel FROM \`${schemaName}\`.tb_bank_slip_title
+        WHERE tb_institution_id = ? AND tb_bank_slip_id = ? AND terminal = 0 AND deleted = 'N'`,
+      [institutionId, r.id]
+    )
+    const keys = (titles: { orderId: number; parcel: number }[]) => titles.map(t => `${t.orderId}-${t.parcel}`).sort().join()
+    return keys(links as any[]) === keys(input.titles)
+  } finally {
+    try { await conn.rollback() } catch { broken = true }
+    if (broken) conn.destroy()
+    else conn.release()
+  }
+}
+
+/**
+ * COB.E7.P1 (PM-62; molde do COB.E5.P3): o COMMIT da emissão voltou com erro, e o erro do driver não diz se o boleto ficou.
+ * Tratá-lo como falha esconderia um boleto EMITIDO. Quem diz é o banco de dados, por outra conexão.
+ *
+ * Nenhum erro da confirmação sobe cru: um deadlock solto faria o `withDeadlockRetry` emitir de novo, e o título já emitido
+ * voltaria recusado com TITLE_HAS_OPEN_SLIP.
+ */
+async function confirmIssue(
+  r: IssueBankSlipResult, commitError: unknown, input: IssueBankSlipInput,
+  schemaName: string, institutionId: number, userId: number
+): Promise<IssueBankSlipResult> {
+  logger.warn('Gravação da emissão do boleto voltou com erro — conferindo no banco de dados', { institutionId, slipId: r.id, err: commitError })
+  for (let attempt = 1; ; attempt++) {
+    let recorded: boolean
+    try {
+      recorded = await isSlipRecorded(r, input, schemaName, institutionId, userId)
+    } catch (err) {
+      // a espera de trava que estoura não se repete: seria esperar o mesmo tanto outra vez
+      if (attempt >= CONFIRM_ATTEMPTS || isLockWaitTimeout(err)) throw new BankSlipIssueUnknownError(r.id, commitError, err)
+      await new Promise(done => setTimeout(done, 200 * attempt))
+      continue
+    }
+    if (recorded) return r
+    throw commitError
+  }
 }
 
 export function issue(
@@ -319,7 +417,8 @@ export function issue(
 ): Promise<IssueBankSlipResult> {
   assertSchemaName(schemaName)
   return inTx('emissão de boleto', { institutionId },
-    conn => issueBankSlip(conn, schemaName, institutionId, userId, input))
+    conn => issueBankSlip(conn, schemaName, institutionId, userId, input),
+    (written, commitError) => confirmIssue(written, commitError, input, schemaName, institutionId, userId))
 }
 
 export function settle(

@@ -80,6 +80,8 @@ describe('atos de processo (D-PV7) e rotina mensal/excluir OS (D-PV8)', () => {
     ['settlements', 'POST', '/', I], ['settlements', 'POST', '/reversal', E], ['settlements', 'PUT', '/bills/:orderId/:parcel/charge', A],
     ['bank-slips', 'POST', '/', I], ['bank-slips', 'POST', '/:id/settle', A], ['bank-slips', 'POST', '/:id/cancel', C],
     ['bank-slips', 'POST', '/:id/reverse', C], ['bank-slips', 'POST', '/:id/register', T], ['bank-slips', 'GET', '/:id/pdf', P],
+    ['bank-slips', 'POST', '/batch-issue', I],                                                          // COB.E7.P1: emitir em lote = emitir
+    ['bank-slips', 'POST', '/batch-register', T],                                                       // e registrar em lote = registrar
     ['bank-slips', 'POST', '/refresh', CS], ['bank-slips', 'POST', '/:id/refresh', CS], ['bank-slips', 'POST', '/:id/pay-sandbox', T],   // D-PV40
     ['checks', 'POST', '/:id/deposit', A], ['checks', 'POST', '/:id/discount', A], ['checks', 'POST', '/:id/return-refund', A],
     ['checks', 'POST', '/:id/return-good', A], ['checks', 'POST', '/:id/pay', A], ['checks', 'POST', '/:id/return', A],
@@ -140,7 +142,7 @@ describe('cerca: POST sem marcador = CRIAÇÃO (INSERIR pelo verbo) — rota nov
   it('a lista fechada dos POST que valem INSERIR', () => {
     const creation = rows.filter(r => r.method === 'POST' && r.privilegeId === I).map(r => `${r.moduleKey} ${r.path}`).sort()
     expect(creation).toEqual([
-      'bank-accounts /', 'bank-charge-agreements /', 'bank-slips /', 'carriers /', 'cashier /open', 'categories /',
+      'bank-accounts /', 'bank-charge-agreements /', 'bank-slips /', 'bank-slips /batch-issue', 'carriers /', 'cashier /open', 'categories /',
       'collaborators /', 'contracts /', 'customers /', 'financial-plans /', 'merchandise /', 'order-returns /', 'orders /',
       'payment-types /', 'price-lists /', 'providers /', 'salesmen /', 'service-orders /',
       'service-tax-rules /', 'services /', 'settlement-rules /', 'settlements /', 'tax-rules /', 'taxes-ibscbs /',

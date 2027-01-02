@@ -31,6 +31,27 @@ export const issueBankSlipDto = z.object({
   paymentTypeId: z.number().int().positive().optional(),
 })
 
+/** Teto de títulos por chamada do lote de emissão (D27): a tela fatia e soma. */
+export const BATCH_ISSUE_MAX_TITLES = 50
+
+/**
+ * Lote de emissão (COB.E7.P1, PM-62): um boleto por título, com o vencimento DELE. Estrito: um `dtExpiration` ignorado em
+ * silêncio faria a tela achar que mudou o vencimento de todos.
+ */
+export const batchIssueBankSlipDto = z.object({
+  agreementId:   z.number().int().positive(),
+  titles:        z.array(titleRef.strict()).min(1).max(BATCH_ISSUE_MAX_TITLES),
+  paymentTypeId: z.number().int().positive().optional(),
+}).strict()
+
+/** Teto de boletos por chamada do lote de registro (D27): cada um são até duas chamadas ao banco. */
+export const BATCH_REGISTER_MAX_SLIPS = 10
+
+/** Lote de registro no banco (COB.E7.P1, PM-62). */
+export const batchRegisterBankSlipDto = z.object({
+  slipIds: z.array(z.number().int().positive()).min(1).max(BATCH_REGISTER_MAX_SLIPS),
+}).strict()
+
 /** Liquidação manual (extrato do cliente — D5/D7). */
 export const settleBankSlipDto = z.object({
   // gate adversarial 2026-09-04: 0.004 passava em positive() e liquidava com
@@ -48,6 +69,7 @@ export const reverseBankSlipDto = z.object({
 })
 
 export type IssueBankSlipDto = z.infer<typeof issueBankSlipDto>
+export type BatchIssueBankSlipDto = z.infer<typeof batchIssueBankSlipDto>
 export type SettleBankSlipDto = z.infer<typeof settleBankSlipDto>
 export type CancelBankSlipDto = z.infer<typeof cancelBankSlipDto>
 export type ReverseBankSlipDto = z.infer<typeof reverseBankSlipDto>
